@@ -6,6 +6,8 @@ test('local OCR supports image resume and material confirmation, persistence and
   const account = `ocr-ui-${Date.now()}`
   expect((await page.request.post('/api/v1/auth/register', { data: { username: account, password: 'ocr-workflow-123' } })).ok()).toBe(true)
   await page.goto('/')
+  await page.getByRole('button', { name: '目标岗位', exact: true }).click()
+  await expect(page.getByRole('region', { name: '已保存目标岗位', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '就业材料', exact: true }).click()
   await page.getByLabel('选择就业材料文件').setInputFiles({ name: '证书.png', mimeType: 'image/png', buffer })
   const panel = page.getByRole('region', { name: '核对就业材料', exact: true })
