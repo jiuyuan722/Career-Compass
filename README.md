@@ -6,7 +6,7 @@
 
 ## 本地运行
 
-在项目根目录安装并启动后端：
+在项目根目录安装并启动后端
 
 ```powershell
 python -m pip install -r backend/requirements-dev.txt
