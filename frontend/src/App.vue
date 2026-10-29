@@ -3,12 +3,13 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { api, json, canAnalyze, currentVersion, categoryName, statusName } from './api'
 import type { User, Resume, Version, Job, Report, Interview, SharedJob } from './api'
 import JobExpectationWorkspace from './JobExpectationWorkspace.vue'
+import ResumeOnboarding from './ResumeOnboarding.vue'
 
 const user = ref<User | null>(null)
 const authMode = ref<'login' | 'register'>('login')
 const loginRole = ref<'student' | 'admin'>('student')
 const account = ref({ username: '', password: '', name: '' })
-const section = ref('overview')
+const section = ref('resume')
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
@@ -35,6 +36,8 @@ const version = computed(() => currentVersion(resumes.value, versionId.value))
 const selectedJob = computed(() => jobs.value.find(j => j.id === jobId.value))
 const ready = computed(() => canAnalyze(version.value, selectedJob.value))
 const resumeDraft = ref({ name: '', text: '' })
+const manualEditing = ref(false)
+const expectationRevision = ref(0)
 const jobDraft = ref({ title: '', company: '', location: '', description: '', requirements: [] as Job['requirements'] })
 const editingJob = ref<Job | null>(null)
 const match = ref<Report | null>(null)
@@ -50,6 +53,7 @@ async function run(task: () => Promise<void>) {
   try { await task() } catch (e) { error.value = e instanceof Error ? e.message : '操作失败，请重试' } finally { busy.value = false }
 }
 function chooseVersion(id: string) {
+  manualEditing.value = false
   versionId.value = id
   const v = currentVersion(resumes.value, id)
   resumeDraft.value = { name: v?.name || '', text: v?.text || '' }
@@ -74,7 +78,7 @@ function reset() {
   adminJobs.value = []; adminDraft.value = null
   sharedJobs.value = []
   chooseVersion(''); jobId.value = ''; match.value = null; interview.value = null
-  editingJob.value = null; answer.value = ''; section.value = 'overview'
+  editingJob.value = null; answer.value = ''; section.value = 'resume'
   jobDraft.value = { title: '', company: '', location: '', description: '', requirements: [] }
 }
 function authenticate() { return run(async () => {
@@ -90,18 +94,25 @@ function upload(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
+  input.value = ''
+  return uploadFile(file)
+}
+function uploadFile(file: File) {
   return run(async () => {
+    if (!/\.(pdf|docx|txt)$/i.test(file.name)) throw new Error('请选择 PDF、DOCX 或 UTF-8 TXT 文件。')
+    if (!file.size || file.size > 5 * 1024 * 1024) throw new Error('文件不能为空，且不得超过 5 MB。')
     const form = new FormData(); form.append('file', file); form.append('name', file.name.replace(/\.[^.]+$/, ''))
     const result = await api<Resume>('/resumes', { method: 'POST', body: form })
     await load(); chooseVersion(result.versions[0]?.id || '')
-    notice.value = '文件已保存，请核对提取文本后确认。'; input.value = ''
+    notice.value = '文件已保存，请核对提取文本后确认。'
   })
 }
 function reparse(id: string) { return run(async () => {
   const v = await api<Version>(`/resumes/${id}/reparse`, json('POST'))
   await load(); chooseVersion(v.id); notice.value = '已重新提取原文件，请核对新草稿。'
 }) }
-function manualResume() { chooseVersion(''); resumeDraft.value = { name: '我的简历', text: '' }; section.value = 'resume' }
+function manualResume() { chooseVersion(''); manualEditing.value = true; resumeDraft.value = { name: '我的简历', text: '' }; section.value = 'resume' }
+function cancelManualResume() { chooseVersion(resumes.value[0]?.versions[0]?.id || '') }
 function saveResume() { return run(async () => {
   if (version.value) {
     const v = await api<Version>(`/resume-versions/${version.value.id}`, json('PATCH', resumeDraft.value))
@@ -219,7 +230,7 @@ onMounted(() => run(async () => {
       <div v-if="!user.is_admin" class="planned-group"><p class="eyebrow">后续规划</p><div>用户能力画像 <small>规划中</small></div><div>就业材料 AI 核验 <small>规划中</small></div><div>研究生精准育人与就业 <small>规划中</small></div></div>
     </aside>
     <main class="main">
-      <JobExpectationWorkspace v-if="!user.is_admin" v-show="section === 'recommend'" :resumes="resumes" :version-id="versionId" :enabled="config.shared_jobs_enabled" :jobs="sharedJobs" :targets="jobs" @choose-version="chooseVersion" @target-added="targetAdded" @view-target="viewTarget" />
+      <JobExpectationWorkspace v-if="!user.is_admin" :key="expectationRevision" v-show="section === 'recommend'" :resumes="resumes" :version-id="versionId" :enabled="config.shared_jobs_enabled" :jobs="sharedJobs" :targets="jobs" @choose-version="chooseVersion" @target-added="targetAdded" @view-target="viewTarget" />
       <template v-if="section === 'overview'">
         <div class="heading"><div><h1>{{ user.name }}，继续你的求职准备</h1><p>先确认简历和岗位，再开始分析与练习。</p></div><button class="primary" @click="section='resume'">管理我的简历 →</button></div>
         <div class="metrics"><div class="card"><b>{{ resumes.length }}</b><small>已保存简历</small><p>{{ resumes.flatMap(r => r.versions).filter(v => v.status === 'confirmed').length }} 个已确认版本</p></div><div class="card"><b>{{ jobs.length }}</b><small>目标岗位</small><p>{{ jobs.filter(j => j.status === 'confirmed').length }} 个已确认岗位</p></div><div class="card"><b>{{ interviews.filter(i => i.status === 'completed').length }}</b><small>已完成面试</small><p>{{ reports.length }} 份历史匹配报告</p></div></div>
@@ -232,9 +243,12 @@ onMounted(() => run(async () => {
           <form v-if="adminDraft" id="admin-review-form" class="card" @submit.prevent="saveSharedJob"><h2>核对与审核</h2><label>岗位名称<input v-model="adminDraft.title" required maxlength="120"></label><label>单位<input v-model="adminDraft.company" maxlength="120"></label><div class="form-row"><label>地点<input v-model="adminDraft.location" maxlength="120"></label><label>薪资<input v-model="adminDraft.salary" maxlength="120"></label></div><label>岗位类型<select v-model="adminDraft.category"><option value="full_time">全职</option><option value="internship">实习</option><option value="part_time">兼职</option><option value="unspecified">不限</option><option value="unknown">未提供</option></select></label><label>学历要求<input v-model="adminDraft.education" maxlength="300"></label><label>专业要求<input v-model="adminDraft.major" maxlength="500"></label><label>JD<textarea v-model="adminDraft.description" required maxlength="20000" rows="12"></textarea></label><div class="form-row"><label>行业类别<input v-model="adminDraft.industry" maxlength="200"></label><label>职能类别<input v-model="adminDraft.job_function" maxlength="200"></label></div><label>经验要求<input v-model="adminDraft.experience" maxlength="200"></label><label>原始来源<input v-model="adminDraft.source_url" required type="url"></label><p class="muted">审核方式：{{ adminDraft.review_method === 'initial_batch_default' ? '首次导入默认通过' : adminDraft.review_method === 'manual' ? '人工审核' : '待核对' }} · 解析质量：{{ adminDraft.description_quality }} · 最近核验：{{ adminDraft.last_checked_at || '未知' }}</p><div class="actions"><button class="secondary" :disabled="busy">保存修改</button><button type="button" class="primary" :disabled="busy" @click="updateSharedStatus(adminDraft, 'published')">审核通过</button><button type="button" class="secondary" :disabled="busy" @click="updateSharedStatus(adminDraft, 'needs_review')">退回待审核</button><button type="button" class="danger" :disabled="busy" @click="updateSharedStatus(adminDraft, 'inactive')">停用</button></div></form></div>
       </template>
       <template v-else-if="section === 'resume'">
+        <ResumeOnboarding v-if="!resumes.length && !manualEditing" :busy="busy" @upload="uploadFile" @manual="manualResume" @saved="expectationRevision++" />
+        <template v-else>
         <div class="heading"><div><h1>我的简历</h1><p>支持 PDF、DOCX、UTF-8 TXT，最多 5 MB；扫描件可手动录入。</p></div><div class="actions"><button class="secondary" :disabled="busy" @click="manualResume">手动录入</button><label class="primary upload-label" :class="{ disabled: busy }">上传简历<input type="file" accept=".pdf,.docx,.txt" :disabled="busy" @change="upload"></label></div></div>
         <div class="split"><div class="card"><h2>简历与版本</h2><p v-if="!resumes.length" class="muted">尚未上传简历，可以先手动录入。</p><div v-for="r in resumes" :key="r.id" class="resume-group"><h3>{{ r.name }}</h3><button v-for="v in r.versions" :key="v.id" class="job" :class="{ selected: versionId === v.id }" @click="chooseVersion(v.id)"><span>{{ v.name }} · v{{ v.number }}</span><span class="pill" :class="{ green: v.status === 'confirmed' }">{{ statusName(v.status) }}</span></button><a v-if="r.filename" class="link" :href="`/api/v1/resumes/${r.id}/file`">下载原文件</a><button v-if="r.filename" class="link reparse" :disabled="busy" @click="reparse(r.id)">重新解析原文件</button></div></div>
-        <form class="card" @submit.prevent="saveResume"><h2>{{ version ? '核对与编辑' : '手动录入简历' }}</h2><p v-if="version?.parse_error" class="error-text">{{ version.parse_error }}</p><label>简历名称<input v-model="resumeDraft.name" required maxlength="120"></label><label>简历文本<textarea v-model="resumeDraft.text" required maxlength="40000" rows="15" placeholder="粘贴真实的教育、技能和项目经历…" /></label><p class="muted">确认后另存为新版本，旧版本和历史报告均保留。请勿加入不存在的经历或成果。</p><div class="actions"><button class="primary" :disabled="busy || !resumeDraft.text.trim()">{{ version ? '确认并保存新版本' : '保存待确认简历' }}</button><button v-if="version" type="button" class="danger" :disabled="busy" @click="removeResume">删除整份简历</button></div></form></div>
+        <form class="card" @submit.prevent="saveResume"><h2>{{ version ? '核对与编辑' : '手动录入简历' }}</h2><p v-if="version?.parse_error" class="error-text">{{ version.parse_error }}</p><label>简历名称<input v-model="resumeDraft.name" required maxlength="120"></label><label>简历文本<textarea v-model="resumeDraft.text" required maxlength="40000" rows="15" placeholder="粘贴真实的教育、技能和项目经历…" /></label><p class="muted">确认后另存为新版本，旧版本和历史报告均保留。请勿加入不存在的经历或成果。</p><div class="actions"><button class="primary" :disabled="busy || !resumeDraft.text.trim()">{{ version ? '确认并保存新版本' : '保存待确认简历' }}</button><button v-if="manualEditing" type="button" class="secondary" :disabled="busy" @click="cancelManualResume">取消填写</button><button v-if="version" type="button" class="danger" :disabled="busy" @click="removeResume">删除整份简历</button></div></form></div>
+        </template>
       </template>
       <template v-else-if="section === 'jobs'">
         <div class="heading"><div><h1>目标岗位</h1><p>粘贴招聘描述，核对每一项要求和原文依据。</p></div><button class="primary" :disabled="busy" @click="newJob">新增岗位</button></div>

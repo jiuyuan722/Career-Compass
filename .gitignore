@@ -8,3 +8,5 @@ frontend/playwright-report/
 backend/data/
 .env
 .venv/
+.scratch/uv-cache/
+.scratch/playwright-browsers/
