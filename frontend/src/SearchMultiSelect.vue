@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { FilterOption } from './api'
 
-const props = defineProps<{ id: string; label: string; modelValue: string[]; options: FilterOption[]; disabled?: boolean; creatable?: boolean; compact?: boolean; single?: boolean }>()
+const props = defineProps<{ id: string; label: string; modelValue: string[]; options: FilterOption[]; disabled?: boolean; creatable?: boolean; compact?: boolean; single?: boolean; hideUnlimited?: boolean; hideSearch?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string[]] }>()
 const root = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLButtonElement | null>(null)
@@ -12,7 +12,7 @@ const open = ref(false)
 const query = ref('')
 const search = ref('')
 const showAll = ref(false)
-const group = ref('')
+const selectedGroups = ref<string[]>([])
 const groups = computed(() => [...new Set(props.options.map(option => option.group).filter((value): value is string => !!value))])
 const composing = ref(false)
 const normalize = (value: string) => value.replace(/\s+/g, '').toLocaleLowerCase()
@@ -21,15 +21,18 @@ const scrollTop = ref(0)
 let timer: ReturnType<typeof setTimeout> | undefined
 const candidates = computed(() => {
   const term = normalize(search.value)
-  const grouped = group.value ? props.options.filter(option => option.group === group.value) : props.options
-  const matches = term ? grouped.filter(option => [option.label || option.value, option.group || '', ...(option.aliases || [])].some(value => normalize(value).includes(term))) : showAll.value || group.value ? grouped : grouped.slice(0, props.compact ? 30 : 12)
+  const grouped = selectedGroups.value.length ? props.options.filter(option => !!option.group && selectedGroups.value.includes(option.group)) : props.options
+  const matches = term ? grouped.filter(option => [option.label || option.value, option.group || '', ...(option.aliases || [])].some(value => normalize(value).includes(term))) : props.hideSearch || showAll.value || selectedGroups.value.length ? grouped : grouped.slice(0, props.compact ? 30 : 12)
   return props.creatable && term && !props.options.some(option => [option.label || option.value, ...(option.aliases || [])].some(value => normalize(value) === term))
     ? [{ value: search.value.trim() }, ...matches] : matches
 })
 const start = computed(() => Math.max(0, Math.floor(scrollTop.value / 40) - 4))
 const visible = computed(() => candidates.value.slice(start.value, start.value + 16))
 const labelFor = (value: string) => props.options.find(option => option.value === value)?.label || value
-watch(group, () => { active.value = 0; scrollTop.value = 0; if (list.value) list.value.scrollTop = 0 })
+watch(selectedGroups, () => { active.value = 0; scrollTop.value = 0; if (list.value) list.value.scrollTop = 0 })
+function toggleGroup(name: string) {
+  selectedGroups.value = selectedGroups.value.includes(name) ? selectedGroups.value.filter(value => value !== name) : [...selectedGroups.value, name]
+}
 function scheduleSearch() {
   clearTimeout(timer)
   if (composing.value) return
@@ -39,8 +42,11 @@ watch(query, scheduleSearch)
 watch(() => props.disabled, disabled => { if (disabled) open.value = false })
 async function openPanel() {
   if (props.disabled) return
-  open.value = true; query.value = ''; search.value = ''; group.value = ''; showAll.value = false; scrollTop.value = 0; active.value = 0
-  await nextTick(); input.value?.focus()
+  clearTimeout(timer)
+  open.value = true; query.value = ''; search.value = ''; selectedGroups.value = []; showAll.value = false; scrollTop.value = 0; active.value = 0
+  await nextTick()
+  if (!props.hideSearch) input.value?.focus()
+  else trigger.value?.focus()
 }
 function closePanel() { open.value = false; trigger.value?.focus() }
 function toggle(value: string) {
@@ -62,7 +68,7 @@ function keys(event: KeyboardEvent) {
       scrollTop.value = list.value.scrollTop
     }
   }
-  if (event.key === 'Enter' && event.target === input.value) {
+  if (event.key === 'Enter' && (event.target === input.value || (props.hideSearch && open.value && event.target === trigger.value))) {
     event.preventDefault()
     const option = candidates.value[active.value]
     if (option) toggle(option.value)
@@ -77,7 +83,7 @@ onBeforeUnmount(() => { clearTimeout(timer); document.removeEventListener('point
   <div ref="root" class="multi-select" @keydown="keys">
     <span class="field-label" :id="`${id}-label`">{{ label }}</span>
     <button ref="trigger" type="button" role="combobox" :aria-label="label" :aria-expanded="open" :aria-controls="`${id}-list`" aria-haspopup="listbox" :disabled="disabled" class="multi-trigger" @click="open ? closePanel() : openPanel()">
-      <span>{{ modelValue.length ? single ? labelFor(modelValue[0]!) : `已选择 ${modelValue.length} 项` : '不限' }}</span><span aria-hidden="true">⌄</span>
+      <span>{{ modelValue.length ? single ? labelFor(modelValue[0]!) : `已选择 ${modelValue.length} 项` : hideUnlimited ? `请选择${label}` : '不限' }}</span><span aria-hidden="true">⌄</span>
     </button>
     <div v-if="modelValue.length && !single" class="selected-values">
       <button v-for="value in modelValue" :key="value" type="button" class="selected-value" :disabled="disabled" :title="labelFor(value)" :aria-label="`移除${label}：${labelFor(value)}`" @click="toggle(value)">{{ labelFor(value) }} <span aria-hidden="true">×</span></button>
@@ -86,11 +92,11 @@ onBeforeUnmount(() => { clearTimeout(timer); document.removeEventListener('point
       <div class="mobile-shade" @click="closePanel" />
       <div class="select-panel">
         <div class="panel-title"><strong>{{ label }}</strong><button type="button" class="link" @click="closePanel">完成选择</button></div>
-        <input ref="input" v-model="query" type="search" role="searchbox" :aria-label="`搜索${label}`" :aria-controls="`${id}-list`" :aria-activedescendant="candidates.length ? `${id}-option-${active}` : undefined" placeholder="输入关键词快速查找" autocomplete="off" @compositionstart="composing = true" @compositionend="composing = false; scheduleSearch()">
-        <div v-if="groups.length" class="role-groups" role="group" aria-label="岗位大类"><button type="button" :aria-pressed="!group" @click="group = ''">全部大类</button><button v-for="name in groups" :key="name" type="button" :aria-pressed="group === name" @click="group = name">{{ name }}</button></div>
+        <input v-if="!hideSearch" ref="input" v-model="query" type="search" role="searchbox" :aria-label="`搜索${label}`" :aria-controls="`${id}-list`" :aria-activedescendant="candidates.length ? `${id}-option-${active}` : undefined" placeholder="输入关键词快速查找" autocomplete="off" @compositionstart="composing = true" @compositionend="composing = false; scheduleSearch()">
+        <div v-if="groups.length" class="role-groups" role="group" aria-label="岗位大类"><button type="button" :aria-pressed="!selectedGroups.length" @click="selectedGroups = []">全部大类</button><button v-for="name in groups" :key="name" type="button" :aria-pressed="selectedGroups.includes(name)" @click="toggleGroup(name)">{{ name }}</button></div>
         <div :id="`${id}-list`" role="listbox" :aria-multiselectable="!single" :aria-label="`${label}选项`">
-          <button type="button" class="unlimited" role="option" aria-label="不限" :aria-selected="!modelValue.length" @click="clear">不限 <span v-if="!modelValue.length" aria-hidden="true">✓</span></button>
-          <small class="option-hint">{{ search ? `找到 ${candidates.length} 项` : showAll ? `全部 ${options.length} 项` : '常用选项 · 输入关键词可搜索全部' }}</small>
+          <button v-if="!hideUnlimited" type="button" class="unlimited" role="option" aria-label="不限" :aria-selected="!modelValue.length" @click="clear">不限 <span v-if="!modelValue.length" aria-hidden="true">✓</span></button>
+          <small class="option-hint">{{ hideSearch ? '请选择所需条件' : search ? `找到 ${candidates.length} 项` : selectedGroups.length ? `已选 ${selectedGroups.length} 个大类 · 岗位可多选` : showAll ? `全部 ${options.length} 项` : '常用选项 · 输入关键词可搜索全部' }}</small>
           <div v-if="compact" class="compact-options">
             <button v-for="(option, index) in candidates" :id="`${id}-option-${index}`" :key="option.value" type="button" role="option" :aria-label="option.label || option.value" :aria-selected="modelValue.includes(option.value)" :class="{ chosen: modelValue.includes(option.value) }" :title="option.label || option.value" @click="toggle(option.value)"><span>{{ option.label || option.value }}</span><small v-if="option.count !== undefined">{{ option.count }}</small></button>
           </div>
@@ -101,7 +107,7 @@ onBeforeUnmount(() => { clearTimeout(timer); document.removeEventListener('point
           </div>
           <p v-if="!candidates.length" class="muted">没有匹配选项，请换个关键词。</p>
         </div>
-        <button v-if="!search && !group && !showAll && options.length > (compact ? 30 : 12)" type="button" class="link all-options" @click="showAll = true">查看全部 {{ options.length }} 项</button>
+        <button v-if="!hideSearch && !search && !selectedGroups.length && !showAll && options.length > (compact ? 30 : 12)" type="button" class="link all-options" @click="showAll = true">查看全部 {{ options.length }} 项</button>
       </div>
     </template>
   </div>

@@ -120,14 +120,31 @@ const cityOptions = computed(() => {
       .map((value) => ({ value, count: 0 })),
   ];
 });
-const categoryOptions = ["full_time", "internship"].map(
-  (value) => ({ value, label: jobCategoryName(value) }),
+const categoryOptions = ["full_time", "internship"].map((value) => ({
+  value,
+  label: jobCategoryName(value),
+}));
+const educationOptions = ["中专", "高中", "大专", "本科", "硕士", "博士"].map(
+  (value) => ({ value }),
 );
-const educationOptions = ['中专', '高中', '大专', '本科', '硕士', '博士'].map(value => ({ value }));
-const salaryOptions = [1000, 2000, 3000, 4000, 5000, 6000, 8000, 10000, 15000, 20000, 30000].map(value => ({ value: String(value), label: `${value.toLocaleString()} 元/月` }));
-const educationChoice = computed({ get: () => draft.value.education ? [draft.value.education] : [], set: (values: string[]) => { draft.value.education = values[0] || ''; } });
-const salaryChoice = computed({ get: () => draft.value.min_salary ? [String(draft.value.min_salary)] : [], set: (values: string[]) => { draft.value.min_salary = Number(values[0] || 0); } });
-
+const salaryOptions = [
+  1000, 2000, 3000, 4000, 5000, 6000, 8000, 10000, 15000, 20000, 30000,
+].map((value) => ({
+  value: String(value),
+  label: `${value.toLocaleString()} 元/月`,
+}));
+const educationChoice = computed({
+  get: () => (draft.value.education ? [draft.value.education] : []),
+  set: (values: string[]) => {
+    draft.value.education = values[0] || "";
+  },
+});
+const salaryChoice = computed({
+  get: () => (draft.value.min_salary ? [String(draft.value.min_salary)] : []),
+  set: (values: string[]) => {
+    draft.value.min_salary = Number(values[0] || 0);
+  },
+});
 type Entry = { job: SharedJob; match?: Recommendation["jobs"][number] };
 const entries = computed<Entry[]>(() =>
   result.value
@@ -196,7 +213,9 @@ function openEditor(item?: JobExpectation) {
     const value = item?.filters[key] ?? values[key];
     Object.assign(values, { [key]: Array.isArray(value) ? [...value] : value });
   }
-  values.categories = values.categories.filter(value => value !== 'part_time');
+  values.categories = values.categories.filter(
+    (value) => value !== "part_time",
+  );
   values.published_days = 0;
   draft.value = values;
   editing.value = true;
@@ -362,7 +381,7 @@ function closeDetails() {
           :disabled="saving || deleting"
           @click="editing = false"
         >
-          取消编辑
+          返回
         </button>
       </div>
       <form
@@ -387,9 +406,33 @@ function closeDetails() {
             creatable
             :disabled="saving || deleting"
           />
-          <SearchMultiSelect id="expected-nature" label="工作性质" v-model="draft.categories" :options="categoryOptions" :disabled="saving || deleting" />
-          <SearchMultiSelect id="expected-education" label="本人学历" v-model="educationChoice" :options="educationOptions" single :disabled="saving || deleting" />
-          <SearchMultiSelect id="expected-salary" label="最低月薪" v-model="salaryChoice" :options="salaryOptions" single :disabled="saving || deleting" />
+          <SearchMultiSelect
+            id="expected-category"
+            label="工作性质"
+            v-model="draft.categories"
+            :options="categoryOptions"
+            hide-unlimited
+            hide-search
+            :disabled="saving || deleting"
+          />
+          <SearchMultiSelect
+            id="expected-education"
+            label="本人学历"
+            v-model="educationChoice"
+            :options="educationOptions"
+            single
+            hide-search
+            :disabled="saving || deleting"
+          />
+          <SearchMultiSelect
+            id="expected-salary"
+            label="最低月薪"
+            v-model="salaryChoice"
+            :options="salaryOptions"
+            single
+            hide-search
+            :disabled="saving || deleting"
+          />
           <SearchMultiSelect
             v-if="draft.job_functions.length"
             id="expected-functions"
@@ -403,6 +446,8 @@ function closeDetails() {
             label="行业类别"
             v-model="draft.industries"
             :options="options.industries"
+            compact
+            hide-search
             :disabled="saving || deleting"
           />
           <SearchMultiSelect
@@ -472,25 +517,30 @@ function closeDetails() {
           </button>
         </div>
         <div v-if="expectations.length" class="expectation-list">
-          <button
+          <article
             v-for="item in expectations"
             :key="item.id"
-            type="button"
             class="expectation-chip"
-            :aria-pressed="activeId === item.id"
-            @click="openEditor(item)"
+            :aria-current="activeId === item.id ? 'true' : undefined"
           >
-            <span class="expectation-title"
-              ><strong>{{ label(item) }}</strong
-              ><span class="expectation-state">{{
-                activeId === item.id ? "已应用 · 编辑 →" : "查看与编辑 →"
-              }}</span></span
-            ><span class="expectation-summary"
-              ><span v-for="text in overview(item)" :key="text">{{
-                text
-              }}</span></span
-            >
-          </button>
+            <div class="expectation-title">
+              <strong>{{ label(item) }}</strong
+              ><span class="expectation-actions"
+                ><span v-if="activeId === item.id" class="expectation-state"
+                  >已应用</span
+                ><button
+                  type="button"
+                  class="detail-button"
+                  @click.stop="openEditor(item)"
+                >
+                  详情
+                </button></span
+              >
+            </div>
+            <div class="expectation-summary">
+              <span v-for="text in overview(item)" :key="text">{{ text }}</span>
+            </div>
+          </article>
         </div>
         <p
           v-else-if="!loading && !initializationFailed"
@@ -824,18 +874,6 @@ function closeDetails() {
   gap: 12px;
   margin-top: 20px;
 }
-.expectation-list button {
-  border: 1px solid #dde3ef;
-  color: #526077;
-  background: white;
-  border-radius: 9px;
-  padding: 10px 16px;
-}
-.expectation-list button[aria-pressed="true"] {
-  border-color: #7182fa;
-  color: #4053df;
-  background: #eef0ff;
-}
 .expectation-chip {
   display: block;
   width: 100%;
@@ -843,6 +881,15 @@ function closeDetails() {
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+  border: 1px solid #dde3ef;
+  color: #526077;
+  background: white;
+  border-radius: 9px;
+  padding: 14px 16px;
+}
+.expectation-chip[aria-current="true"] {
+  border-color: #7182fa;
+  background: #eef0ff;
 }
 .expectation-title {
   display: flex;
@@ -852,10 +899,18 @@ function closeDetails() {
   gap: 8px;
 }
 .expectation-title strong {
-  font-size: 16px;
+  font-size: 17px;
+  font-weight: 700;
+  color: #172033;
+}
+.expectation-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
 }
 .expectation-state {
   font-size: 12px;
+  color: #4053df;
 }
 .expectation-summary {
   display: flex;
@@ -884,12 +939,6 @@ function closeDetails() {
 }
 .editor-grid label {
   margin: 0;
-}
-.field-label {
-  display: block;
-  color: #4b5872;
-  font-size: 13px;
-  margin-bottom: 6px;
 }
 .delete-confirm {
   margin-top: 20px;
