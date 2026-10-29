@@ -1,0 +1,129 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { FilterOption } from './api'
+
+const props = defineProps<{ id: string; label: string; modelValue: string[]; options: FilterOption[]; disabled?: boolean; creatable?: boolean; compact?: boolean }>()
+const emit = defineEmits<{ 'update:modelValue': [value: string[]] }>()
+const root = ref<HTMLElement | null>(null)
+const trigger = ref<HTMLButtonElement | null>(null)
+const input = ref<HTMLInputElement | null>(null)
+const list = ref<HTMLElement | null>(null)
+const open = ref(false)
+const query = ref('')
+const search = ref('')
+const showAll = ref(false)
+const composing = ref(false)
+const active = ref(0)
+const scrollTop = ref(0)
+let timer: ReturnType<typeof setTimeout> | undefined
+const candidates = computed(() => {
+  const term = search.value.trim().toLocaleLowerCase()
+  const matches = term ? props.options.filter(option => option.value.toLocaleLowerCase().includes(term)) : showAll.value ? props.options : props.options.slice(0, props.compact ? 30 : 12)
+  return props.creatable && term && !props.options.some(option => option.value.toLocaleLowerCase() === term)
+    ? [{ value: search.value.trim() }, ...matches] : matches
+})
+const start = computed(() => Math.max(0, Math.floor(scrollTop.value / 40) - 4))
+const visible = computed(() => candidates.value.slice(start.value, start.value + 16))
+const labelFor = (value: string) => props.options.find(option => option.value === value)?.value || value
+function scheduleSearch() {
+  clearTimeout(timer)
+  if (composing.value) return
+  timer = setTimeout(() => { search.value = query.value; active.value = 0; scrollTop.value = 0; if (list.value) list.value.scrollTop = 0 }, 100)
+}
+watch(query, scheduleSearch)
+watch(() => props.disabled, disabled => { if (disabled) open.value = false })
+async function openPanel() {
+  if (props.disabled) return
+  open.value = true; query.value = ''; search.value = ''; showAll.value = false; scrollTop.value = 0; active.value = 0
+  await nextTick(); input.value?.focus()
+}
+function closePanel() { open.value = false; trigger.value?.focus() }
+function toggle(value: string) {
+  emit('update:modelValue', props.modelValue.includes(value) ? props.modelValue.filter(item => item !== value) : [...props.modelValue, value])
+}
+function keys(event: KeyboardEvent) {
+  if (event.isComposing || composing.value) return
+  if (event.key === 'Escape' && open.value) { event.preventDefault(); event.stopPropagation(); closePanel() }
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    if (!open.value) { void openPanel(); return }
+    active.value = Math.max(0, Math.min(candidates.value.length - 1, active.value + (event.key === 'ArrowDown' ? 1 : -1)))
+    if (list.value) {
+      const top = active.value * 40
+      if (top < list.value.scrollTop) list.value.scrollTop = top
+      if (top + 40 > list.value.scrollTop + list.value.clientHeight) list.value.scrollTop = top + 40 - list.value.clientHeight
+      scrollTop.value = list.value.scrollTop
+    }
+  }
+  if (event.key === 'Enter' && event.target === input.value) {
+    event.preventDefault()
+    const option = candidates.value[active.value]
+    if (option) toggle(option.value)
+  }
+}
+function outside(event: PointerEvent) { if (open.value && !root.value?.contains(event.target as Node)) open.value = false }
+onMounted(() => document.addEventListener('pointerdown', outside))
+onBeforeUnmount(() => { clearTimeout(timer); document.removeEventListener('pointerdown', outside) })
+</script>
+
+<template>
+  <div ref="root" class="multi-select" @keydown="keys">
+    <span class="field-label" :id="`${id}-label`">{{ label }}</span>
+    <button ref="trigger" type="button" role="combobox" :aria-label="label" :aria-expanded="open" :aria-controls="`${id}-list`" aria-haspopup="listbox" :disabled="disabled" class="multi-trigger" @click="open ? closePanel() : openPanel()">
+      <span>{{ modelValue.length ? `已选择 ${modelValue.length} 项` : '不限' }}</span><span aria-hidden="true">⌄</span>
+    </button>
+    <div v-if="modelValue.length" class="selected-values">
+      <button v-for="value in modelValue" :key="value" type="button" class="selected-value" :disabled="disabled" :title="labelFor(value)" :aria-label="`移除${label}：${labelFor(value)}`" @click="toggle(value)">{{ labelFor(value) }} <span aria-hidden="true">×</span></button>
+    </div>
+    <template v-if="open">
+      <div class="mobile-shade" @click="closePanel" />
+      <div class="select-panel">
+        <div class="panel-title"><strong>{{ label }}</strong><button type="button" class="link" @click="closePanel">完成选择</button></div>
+        <input ref="input" v-model="query" type="search" role="searchbox" :aria-label="`搜索${label}`" :aria-controls="`${id}-list`" :aria-activedescendant="candidates.length ? `${id}-option-${active}` : undefined" placeholder="输入关键词快速查找" autocomplete="off" @compositionstart="composing = true" @compositionend="composing = false; scheduleSearch()">
+        <div :id="`${id}-list`" role="listbox" aria-multiselectable="true" :aria-label="`${label}选项`">
+          <button type="button" class="unlimited" role="option" aria-label="不限" :aria-selected="!modelValue.length" @click="emit('update:modelValue', [])">不限 <span v-if="!modelValue.length" aria-hidden="true">✓</span></button>
+          <small class="option-hint">{{ search ? `找到 ${candidates.length} 项` : showAll ? `全部 ${options.length} 项` : '常用选项 · 输入关键词可搜索全部' }}</small>
+          <div v-if="compact" class="compact-options">
+            <button v-for="(option, index) in candidates" :id="`${id}-option-${index}`" :key="option.value" type="button" role="option" :aria-label="option.value" :aria-selected="modelValue.includes(option.value)" :class="{ chosen: modelValue.includes(option.value) }" :title="option.value" @click="toggle(option.value)"><span>{{ option.value }}</span><small v-if="option.count !== undefined">{{ option.count }}</small></button>
+          </div>
+          <div v-else-if="candidates.length" ref="list" class="virtual-options" :style="{ height: `${Math.min(320, candidates.length * 40)}px` }" @scroll="scrollTop = ($event.target as HTMLElement).scrollTop">
+            <div :style="{ height: `${candidates.length * 40}px`, position: 'relative' }">
+              <button v-for="(option, index) in visible" :id="`${id}-option-${start + index}`" :key="option.value" type="button" role="option" class="virtual-option" :class="{ chosen: modelValue.includes(option.value), focused: active === start + index }" :style="{ top: `${(start + index) * 40}px` }" :aria-label="option.value" :aria-selected="modelValue.includes(option.value)" :title="option.value" @click="toggle(option.value)"><span>{{ option.value }}</span><small>{{ option.count === undefined ? '自定义关键词' : `${option.count} 个岗位` }}</small><span v-if="modelValue.includes(option.value)" aria-hidden="true">✓</span></button>
+            </div>
+          </div>
+          <p v-if="!candidates.length" class="muted">没有匹配选项，请换个关键词。</p>
+        </div>
+        <button v-if="!search && !showAll && options.length > (compact ? 30 : 12)" type="button" class="link all-options" @click="showAll = true">查看全部 {{ options.length }} 项</button>
+        <small>数量为整个可见岗位库的数量。</small>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.multi-select { position: relative; min-width: 0; }
+.field-label { display: block; margin-bottom: 6px; color: #4b5872; font-size: 13px; }
+.multi-trigger { display: flex; width: 100%; align-items: center; justify-content: space-between; border: 1px solid #dce2ee; background: white; color: #172033; border-radius: 9px; padding: 10px 12px; text-align: left; }
+.selected-values { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.selected-value { max-width: 100%; padding: 3px 7px; border: 1px solid #d6ddff; border-radius: 6px; color: #4053df; background: #f1f3ff; font-size: 12px; overflow-wrap: anywhere; }
+.select-panel { position: absolute; left: 0; top: 72px; width: max(100%, 360px); max-width: calc(100vw - 40px); z-index: 50; background: white; border: 1px solid #dce2ee; border-radius: 12px; padding: 14px; box-shadow: 0 12px 36px #17203326; }
+.panel-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.panel-title .link { padding: 0; }
+.unlimited { display: flex; justify-content: space-between; width: 100%; border: 0; border-radius: 6px; background: #f4f6fc; color: #4053df; padding: 8px 10px; margin-top: 10px; }
+.option-hint { display: block; padding: 10px 0 5px; }
+.virtual-options { overflow-y: auto; overscroll-behavior: contain; }
+.virtual-option { display: flex; align-items: center; gap: 8px; position: absolute; width: 100%; height: 40px; padding: 0 9px; text-align: left; background: white; border: 0; border-radius: 5px; color: #35425a; }
+.virtual-option > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.virtual-option small { flex-shrink: 0; font-size: 10px; }
+.virtual-option:hover, .virtual-option.focused { background: #f2f5fc; }
+.virtual-option.chosen, .compact-options .chosen { background: #eef0ff; color: #4053df; }
+.compact-options { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; max-height: 320px; overflow-y: auto; }
+.compact-options button { display: flex; align-items: center; justify-content: space-between; gap: 4px; border: 1px solid #e5e9f1; background: white; border-radius: 6px; padding: 7px; text-align: left; color: #35425a; font-size: 12px; }
+.compact-options span { overflow-wrap: anywhere; }
+.select-panel > small { display: block; margin-top: 8px; font-size: 10px; }
+.mobile-shade { display: none; }
+@media(max-width: 650px) {
+  .mobile-shade { display: block; position: fixed; inset: 0; background: #17203366; z-index: 99; }
+  .select-panel { position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-width: 100%; max-height: 85vh; overflow-y: auto; border-radius: 16px 16px 0 0; z-index: 100; padding: 18px 18px 28px; }
+}
+</style>

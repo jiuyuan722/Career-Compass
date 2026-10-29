@@ -1,0 +1,27 @@
+import { describe, expect, it, vi } from 'vitest'
+import { canAnalyze, currentVersion, errorMessage, api } from './api'
+import type { Resume, Job } from './api'
+
+describe('workflow prerequisites', () => {
+  const resumes: Resume[] = [{ id: 'r', name: '简历', versions: [{ id: 'draft', resume_id: 'r', name: '简历', number: 1, status: 'needs_confirmation', text: 'SQL', parse_error: null }, { id: 'confirmed', resume_id: 'r', name: '简历', number: 2, status: 'confirmed', text: 'SQL', parse_error: null }] }]
+  const job: Job = { id: 'j', title: '分析', company: '', location: '', description: 'SQL', requirements: [], revision: 1, status: 'confirmed' }
+  it('finds the selected historical version instead of always using the latest', () => {
+    expect(currentVersion(resumes, 'draft')?.number).toBe(1)
+    expect(currentVersion(resumes, 'confirmed')?.number).toBe(2)
+  })
+  it('requires both inputs to be confirmed', () => {
+    expect(canAnalyze(currentVersion(resumes, 'draft'), job)).toBe(false)
+    expect(canAnalyze(currentVersion(resumes, 'confirmed'), { ...job, status: 'needs_confirmation' })).toBe(false)
+    expect(canAnalyze(currentVersion(resumes, 'confirmed'), job)).toBe(true)
+    expect(canAnalyze(undefined, job)).toBe(false)
+  })
+})
+describe('API errors', () => {
+  it('renders validation messages in readable text', () => {
+    expect(errorMessage([{ msg: '内容不能为空' }])).toBe('内容不能为空')
+  })
+  it('does not report an unsuccessful upload as completed', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail: '仅支持 PDF、DOCX 和 UTF-8 TXT 文件' }), { status: 415 })))
+    try { await expect(api('/resumes', { method: 'POST', body: new FormData() })).rejects.toThrow('仅支持 PDF') } finally { vi.unstubAllGlobals() }
+  })
+})

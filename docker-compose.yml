@@ -1,0 +1,66 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: career
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-career-local-change-me}
+      POSTGRES_DB: career
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U career"]
+      interval: 5s
+      retries: 10
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-career-local}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-career-storage-change-me}
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    volumes: ["object-data:/data"]
+  storage-init:
+    image: minio/mc:latest
+    depends_on: [minio]
+    environment:
+      MINIO_USER: ${S3_ACCESS_KEY:-career-local}
+      MINIO_PASSWORD: ${S3_SECRET_KEY:-career-storage-change-me}
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        for attempt in 1 2 3 4 5 6 7 8 9 10; do
+          if mc alias set local http://minio:9000 "$$MINIO_USER" "$$MINIO_PASSWORD"; then
+            mc mb --ignore-existing local/career-private && exit 0
+          fi
+          sleep 3
+        done
+        exit 1
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://career:${POSTGRES_PASSWORD:-career-local-change-me}@db:5432/career
+      AUTO_CREATE_SCHEMA: "false"
+      STORAGE_BACKEND: s3
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_ENDPOINT: http://127.0.0.1:9000
+      S3_BUCKET: career-private
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-career-local}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-career-storage-change-me}
+      OLLAMA_URL: http://host.docker.internal:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      db: { condition: service_healthy }
+      storage-init: { condition: service_completed_successfully }
+  web:
+    image: node:24-alpine
+    working_dir: /app
+    environment: { API_PROXY_TARGET: "http://api:8000" }
+    volumes: ["./frontend:/app", "web-dependencies:/app/node_modules"]
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
+    ports: ["127.0.0.1:5173:5173"]
+    depends_on: [api]
+volumes:
+  postgres-data:
+  object-data:
+  web-dependencies:

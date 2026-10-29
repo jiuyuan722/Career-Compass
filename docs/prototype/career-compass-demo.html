@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>职途领航 · MVP Demo</title>
+  <style>
+    :root { --ink:#172033; --muted:#6d7890; --line:#e5e9f1; --paper:#fff; --canvas:#f5f7fb; --blue:#4e63f5; --blue-soft:#eef0ff; --green:#1a9a75; --green-soft:#e6f7f1; --amber:#b96b09; --amber-soft:#fff3dd; --red:#c54c5a; --shadow:0 18px 45px rgba(31,48,88,.10); }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--canvas); font:14px/1.55 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    button, input, textarea { font:inherit; }
+    button { cursor:pointer; }
+    .shell { min-height:100vh; }
+    .topbar { height:72px; padding:0 34px; display:flex; align-items:center; justify-content:space-between; background:rgba(255,255,255,.9); border-bottom:1px solid var(--line); }
+    .brand { display:flex; gap:11px; align-items:center; font-weight:800; letter-spacing:-.02em; font-size:18px; }
+    .brand-mark { width:30px; height:30px; display:grid; place-items:center; border-radius:10px; color:white; background:linear-gradient(135deg,#6375ff,#3c4ee4); box-shadow:0 8px 18px #6574ff40; }
+    .user { display:flex; gap:10px; align-items:center; color:var(--muted); }
+    .avatar { width:34px; height:34px; display:grid; place-items:center; border-radius:50%; background:#ffd7b0; color:#7e4c25; font-weight:700; }
+    .layout { display:grid; grid-template-columns:236px 1fr; min-height:calc(100vh - 72px); }
+    .sidebar { padding:28px 17px; background:#fff; border-right:1px solid var(--line); }
+    .eyebrow { margin:0 0 8px; color:var(--muted); font-size:11px; letter-spacing:.12em; text-transform:uppercase; font-weight:800; }
+    .side-title { margin:0 10px 23px; font-size:13px; color:var(--muted); }
+    .nav { display:grid; gap:5px; }
+    .nav button { border:0; border-radius:10px; padding:12px 13px; text-align:left; color:var(--muted); background:transparent; }
+    .nav button:hover, .nav button.active { color:var(--blue); background:var(--blue-soft); font-weight:700; }
+    .nav-icon { display:inline-block; width:23px; opacity:.75; }
+    .main { padding:38px clamp(24px,4vw,64px) 100px; max-width:1400px; width:100%; margin:auto; }
+    .page-heading { display:flex; align-items:flex-end; justify-content:space-between; gap:20px; margin-bottom:28px; }
+    h1 { margin:0; letter-spacing:-.04em; font-size:32px; line-height:1.15; }
+    h2 { margin:0; font-size:18px; letter-spacing:-.02em; }
+    h3 { margin:0; font-size:15px; }
+    .sub { margin:8px 0 0; color:var(--muted); }
+    .btn { border:0; border-radius:10px; padding:11px 16px; color:white; background:var(--blue); font-weight:700; box-shadow:0 9px 18px #5263ef2a; }
+    .btn:hover { filter:brightness(.96); transform:translateY(-1px); }
+    .btn.secondary { color:var(--ink); background:white; box-shadow:none; border:1px solid var(--line); }
+    .btn.ghost { color:var(--blue); background:var(--blue-soft); box-shadow:none; }
+    .grid { display:grid; gap:18px; }
+    .grid-3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .grid-2 { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .card { background:var(--paper); border:1px solid var(--line); border-radius:16px; padding:22px; box-shadow:0 4px 14px #19284d05; }
+    .card-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; margin-bottom:17px; }
+    .metric { font-size:32px; font-weight:800; letter-spacing:-.05em; }
+    .metric-label { color:var(--muted); font-size:12px; }
+    .delta { color:var(--green); font-size:12px; font-weight:700; }
+    .progress { height:8px; overflow:hidden; border-radius:99px; background:#edf0f5; }
+    .progress > span { display:block; height:100%; border-radius:inherit; background:var(--blue); }
+    .tag { display:inline-flex; align-items:center; gap:5px; padding:5px 9px; border-radius:7px; color:var(--blue); background:var(--blue-soft); font-size:12px; font-weight:700; }
+    .tag.green { color:var(--green); background:var(--green-soft); }
+    .tag.amber { color:var(--amber); background:var(--amber-soft); }
+    .tag.red { color:var(--red); background:#ffebed; }
+    .row { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+    .stack { display:grid; gap:13px; }
+    .muted { color:var(--muted); }
+    .small { font-size:12px; }
+    .section-label { margin:30px 0 13px; display:flex; align-items:center; justify-content:space-between; }
+    .job { padding:16px; border:1px solid var(--line); border-radius:12px; display:grid; gap:11px; background:#fff; }
+    .job.selected { border-color:#8390fa; box-shadow:0 0 0 3px #5263ef14; }
+    .job-title { font-weight:800; }
+    .job-company { color:var(--muted); font-size:12px; }
+    .job .row { align-items:flex-start; }
+    .score { width:50px; height:50px; display:grid; place-items:center; border-radius:50%; color:var(--green); background:var(--green-soft); font-weight:800; font-size:14px; }
+    .check-row { display:grid; grid-template-columns:1fr auto; gap:15px; align-items:center; padding:12px 0; border-bottom:1px solid var(--line); }
+    .check-row:last-child { border-bottom:0; }
+    .check-label { display:flex; gap:9px; align-items:flex-start; }
+    .dot { width:8px; height:8px; margin-top:7px; border-radius:50%; background:var(--green); flex:none; }
+    .dot.amber { background:#e5a132; }
+    .dot.red { background:var(--red); }
+    .bar-chart { display:flex; align-items:flex-end; gap:13px; height:130px; padding-top:15px; }
+    .bar-wrap { display:grid; gap:7px; justify-items:center; flex:1; height:100%; align-content:end; }
+    .bar { width:100%; max-width:42px; border-radius:7px 7px 3px 3px; background:#b5bdfc; }
+    .bar.current { background:var(--blue); }
+    .bar-wrap small { color:var(--muted); font-size:11px; }
+    .stepper { display:flex; gap:0; margin-bottom:30px; }
+    .step { flex:1; position:relative; display:flex; gap:9px; align-items:center; color:var(--muted); font-size:12px; }
+    .step:not(:last-child)::after { content:""; height:1px; background:var(--line); flex:1; margin:0 12px; }
+    .step.done { color:var(--blue); font-weight:700; }
+    .step-num { width:26px; height:26px; display:grid; place-items:center; border-radius:50%; background:#eef0f4; font-size:12px; }
+    .step.done .step-num, .step.active .step-num { color:#fff; background:var(--blue); }
+    .step.active { color:var(--ink); font-weight:700; }
+    .flow-columns { display:grid; grid-template-columns:1.1fr .9fr; gap:18px; align-items:start; }
+    .textarea { min-height:180px; width:100%; resize:vertical; border:1px solid var(--line); border-radius:10px; padding:14px; outline:0; color:var(--ink); }
+    .textarea:focus { border-color:var(--blue); box-shadow:0 0 0 3px #5263ef16; }
+    .question { padding:18px; border-radius:12px; background:#f8f9fc; border:1px solid var(--line); }
+    .choice { display:flex; gap:11px; align-items:center; padding:13px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; text-align:left; }
+    .choice:hover { border-color:#8390fa; }
+    .choice strong { display:block; margin-bottom:2px; }
+    .choice span { color:var(--muted); font-size:12px; }
+    .toast { position:fixed; right:24px; bottom:24px; padding:12px 15px; color:white; border-radius:10px; background:#172033; box-shadow:var(--shadow); opacity:0; transform:translateY(10px); transition:.2s; pointer-events:none; z-index:10; }
+    .toast.show { opacity:1; transform:none; }
+    .switcher { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); z-index:20; display:flex; gap:10px; align-items:center; padding:8px 11px; border:1px solid #2b3858; border-radius:99px; color:#e9edff; background:#1d2945; box-shadow:0 10px 30px #17203350; font-size:12px; }
+    .switcher button { width:28px; height:28px; border:0; border-radius:50%; color:#fff; background:#334365; }
+    .switcher button:hover { background:#5263f5; }
+    .switcher-label { min-width:160px; text-align:center; }
+    .variant-note { margin-top:17px; padding:11px 13px; border-radius:9px; color:#596783; background:#f8f9fc; border:1px dashed #d6dbea; font-size:12px; }
+    @media (max-width:900px) { .layout { grid-template-columns:1fr; } .sidebar { display:none; } .grid-3, .grid-2, .flow-columns { grid-template-columns:1fr; } .topbar { padding:0 18px; } .main { padding:28px 18px 95px; } .page-heading { align-items:flex-start; flex-direction:column; } .step span:not(.step-num) { display:none; } }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="toast" class="toast"></div>
+  <div class="switcher" aria-label="原型布局切换器">
+    <button id="prev" aria-label="上一个布局">←</button>
+    <span id="switcher-label" class="switcher-label"></span>
+    <button id="next" aria-label="下一个布局">→</button>
+  </div>
+  <script>
+    // Three variants of the MVP flow, switchable via ?variant=A|B|C.
+    const state = { section: 'overview', resume: '产品经理校招简历 · v2', job: '互联网产品经理', answer: '', uploaded: false };
+    const variants = [
+      { key:'A', name:'侧边栏工作台', render:renderA },
+      { key:'B', name:'四步引导流程', render:renderB },
+      { key:'C', name:'匹配分析工作区', render:renderC }
+    ];
+    const params = new URLSearchParams(location.search);
+    let current = Math.max(0, variants.findIndex(v => v.key === (params.get('variant') || 'A').toUpperCase()));
+    if (current < 0) current = 0;
+
+    function esc(value) { return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+    function nav(active) { return `<aside class="sidebar"><p class="eyebrow">职途领航</p><p class="side-title">求职准备工作台</p><nav class="nav">
+      ${[['overview','⌂','总览'],['resume','▤','我的简历'],['jobs','⌕','目标岗位'],['match','◎','匹配分析'],['interview','◌','模拟面试']].map(([key,icon,label]) => `<button class="${active===key?'active':''}" data-section="${key}"><span class="nav-icon">${icon}</span>${label}</button>`).join('')}
+      <div class="eyebrow" style="margin:22px 10px 4px">能力与发展</div>
+      ${[['profile','◈','能力画像'],['verify','◇','材料 AI 核验'],['graduate','✦','研究生精准育人']].map(([key,icon,label]) => `<button class="planned" data-planned="${label}"><span class="nav-icon">${icon}</span>${label}<span class="small" style="margin-left:auto;color:#9aa4b8">规划中</span></button>`).join('')}
+    </nav><div class="variant-note">这是一个交互原型。数据为模拟数据，操作结果只保存在当前页面。</div></aside>`; }
+    function topbar() { return `<header class="topbar"><div class="brand"><span class="brand-mark">↗</span>Career Compass</div><div class="user"><span>林晓宇 · 研究生</span><span class="avatar">林</span></div></header>`; }
+    function page(title, sub, body, active='overview', extra='') { return `<div class="shell">${topbar()}<div class="layout">${nav(active)}<main class="main"><div class="page-heading"><div><h1>${title}</h1><p class="sub">${sub}</p></div>${extra}</div>${body}</main></div></div>`; }
+    function stats() { return `<div class="grid grid-3"><div class="card"><div class="metric">78<span style="font-size:16px">/100</span></div><div class="metric-label">当前简历完整度</div><div class="progress" style="margin:13px 0 8px"><span style="width:78%"></span></div><span class="delta">↑ 比上次提升 12%</span></div><div class="card"><div class="metric">6</div><div class="metric-label">已分析目标岗位</div><div class="small muted" style="margin-top:18px">其中 2 个岗位匹配度超过 80%</div></div><div class="card"><div class="metric">3</div><div class="metric-label">待完成面试练习</div><div class="small muted" style="margin-top:18px">建议优先练习产品设计题</div></div></div>`; }
+    function jobs() { return `<div class="stack"><div class="job selected"><div class="row"><div><div class="job-title">互联网产品经理</div><div class="job-company">星河科技 · 上海 · 校招</div></div><div class="score">86%</div></div><div><span class="tag green">匹配度较高</span> <span class="tag">今日更新</span></div></div><div class="job"><div class="row"><div><div class="job-title">用户研究员</div><div class="job-company">知行教育 · 杭州 · 校招</div></div><div class="score" style="color:var(--amber);background:var(--amber-soft)">72%</div></div><div><span class="tag amber">需要补强</span></div></div></div>`; }
+    function matchCard(compact=false) { return `<div class="card"><div class="card-head"><div><h2>互联网产品经理</h2><p class="muted small" style="margin:5px 0 0">星河科技 · 岗位匹配分析</p></div><div class="score" style="width:64px;height:64px;font-size:18px">86%</div></div><div class="stack"><div><div class="row small"><span>技能匹配</span><strong>91%</strong></div><div class="progress" style="margin-top:6px"><span style="width:91%"></span></div></div><div><div class="row small"><span>项目经验</span><strong>84%</strong></div><div class="progress" style="margin-top:6px"><span style="width:84%"></span></div></div><div><div class="row small"><span>学历与经历</span><strong>80%</strong></div><div class="progress" style="margin-top:6px"><span style="width:80%"></span></div></div></div>${compact?'':`<div class="section-label"><h3>关键判断</h3><span class="muted small">基于 8 项岗位要求</span></div><div class="check-row"><div class="check-label"><span class="dot"></span><div><strong>用户研究与需求分析</strong><div class="muted small">简历中识别到 2 个用户调研项目</div></div></div><span class="tag green">满足</span></div><div class="check-row"><div class="check-label"><span class="dot amber"></span><div><strong>数据分析能力</strong><div class="muted small">提到 SQL，但缺少具体分析结果</div></div></div><span class="tag amber">部分满足</span></div><div class="check-row"><div class="check-label"><span class="dot red"></span><div><strong>商业化产品经验</strong><div class="muted small">当前简历中没有直接证据</div></div></div><span class="tag red">待补充</span></div>`}</div>`; }
+    function renderA() { const section=state.section; if(section==='resume') return page('我的简历','管理简历版本，确认系统提取的能力信息。',`<div class="card"><div class="card-head"><div><h2>${esc(state.resume)}</h2><p class="muted small">最近编辑 · 今天 10:24</p></div><button class="btn" data-action="upload">${state.uploaded?'已重新解析':'上传新简历'}</button></div><div class="grid grid-2"><div><h3>简历概览</h3><div class="stack" style="margin-top:14px"><div class="check-row"><span>教育经历</span><span class="tag green">已识别 2 项</span></div><div class="check-row"><span>项目经历</span><span class="tag green">已识别 4 项</span></div><div class="check-row"><span>技能关键词</span><span class="tag amber">建议补充 2 项</span></div><div class="check-row"><span>量化成果</span><span class="tag red">需要优化</span></div></div></div><div><h3>识别出的优势</h3><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px"><span class="tag">用户研究</span><span class="tag">需求分析</span><span class="tag">Axure</span><span class="tag">SQL</span><span class="tag">项目协作</span></div><div class="variant-note">你可以先确认解析结果，再进入岗位匹配。这里不需要真实上传，点击按钮即可模拟。</div></div></div></div>`, 'resume'); if(section==='jobs') return page('目标岗位','把想申请的招聘信息放进来，系统才能和简历进行比较。',`<div class="flow-columns"><div class="card"><div class="card-head"><div><h2>已保存岗位</h2><p class="muted small">共 2 个目标岗位</p></div><button class="btn" data-action="add-job">+ 新增岗位</button></div>${jobs()}</div><div class="card"><h2>新增目标岗位</h2><p class="muted small">粘贴招聘网站上的职位描述即可。</p><textarea class="textarea" style="margin-top:15px" placeholder="例如：负责用户需求分析，熟悉产品设计流程...">负责用户需求分析，参与产品规划与迭代；熟悉用户研究、数据分析和产品设计工具。</textarea><button class="btn" style="margin-top:13px" data-action="save-job">解析并保存岗位</button></div></div>`, 'jobs'); if(section==='match') return page('匹配分析','看清楚简历与岗位的匹配点，以及下一步应该补什么。',`<div class="flow-columns"><div>${matchCard()}</div><div class="card"><h2>建议先做这 3 件事</h2><div class="stack" style="margin-top:13px"><div class="check-row"><div><strong>补充 SQL 项目成果</strong><div class="muted small">把“使用 SQL”改为具体的数据分析结果</div></div><span>01</span></div><div class="check-row"><div><strong>突出商业化意识</strong><div class="muted small">在项目中补充用户价值或业务指标</div></div><span>02</span></div><div class="check-row"><div><strong>练习产品设计题</strong><div class="muted small">系统已为你准备 3 道相关问题</div></div><span>03</span></div></div><button class="btn ghost" style="margin-top:17px;width:100%" data-section="interview">开始模拟面试 →</button></div></div>`, 'match'); if(section==='interview') return interviewPage(); return page('准备好下一次求职了吗？','从一份简历开始，找到更适合你的岗位。',`${stats()}<div class="section-label"><h2>最近的目标岗位</h2><button class="btn secondary" data-section="jobs">管理目标岗位</button></div><div class="grid grid-2"><div>${jobs()}</div><div>${matchCard(true)}</div></div><div class="section-label"><h2>产品能力版图</h2><span class="muted small">其余能力将在后续版本开放</span></div><div class="grid grid-3"><div class="card"><span class="tag">规划中</span><h3 style="margin-top:14px">用户能力画像</h3><p class="muted small">沉淀技能、项目和发展方向，形成可持续更新的个人能力档案。</p></div><div class="card"><span class="tag">规划中</span><h3 style="margin-top:14px">就业材料 AI 核验</h3><p class="muted small">通过 OCR 识别材料，并辅助检查关键信息和真实性风险。</p></div><div class="card"><span class="tag">规划中</span><h3 style="margin-top:14px">研究生精准育人与就业</h3><p class="muted small">结合研究方向、能力成长和就业目标提供更精准的支持。</p></div></div>`, 'overview', '<button class="btn" data-section="resume">查看我的简历 →</button>'); }
+    function interviewPage(){ return page('模拟面试','根据目标岗位生成问题，先练习，再上场。',`<div class="stepper"><div class="step done"><span class="step-num">✓</span><span>选择岗位</span></div><div class="step active"><span class="step-num">2</span><span>回答问题</span></div><div class="step"><span class="step-num">3</span><span>查看反馈</span></div></div><div class="flow-columns"><div class="card"><div class="card-head"><div><span class="tag">产品设计题</span><h2 style="margin-top:10px">如果要提升校园二手交易平台的活跃度，你会怎么做？</h2></div><span class="muted small">问题 1 / 3</span></div><div class="question"><p class="muted small" style="margin-top:0">提示：可以从用户、场景、目标和方案几个角度组织回答。</p><textarea class="textarea" id="answer" placeholder="输入你的回答...">${esc(state.answer)}</textarea><div class="row" style="margin-top:13px"><span class="muted small">建议回答 2-3 分钟</span><button class="btn" data-action="feedback">提交回答</button></div></div></div><div class="card"><h2>本次练习重点</h2><div class="stack" style="margin-top:16px"><div class="check-row"><span>结构化表达</span><span class="tag amber">待练习</span></div><div class="check-row"><span>用户洞察</span><span class="tag green">优势</span></div><div class="check-row"><span>指标意识</span><span class="tag amber">待练习</span></div></div><div id="feedback" class="variant-note">提交回答后，这里会展示模拟反馈。</div></div></div>`, 'interview'); }
+    function renderB(){ return page('完成一次岗位匹配','用 4 个步骤快速判断这份岗位是否值得投入。',`<div class="stepper"><div class="step done"><span class="step-num">1</span><span>上传简历</span></div><div class="step ${state.section==='jobs'?'active':'done'}"><span class="step-num">2</span><span>选择岗位</span></div><div class="step ${state.section==='match'?'active':''}"><span class="step-num">3</span><span>查看匹配</span></div><div class="step ${state.section==='interview'?'active':''}"><span class="step-num">4</span><span>模拟面试</span></div></div>${state.section==='jobs'?`<div class="flow-columns"><div class="card"><div class="card-head"><div><h2>你的简历</h2><p class="muted small">${esc(state.resume)}</p></div><span class="tag green">已解析</span></div><div class="variant-note">系统识别到 12 项技能、4 个项目和 2 段实习经历。</div><button class="btn secondary" style="margin-top:17px" data-action="upload">重新上传</button></div><div class="card"><h2>选择一个目标岗位</h2><p class="muted small">先选择岗位，再查看匹配结果。</p><div class="stack" style="margin-top:16px">${jobs()}</div><button class="btn" style="margin-top:17px;width:100%" data-section="match">继续查看匹配 →</button></div></div>`:state.section==='match'?`<div class="flow-columns"><div>${matchCard()}</div><div class="card"><h2>匹配结论</h2><p class="sub">这份岗位值得继续准备。你的优势集中在用户研究和需求分析，主要短板是商业化经验表达。</p><button class="btn" style="margin-top:18px;width:100%" data-section="interview">进入模拟面试 →</button><button class="btn secondary" style="margin-top:10px;width:100%" data-section="jobs">返回修改岗位</button></div></div>`:state.section==='interview'?interviewPage():`<div class="card" style="max-width:720px;margin:auto;text-align:center;padding:50px 30px"><span class="tag">MVP Demo</span><h2 style="font-size:26px;margin-top:15px">先从一份目标岗位开始</h2><p class="sub">上传简历后，选择一个岗位，系统会生成完整的匹配分析。</p><button class="btn" style="margin-top:18px" data-section="jobs">开始体验 →</button></div>`}`, state.section); }
+    function renderC(){ return page('岗位匹配工作区','左侧看岗位要求，右侧看你的证据和改进方向。',`<div class="flow-columns" style="grid-template-columns:.8fr 1.2fr"><div class="card"><div class="card-head"><div><h2>目标岗位</h2><p class="muted small">选择岗位查看匹配结果</p></div><button class="btn ghost" data-section="jobs">管理</button></div>${jobs()}<div class="section-label"><h3>岗位要求</h3><span class="muted small">8 项</span></div><div class="stack"><div class="check-row"><span>用户需求分析</span><span class="tag green">必备</span></div><div class="check-row"><span>数据分析 / SQL</span><span class="tag green">必备</span></div><div class="check-row"><span>商业化经验</span><span class="tag amber">加分</span></div><div class="check-row"><span>本科及以上</span><span class="tag green">必备</span></div></div></div><div class="stack">${matchCard()}<div class="card"><div class="card-head"><div><h2>能力雷达</h2><p class="muted small">基于当前简历解析结果</p></div><span class="tag">可编辑</span></div><div class="bar-chart"><div class="bar-wrap"><div class="bar current" style="height:90%"></div><small>用户研究</small></div><div class="bar-wrap"><div class="bar current" style="height:72%"></div><small>数据分析</small></div><div class="bar-wrap"><div class="bar" style="height:48%"></div><small>商业化</small></div><div class="bar-wrap"><div class="bar current" style="height:80%"></div><small>项目协作</small></div><div class="bar-wrap"><div class="bar" style="height:58%"></div><small>表达</small></div></div></div></div></div>`, 'match'); }
+    function render(){ document.getElementById('app').innerHTML = variants[current].render(); document.getElementById('switcher-label').textContent = `${variants[current].key} · ${variants[current].name}`; bind(); updateUrl(); }
+    function updateUrl(){ const p = new URLSearchParams(location.search); p.set('variant', variants[current].key); history.replaceState(null,'',`${location.pathname}?${p.toString()}`); }
+    function toast(message){ const el=document.getElementById('toast'); el.textContent=message; el.classList.add('show'); setTimeout(()=>el.classList.remove('show'),2200); }
+    function bind(){ document.querySelectorAll('[data-section]').forEach(el=>el.addEventListener('click',()=>{ state.section=el.dataset.section; render(); })); document.querySelectorAll('[data-planned]').forEach(el=>el.addEventListener('click',()=>toast(`${el.dataset.planned}将在后续版本开放`))); document.querySelectorAll('[data-action]').forEach(el=>el.addEventListener('click',()=>{ const action=el.dataset.action; if(action==='upload'){state.uploaded=true; toast('已模拟解析新简历'); render();} if(action==='add-job'){toast('MVP 中可在右侧粘贴岗位描述');} if(action==='save-job'){toast('岗位已解析并保存'); state.section='jobs'; render();} if(action==='feedback'){state.answer=document.getElementById('answer')?.value||''; const f=document.getElementById('feedback'); if(f) { f.innerHTML='<strong>模拟反馈：结构清晰度 82 分</strong><br><span class="muted small">建议补充一个可量化的目标指标，并说明如何验证方案效果。</span>'; } toast('回答已提交，反馈已生成');} })); }
+    document.getElementById('prev').addEventListener('click',()=>{ current=(current+variants.length-1)%variants.length; render(); }); document.getElementById('next').addEventListener('click',()=>{ current=(current+1)%variants.length; render(); }); window.addEventListener('keydown',e=>{ if(['INPUT','TEXTAREA'].includes(document.activeElement?.tagName)) return; if(e.key==='ArrowLeft'){current=(current+variants.length-1)%variants.length;render();} if(e.key==='ArrowRight'){current=(current+1)%variants.length;render();} }); render();
+  </script>
+</body>
+</html>

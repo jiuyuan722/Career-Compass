@@ -1,0 +1,62 @@
+"""Real extraction; parsing failures remain recoverable drafts."""
+import io
+import re
+import zipfile
+from pathlib import Path
+import pymupdf
+from docx import Document
+from fastapi import HTTPException
+MAX_UPLOAD = 5 * 1024 * 1024
+MAX_TEXT = 40000
+MIMES = {'.pdf': {'application/pdf'}, '.docx': {'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}, '.txt': {'text/plain'}}
+def check_upload(filename, mime, data):
+    suffix = Path(filename).suffix.lower()
+    if suffix not in MIMES or mime not in MIMES[suffix] | {'application/octet-stream'}:
+        raise HTTPException(415, '仅支持 PDF、DOCX 和 UTF-8 TXT 文件')
+    if not data or len(data) > MAX_UPLOAD:
+        raise HTTPException(413, '文件不能为空，且不得超过 5 MB')
+    if suffix == '.pdf' and not data.startswith(b'%PDF-'):
+        raise HTTPException(415, '文件内容与 PDF 格式不一致')
+    if suffix == '.docx':
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                if 'word/document.xml' not in archive.namelist():
+                    raise ValueError()
+                if sum(i.file_size for i in archive.infolist()) > 20 * 1024 * 1024:
+                    raise HTTPException(413, 'DOCX 解压内容过大')
+        except (zipfile.BadZipFile, ValueError):
+            raise HTTPException(415, '文件内容与 DOCX 格式不一致')
+    return suffix
+
+def extract(data, suffix):
+    try:
+        if suffix == '.pdf':
+            with pymupdf.open(stream=data, filetype='pdf') as doc:
+                if doc.needs_pass:
+                    return '', 'PDF 已加密，请提供未加密版本或手动录入。'
+                if len(doc) > 50:
+                    return '', 'PDF 超过 50 页，请精简或手动录入。'
+                text = '\n'.join(page.get_text() for page in doc)
+        elif suffix == '.docx':
+            doc = Document(io.BytesIO(data))
+            text = '\n'.join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for r in t.rows for c in r.cells])
+        else:
+            text = data.decode('utf-8-sig')
+        if not text.strip():
+            return '', '未提取到文字；扫描版 PDF 暂不支持 OCR，请手动录入或上传可检索 PDF。'
+        if len(text) > MAX_TEXT:
+            return '', '提取文字超过 40,000 字，请精简文件或手动录入。'
+        return text.strip(), None
+    except Exception:
+        return '', '解析失败，请更换文件或在下方手动录入。'
+
+def lines(text):
+    return [s.strip() for s in re.split(r'[\n；;。]+', text) if s.strip()]
+def structure(text):
+    return {'text': text, 'evidence': [{'label': f'片段 {i+1}', 'content': line, 'source': f'文本段 {i+1}'} for i, line in enumerate(lines(text))]}
+def requirements(text):
+    result = []
+    for line in lines(text)[:30]:
+        category = 'education' if any(x in line for x in ['学历', '本科', '硕士', '博士']) else 'experience' if any(x in line for x in ['经验', '经历', '年限']) else 'skill'
+        result.append({'label': line, 'source': line, 'category': category, 'required': '优先' not in line})
+    return result

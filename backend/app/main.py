@@ -1,0 +1,665 @@
+"""职途领航: persistent, owner-scoped MVP API."""
+import hashlib
+import hmac
+import os
+import re
+import secrets
+from collections import Counter
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import StaleDataError
+from .database import Base, DATA_DIR, JobExpectation, JobSyncRun, LoginSession, Resource, SharedJob, User, database, now
+from . import analysis, documents, job_filters
+from .sources import zzu
+from .storage import file_store
+
+class Account(BaseModel):
+    username: str = Field(min_length=3, max_length=254, validation_alias=AliasChoices('username', 'email'))
+    password: str = Field(min_length=10, max_length=128)
+    name: str = Field(default='同学', min_length=1, max_length=80)
+    role: Literal['student', 'admin'] | None = None
+    @field_validator('username')
+    @classmethod
+    def account_format(cls, v):
+        v = v.strip().lower()
+        if len(v) < 3 or not re.fullmatch(r'[\w.@+-]+', v):
+            raise ValueError('账号至少 3 位，可使用中文、字母、数字及 _ . @ + -，不能含空格')
+        return v
+    @field_validator('name')
+    @classmethod
+    def nonblank_name(cls, v):
+        if not v.strip():
+            raise ValueError('姓名不能为空')
+        return v.strip()
+class ResumeText(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    text: str = Field(min_length=1, max_length=40000)
+    @field_validator('name', 'text')
+    @classmethod
+    def nonblank(cls, v):
+        if not v.strip():
+            raise ValueError('内容不能为空')
+        return v.strip()
+class Requirement(BaseModel):
+    label: str = Field(min_length=1, max_length=2000)
+    category: Literal['skill', 'experience', 'education', 'other'] = 'skill'
+    required: bool = True
+    source: str = Field(min_length=1, max_length=4000)
+class JobInput(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    company: str = Field(default='', max_length=120)
+    location: str = Field(default='', max_length=120)
+    description: str = Field(min_length=1, max_length=20000)
+    requirements: list[Requirement] | None = Field(default=None, max_length=30)
+    confirmed: bool = False
+    revision: int | None = None
+class MatchInput(BaseModel):
+    resume_version_id: UUID
+    job_id: UUID
+    mode: Literal['rules', 'model'] = 'rules'
+class AdminJobInput(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    company: str = Field(default='', max_length=120)
+    location: str = Field(default='', max_length=120)
+    salary: str = Field(default='', max_length=120)
+    category: Literal['full_time', 'internship', 'part_time', 'unspecified', 'unknown']
+    description: str = Field(min_length=1, max_length=20000)
+    education: str = Field(default='', max_length=300)
+    major: str = Field(default='', max_length=500)
+    industry: str = Field(default='', max_length=200)
+    job_function: str = Field(default='', max_length=200)
+    experience: str = Field(default='', max_length=200)
+    source_url: str = Field(min_length=1, max_length=1000)
+    status: Literal['needs_review', 'published', 'inactive'] = 'needs_review'
+    revision: int | None = None
+class JobFilters(BaseModel):
+    expectation_id: UUID | None = None
+    locations: list[str] = Field(default_factory=list, max_length=50)
+    positions: list[str] = Field(default_factory=list, max_length=50)
+    categories: list[Literal['full_time', 'internship', 'part_time']] = Field(default_factory=list, max_length=3)
+    industries: list[str] = Field(default_factory=list, max_length=50)
+    job_functions: list[str] = Field(default_factory=list, max_length=50)
+    majors: list[str] = Field(default_factory=list, max_length=50)
+    location: str = Field(default='', max_length=120)
+    category: Literal['all', 'full_time', 'internship', 'part_time'] = 'all'
+    education: Literal['', '中专', '高中', '大专', '本科', '硕士', '博士'] = ''
+    min_salary: int = Field(default=0, ge=0, le=1000000)
+    keyword: str = Field(default='', max_length=120)
+    industry: str = Field(default='', max_length=200)
+    job_function: str = Field(default='', max_length=200)
+    major: str = Field(default='', max_length=200)
+    published_days: Literal[0, 3, 7, 30, 90] = 0
+    @field_validator('locations', 'positions', 'industries', 'job_functions', 'majors')
+    @classmethod
+    def clean_choices(cls, values):
+        if any(not value.strip() or len(value) > 200 for value in values):
+            raise ValueError('选项不能为空或超过 200 字')
+        return list(dict.fromkeys(value.strip() for value in values))
+    @model_validator(mode='after')
+    def no_conflicting_legacy_choices(self):
+        for plural, singular in [('locations', 'location'), ('categories', 'category'), ('industries', 'industry'), ('job_functions', 'job_function'), ('majors', 'major')]:
+            if getattr(self, plural) and getattr(self, singular) not in ('', 'all'):
+                raise ValueError('同一条件不能同时使用旧单值和新多选参数')
+        return self
+class RecommendationInput(JobFilters):
+    resume_version_id: UUID
+class ExpectationInput(BaseModel):
+    filters: JobFilters = Field(default_factory=JobFilters)
+    revision: int | None = None
+    @model_validator(mode='after')
+    def template_only(self):
+        if self.filters.expectation_id or self.filters.keyword.strip():
+            raise ValueError('期望只保存筛选条件，不绑定其他期望或搜索关键词')
+        return self
+class Answer(BaseModel):
+    answer: str = Field(min_length=1, max_length=10000)
+    question_index: int = Field(ge=0)
+
+def identifier():
+    return str(uuid4())
+def password_hash(password, salt=None):
+    salt = salt or secrets.token_hex(16)
+    value = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), 600000).hex()
+    return salt + ':' + value
+
+def create_app(database_url=None, storage_path=None):
+    engine, sessions = database(database_url)
+    storage = file_store(storage_path or DATA_DIR / 'files')
+    @asynccontextmanager
+    async def lifespan(app):
+        # Fresh local installs only. Deployed databases are migrated before startup.
+        if os.getenv('AUTO_CREATE_SCHEMA', 'true').lower() == 'true':
+            Base.metadata.create_all(engine)
+        yield
+        engine.dispose()
+    app = FastAPI(title='职途领航 API', version='0.2.0', lifespan=lifespan)
+    app.state.sessions = sessions
+    app.state.engine = engine
+    @app.middleware('http')
+    async def request_context(request, call_next):
+        request_id = identifier()
+        if request.method not in {'GET', 'HEAD', 'OPTIONS'}:
+            origin = request.headers.get('origin')
+            allowed = set(os.getenv('ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http://localhost:5173').split(','))
+            if origin and origin not in allowed and origin != str(request.base_url).rstrip('/'):
+                return JSONResponse({'detail': '请求来源不受支持', 'request_id': request_id}, status_code=403)
+        response = await call_next(request)
+        response.headers['X-Request-ID'] = request_id
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+    def db():
+        with sessions() as session:
+            try:
+                yield session
+                session.commit()
+            except StaleDataError:
+                session.rollback()
+                raise HTTPException(409, '数据已更新，请刷新后再试')
+    def current_user(request: Request, session=Depends(db, scope='function')):
+        token = request.cookies.get('career_session', '')
+        login = session.get(LoginSession, hashlib.sha256(token.encode()).hexdigest())
+        if not login or login.expires_at <= now():
+            raise HTTPException(401, '请先登录')
+        user = session.get(User, login.owner_id)
+        if user is None:
+            raise HTTPException(401, '请先登录')
+        if user.is_admin and not request.url.path.startswith(('/api/v1/admin/', '/api/v1/auth/', '/api/v1/config')):
+            raise HTTPException(403, '管理员账号仅用于岗位审核，请使用用户账号访问学生功能')
+        return user
+    def require_admin(user=Depends(current_user)):
+        if not user.is_admin:
+            raise HTTPException(403, '此功能仅限内部管理员')
+        return user
+    def resource(session, owner, rid, kind):
+        result = session.scalar(select(Resource).where(Resource.id == str(rid), Resource.owner_id == owner.id, Resource.kind == kind))
+        if result is None:
+            raise HTTPException(404, '记录不存在')
+        return result
+    def collection(session, owner, kind, parent=None):
+        query = select(Resource).where(Resource.owner_id == owner.id, Resource.kind == kind)
+        if parent is not None:
+            query = query.where(Resource.parent_id == parent)
+        return list(session.scalars(query.order_by(Resource.created_at.desc(), Resource.id)))
+    def put(session, user, kind, payload, parent=None):
+        payload = {'id': identifier(), 'created_at': now(), **payload}
+        record = Resource(id=payload['id'], owner_id=user.id, kind=kind, parent_id=parent, payload=payload)
+        session.add(record)
+        session.flush()
+        return record
+    def resume_data(session, user, record):
+        return {**record.payload, 'versions': [v.payload for v in collection(session, user, 'version', record.id)]}
+    def start_session(session, user, response):
+        token = secrets.token_urlsafe(32)
+        session.add(LoginSession(token_hash=hashlib.sha256(token.encode()).hexdigest(), owner_id=user.id, expires_at=(datetime.now(timezone.utc) + timedelta(days=7)).isoformat()))
+        response.set_cookie('career_session', token, httponly=True, samesite='strict', secure=os.getenv('COOKIE_SECURE', 'false').lower() == 'true', max_age=604800, path='/')
+        return {'id': user.id, 'name': user.name, 'email': user.email}
+    def confirmed_inputs(session, user, payload):
+        version = resource(session, user, payload.resume_version_id, 'version').payload
+        job = resource(session, user, payload.job_id, 'job').payload
+        if version['status'] != 'confirmed' or job['status'] != 'confirmed':
+            raise HTTPException(409, '请先确认简历版本和岗位要求')
+        analysis.metadata(payload.mode)
+        return version, job
+    def public_user(user):
+        # Keep the legacy storage key/API field so existing accounts and databases remain usable.
+        return {'id': user.id, 'name': user.name, 'username': user.email, 'email': user.email, 'is_admin': user.is_admin}
+    def catalogue_visible(job):
+        return (job.get('status') == 'published' and job.get('active') and
+                (urlsplit(job.get('source_url', '')).hostname != 'job.zzu.edu.cn' or
+                 os.getenv('ZZU_PUBLICATION_ENABLED', 'false').lower() == 'true'))
+    def expectation_row(session, user, expectation_id):
+        row = session.get(JobExpectation, str(expectation_id))
+        if row is None or row.owner_id != user.id:
+            raise HTTPException(404, '求职期望不存在')
+        return row
+    def expectation_data(row):
+        return {'id': row.id, 'filters': row.filters, 'revision': row.revision, 'created_at': row.created_at, 'updated_at': row.updated_at}
+    def resolved_filters(session, user, payload):
+        filters = JobFilters.model_validate(payload.model_dump())
+        if filters.expectation_id:
+            row = expectation_row(session, user, filters.expectation_id)
+            direct = filters.model_dump(exclude={'expectation_id', 'keyword'})
+            if direct != JobFilters().model_dump(exclude={'expectation_id', 'keyword'}):
+                raise HTTPException(422, '使用求职期望时，请勿同时传入其他筛选条件')
+            filters = JobFilters.model_validate({**row.filters, 'expectation_id': row.id, 'keyword': filters.keyword})
+        return filters
+    def sync_zzu(run_id, sessions, limit_per_category):
+        try:
+            imported = zzu.collect(limit_per_category=limit_per_category)
+            with sessions() as session:
+                added = updated = 0
+                for incoming in imported:
+                    stamp = now()
+                    incoming['collected_at'] = incoming['collected_at'] or stamp
+                    incoming['last_checked_at'] = stamp
+                    existing = session.scalar(select(SharedJob).where(SharedJob.source_key == incoming['source_key']))
+                    if existing is None:
+                        job_id = identifier()
+                        session.add(SharedJob(id=job_id, source_key=incoming['source_key'], created_at=stamp, updated_at=stamp, payload={**incoming, 'id': job_id, 'revision': 1}))
+                        added += 1
+                    else:
+                        old = existing.payload
+                        preserve = {'title': old.get('title'), 'company': old.get('company'), 'location': old.get('location'), 'salary': old.get('salary'), 'description': old.get('description'), 'education': old.get('education'), 'major': old.get('major')}
+                        merged = {**old, **incoming, 'id': existing.id, 'last_checked_at': stamp, 'collected_at': old.get('collected_at') or stamp, 'revision': old.get('revision', 1) + 1}
+                        if old.get('admin_edited') or incoming['description_quality'] != 'plain':
+                            merged.update({key: value for key, value in preserve.items() if value is not None})
+                        if old.get('status') == 'published':
+                            merged['status'] = 'published'
+                        existing.payload = merged
+                        existing.updated_at = stamp
+                        updated += 1
+                run = session.get(JobSyncRun, run_id)
+                run.status = 'completed'
+                run.completed_at = now()
+                run.result = {'added': added, 'updated': updated, 'total': len(imported), 'needs_review': sum(1 for x in imported if x['description_quality'] != 'plain')}
+                session.commit()
+        except Exception as exc:
+            with sessions() as session:
+                run = session.get(JobSyncRun, run_id)
+                if run:
+                    run.status = 'failed'
+                    run.completed_at = now()
+                    run.result = {'error': str(exc)[:500], 'added': 0, 'updated': 0}
+                    session.commit()
+    @app.get('/api/v1/health')
+    def health():
+        return {'status': 'ok', 'service': '职途领航'}
+    @app.get('/api/v1/config')
+    def config(user=Depends(current_user, scope='function')):
+        return {'model_configured': bool(os.getenv('OLLAMA_MODEL')), 'model': os.getenv('OLLAMA_MODEL', ''), 'default_mode': 'rules', 'shared_jobs_enabled': os.getenv('SHARED_JOBS_ENABLED', 'false').lower() == 'true', 'zzu_publication_enabled': os.getenv('ZZU_PUBLICATION_ENABLED', 'false').lower() == 'true'}
+    @app.post('/api/v1/auth/register', status_code=201)
+    def register(payload: Account, response: Response, session=Depends(db, scope='function')):
+        if payload.role == 'admin':
+            raise HTTPException(403, '管理员账号由本地运维创建，不开放注册')
+        user = User(id=identifier(), email=payload.username, name=payload.name, password_hash=password_hash(payload.password))
+        session.add(user)
+        try:
+            session.flush()
+        except IntegrityError:
+            session.rollback()
+            raise HTTPException(409, '该账号已注册')
+        start_session(session, user, response)
+        return public_user(user)
+    @app.post('/api/v1/auth/login')
+    def login(payload: Account, response: Response, session=Depends(db, scope='function')):
+        user = session.scalar(select(User).where(User.email == payload.username))
+        stored = user.password_hash if user else password_hash('dummy-verification-password')
+        if not hmac.compare_digest(password_hash(payload.password, stored.split(':')[0]), stored) or not user:
+            raise HTTPException(401, '账号或密码不正确')
+        if payload.role is not None and (payload.role == 'admin') != user.is_admin:
+            raise HTTPException(403, '账号身份与登录入口不符，请切换用户或管理员登录')
+        start_session(session, user, response)
+        return public_user(user)
+    @app.get('/api/v1/auth/me')
+    def me(user=Depends(current_user, scope='function')):
+        return public_user(user)
+    @app.post('/api/v1/auth/logout', status_code=204)
+    def logout(request: Request, response: Response, session=Depends(db, scope='function')):
+        token = request.cookies.get('career_session', '')
+        session.execute(delete(LoginSession).where(LoginSession.token_hash == hashlib.sha256(token.encode()).hexdigest()))
+        response.delete_cookie('career_session', path='/')
+    @app.get('/api/v1/resumes')
+    def list_resumes(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return [resume_data(session, user, r) for r in collection(session, user, 'resume')]
+    @app.post('/api/v1/resumes', status_code=201)
+    async def upload_resume(file: UploadFile = File(), name: str = Form('新简历'), user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        raw = await file.read(documents.MAX_UPLOAD + 1)
+        suffix = documents.check_upload(file.filename or '', file.content_type or '', raw)
+        text, error = documents.extract(raw, suffix)
+        record = put(session, user, 'resume', {'name': name.strip()[:120] or '新简历'})
+        filename = record.id + suffix
+        storage.put(filename, raw)
+        record.payload = {**record.payload, 'file_key': filename, 'filename': (file.filename or '简历').replace('\\', '/').split('/')[-1]}
+        try:
+            put(session, user, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': 1, 'status': 'parse_failed' if error else 'needs_confirmation', 'parse_error': error, **documents.structure(text)}, record.id)
+            session.commit()
+        except Exception:
+            storage.delete(filename)
+            raise
+        return resume_data(session, user, record)
+    @app.post('/api/v1/resumes/text', status_code=201)
+    def manual_resume(payload: ResumeText, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = put(session, user, 'resume', {'name': payload.name})
+        put(session, user, 'version', {'resume_id': record.id, 'name': payload.name, 'number': 1, 'status': 'needs_confirmation', 'parse_error': None, **documents.structure(payload.text)}, record.id)
+        return resume_data(session, user, record)
+    @app.post('/api/v1/resumes/{resume_id}/reparse', status_code=201)
+    def reparse(resume_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, resume_id, 'resume')
+        key = record.payload.get('file_key')
+        if not key:
+            raise HTTPException(409, '手动简历没有原文件，请直接编辑')
+        text, error = documents.extract(storage.read(key), Path(key).suffix)
+        number = len(collection(session, user, 'version', record.id)) + 1
+        record.payload = {**record.payload, 'updated_at': now()}
+        return put(session, user, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': number, 'status': 'parse_failed' if error else 'needs_confirmation', 'parse_error': error, **documents.structure(text)}, record.id).payload
+    @app.get('/api/v1/resumes/{resume_id}/versions')
+    def versions(resume_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, resume_id, 'resume')
+        return [v.payload for v in collection(session, user, 'version', record.id)]
+    @app.patch('/api/v1/resume-versions/{version_id}', status_code=201)
+    def confirm_resume(version_id: UUID, payload: ResumeText, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        old = resource(session, user, version_id, 'version')
+        parent = resource(session, user, old.parent_id, 'resume')
+        parent.payload = {**parent.payload, 'updated_at': now()}
+        all_versions = collection(session, user, 'version', old.parent_id)
+        result = put(session, user, 'version', {'resume_id': old.parent_id, 'name': payload.name, 'number': len(all_versions) + 1, 'based_on': old.id, 'status': 'confirmed', 'parse_error': None, **documents.structure(payload.text)}, old.parent_id)
+        return result.payload
+    @app.get('/api/v1/resumes/{resume_id}/file')
+    def download(resume_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, resume_id, 'resume')
+        key = record.payload.get('file_key')
+        if not key:
+            raise HTTPException(404, '原文件不存在')
+        return storage.response(key, record.payload['filename'])
+    def remove_related(session, user, records, ids):
+        for record in records:
+            p = record.payload
+            if record.id in ids or record.parent_id in ids or p.get('resume_version_id') in ids or p.get('job_id') in ids:
+                session.delete(record)
+    @app.delete('/api/v1/resumes/{resume_id}', status_code=204)
+    def delete_resume(resume_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, resume_id, 'resume')
+        ids = {record.id} | {v.id for v in collection(session, user, 'version', record.id)}
+        records = list(session.scalars(select(Resource).where(Resource.owner_id == user.id)))
+        remove_related(session, user, records, ids)
+        if record.payload.get('file_key'):
+            storage.delete(record.payload['file_key'])
+    def job_payload(payload, revision):
+        data = payload.model_dump(exclude={'revision', 'confirmed'})
+        reqs = data['requirements'] if data['requirements'] is not None else documents.requirements(payload.description)
+        if not payload.title.strip() or not payload.description.strip() or not reqs:
+            raise HTTPException(422, '岗位名称、描述和至少一项要求不能为空')
+        for req in reqs:
+            if not req['label'].strip() or not req['source'].strip() or req['source'] not in payload.description:
+                raise HTTPException(422, '每项要求必须引用 JD 中的连续原文')
+        return {**data, 'requirements': reqs, 'revision': revision, 'status': 'confirmed' if payload.confirmed else 'needs_confirmation'}
+    @app.get('/api/v1/jobs')
+    def list_jobs(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return [j.payload for j in collection(session, user, 'job')]
+    @app.post('/api/v1/jobs', status_code=201)
+    def add_job(payload: JobInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return put(session, user, 'job', job_payload(payload, 1)).payload
+    @app.patch('/api/v1/jobs/{job_id}')
+    def edit_job(job_id: UUID, payload: JobInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, job_id, 'job')
+        if payload.revision != record.payload['revision']:
+            raise HTTPException(409, '岗位已更新，请刷新后再保存')
+        if record.payload.get('description_warning') and payload.description == record.payload['description'] and payload.confirmed:
+            raise HTTPException(409, '来源 JD 尚未核实，请补全或修正岗位描述后再确认')
+        warning = record.payload.get('description_warning', '') if payload.description == record.payload['description'] else ''
+        record.payload = {**record.payload, **job_payload(payload, record.payload['revision'] + 1), 'description_warning': warning}
+        return record.payload
+    @app.delete('/api/v1/jobs/{job_id}', status_code=204)
+    def delete_job(job_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, job_id, 'job')
+        remove_related(session, user, list(session.scalars(select(Resource).where(Resource.owner_id == user.id))), {record.id})
+    @app.get('/api/v1/admin/jobs')
+    def admin_jobs(status: Literal['needs_review', 'published', 'inactive'] | None = None, user=Depends(require_admin), session=Depends(db, scope='function')):
+        query = select(SharedJob).order_by(SharedJob.updated_at.desc())
+        rows = list(session.scalars(query))
+        return [{**row.payload, 'id': row.id} for row in rows if status is None or row.payload.get('status') == status]
+    @app.post('/api/v1/admin/jobs', status_code=201)
+    def admin_create_job(payload: AdminJobInput, user=Depends(require_admin), session=Depends(db, scope='function')):
+        if payload.status == 'published' and os.getenv('SHARED_JOBS_ENABLED', 'false').lower() != 'true':
+            raise HTTPException(409, '学生岗位库尚未启用')
+        if payload.status == 'published' and urlsplit(payload.source_url).hostname == 'job.zzu.edu.cn' and os.getenv('ZZU_PUBLICATION_ENABLED', 'false').lower() != 'true':
+            raise HTTPException(409, '郑州大学就业网岗位展示尚未获得授权确认')
+        if not payload.source_url.startswith('https://'):
+            raise HTTPException(422, '岗位来源必须是 HTTPS 链接')
+        job_id = identifier()
+        stamp = now()
+        description = payload.description.strip()
+        data = payload.model_dump(exclude={'revision'})
+        data.update({'id': job_id, 'source': 'admin', 'source_key': f'admin:{job_id}', 'source_job_id': '', 'published_at': '', 'collected_at': stamp, 'last_checked_at': stamp, 'active': payload.status != 'inactive', 'requirements': documents.requirements(description), 'description_quality': 'plain', 'admin_edited': True, 'revision': 1})
+        row = SharedJob(id=job_id, source_key=data['source_key'], created_at=stamp, updated_at=stamp, payload=data)
+        session.add(row)
+        return data
+    @app.patch('/api/v1/admin/jobs/{job_id}')
+    def admin_edit_job(job_id: UUID, payload: AdminJobInput, user=Depends(require_admin), session=Depends(db, scope='function')):
+        row = session.get(SharedJob, str(job_id))
+        if row is None:
+            raise HTTPException(404, '岗位不存在')
+        current = row.payload
+        if payload.revision != current.get('revision'):
+            raise HTTPException(409, '岗位已更新，请刷新后再编辑')
+        if payload.status == 'published' and os.getenv('SHARED_JOBS_ENABLED', 'false').lower() != 'true':
+            raise HTTPException(409, '学生岗位库尚未启用')
+        if payload.status == 'published' and urlsplit(payload.source_url).hostname == 'job.zzu.edu.cn' and os.getenv('ZZU_PUBLICATION_ENABLED', 'false').lower() != 'true':
+            raise HTTPException(409, '郑州大学就业网岗位展示尚未获得授权确认')
+        if payload.status == 'published' and current.get('description_quality') in {'obfuscated', 'missing', 'needs_review'} and not current.get('admin_edited') and payload.description.strip() == current.get('description', ''):
+            raise HTTPException(409, '请先人工核对并修正 JD，再发布岗位')
+        if not payload.source_url.startswith('https://'):
+            raise HTTPException(422, '岗位来源必须是 HTTPS 链接')
+        data = {**current, **payload.model_dump(exclude={'revision'})}
+        description_changed = payload.description.strip() != current.get('description', '')
+        data.update({key: current.get(key) for key in ('id', 'source', 'source_key', 'source_job_id', 'published_at', 'collected_at', 'last_checked_at')})
+        data.update({'active': payload.status != 'inactive', 'requirements': documents.requirements(payload.description), 'description_quality': 'plain' if description_changed else current.get('description_quality', 'plain'), 'admin_edited': current.get('admin_edited', False) or description_changed, 'revision': current.get('revision', 1) + 1})
+        if payload.status == 'published':
+            data.update({'review_method': 'manual', 'reviewed_at': now(), 'reviewed_by': user.id})
+        row.payload = data
+        row.updated_at = now()
+        return data
+    @app.post('/api/v1/admin/zzu/sync', status_code=202)
+    def start_zzu_sync(background_tasks: BackgroundTasks, limit_per_category: int = 5, user=Depends(require_admin), session=Depends(db, scope='function')):
+        if not 1 <= limit_per_category <= 20:
+            raise HTTPException(422, '每类岗位采集数量须在 1 到 20 之间')
+        run = JobSyncRun(id=identifier(), initiated_by=user.id, status='queued', started_at=now(), completed_at=None, result={})
+        session.add(run)
+        session.flush()
+        background_tasks.add_task(sync_zzu, run.id, app.state.sessions, limit_per_category)
+        return {'id': run.id, 'status': run.status, 'limit_per_category': limit_per_category}
+    @app.get('/api/v1/admin/sync-runs')
+    def sync_runs(user=Depends(require_admin), session=Depends(db, scope='function')):
+        return [{'id': run.id, 'status': run.status, 'started_at': run.started_at, 'completed_at': run.completed_at, 'result': run.result} for run in session.scalars(select(JobSyncRun).order_by(JobSyncRun.started_at.desc()).limit(20))]
+    @app.get('/api/v1/admin/sync-runs/{run_id}')
+    def sync_run(run_id: UUID, user=Depends(require_admin), session=Depends(db, scope='function')):
+        run = session.get(JobSyncRun, str(run_id))
+        if run is None:
+            raise HTTPException(404, '同步记录不存在')
+        return {'id': run.id, 'status': run.status, 'started_at': run.started_at, 'completed_at': run.completed_at, 'result': run.result}
+    @app.get('/api/v1/job-expectations')
+    def expectations(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        rows = session.scalars(select(JobExpectation).where(JobExpectation.owner_id == user.id).order_by(JobExpectation.created_at, JobExpectation.id))
+        return [expectation_data(row) for row in rows]
+    @app.post('/api/v1/job-expectations', status_code=201)
+    def add_expectation(payload: ExpectationInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        for slot in range(1, 6):
+            row = JobExpectation(id=identifier(), owner_id=user.id, slot=slot, filters=payload.filters.model_dump(mode='json'))
+            try:
+                with session.begin_nested():
+                    session.add(row)
+                    session.flush()
+                return expectation_data(row)
+            except IntegrityError:
+                continue
+        raise HTTPException(409, '最多保存五个求职期望，请先删除已有期望')
+    @app.patch('/api/v1/job-expectations/{expectation_id}')
+    def edit_expectation(expectation_id: UUID, payload: ExpectationInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        row = expectation_row(session, user, expectation_id)
+        if payload.revision != row.revision:
+            raise HTTPException(409, '求职期望已更新，请重新打开后修改')
+        row.filters = payload.filters.model_dump(mode='json')
+        row.updated_at = now()
+        session.flush()
+        return expectation_data(row)
+    @app.delete('/api/v1/job-expectations/{expectation_id}', status_code=204)
+    def delete_expectation(expectation_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        session.delete(expectation_row(session, user, expectation_id))
+    @app.get('/api/v1/shared-jobs')
+    def shared_jobs(criteria: Annotated[JobFilters, Query()], user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        criteria = resolved_filters(session, user, criteria)
+        if os.getenv('SHARED_JOBS_ENABLED', 'false').lower() != 'true':
+            return []
+        rows = session.scalars(select(SharedJob).order_by(SharedJob.updated_at.desc()))
+        return [{**row.payload, 'id': row.id} for row in rows if catalogue_visible(row.payload) and job_filters.meets_constraints(row.payload, criteria)]
+    @app.get('/api/v1/shared-jobs/options')
+    def shared_job_options(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        counts = {key: Counter() for key in ('locations', 'positions', 'industries', 'job_functions', 'majors')}
+        if os.getenv('SHARED_JOBS_ENABLED', 'false').lower() == 'true':
+            for row in session.scalars(select(SharedJob)):
+                job = row.payload
+                if not catalogue_visible(job):
+                    continue
+                counts['locations'].update(job_filters.city_options(job.get('location')))
+                counts['majors'].update(job_filters.major_options(job.get('major')))
+                for field, source in [('positions', 'title'), ('industries', 'industry'), ('job_functions', 'job_function')]:
+                    value = (job.get(source) or '').strip()
+                    if value and value not in {'/', '-'} and len(value) <= 200:
+                        counts[field][value] += 1
+        return {field: [{'value': value, 'count': count} for value, count in sorted(counter.items(), key=lambda item: (-item[1], item[0]))] for field, counter in counts.items()}
+    @app.get('/api/v1/shared-jobs/{job_id}')
+    def shared_job(job_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        if os.getenv('SHARED_JOBS_ENABLED', 'false').lower() != 'true':
+            raise HTTPException(404, '岗位不存在')
+        row = session.get(SharedJob, str(job_id))
+        if row is None or not catalogue_visible(row.payload):
+            raise HTTPException(404, '岗位不存在')
+        return {**row.payload, 'id': row.id}
+    @app.post('/api/v1/shared-jobs/{job_id}/target', status_code=201)
+    def source_target(job_id: UUID, response: Response, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        source = shared_job(job_id, user, session)
+        source_key = source['source_key']
+        query = select(Resource).where(Resource.owner_id == user.id, Resource.kind == 'job', Resource.source_key == source_key)
+        existing = session.scalar(query)
+        if existing:
+            response.status_code = 200
+            return existing.payload
+        description = source.get('description') or ''
+        bad = source.get('description_quality') in {'missing', 'obfuscated', 'needs_review'} or not description.strip()
+        stamp, target_id = now(), identifier()
+        data = {'id': target_id, 'created_at': stamp, 'title': source['title'], 'company': source.get('company', ''), 'location': source.get('location', ''), 'description': description, 'requirements': [] if bad else documents.requirements(description), 'revision': 1, 'status': 'needs_confirmation', 'source_shared_job_id': str(job_id), 'source_url': source['source_url'], 'source_key': source_key, 'source_snapshot': source, 'description_warning': '来源 JD 尚未完整解析，请补全或修正描述后再确认。' if bad else ''}
+        record = Resource(id=target_id, owner_id=user.id, kind='job', source_key=source_key, payload=data)
+        try:
+            with session.begin_nested():
+                session.add(record)
+                session.flush()
+        except IntegrityError:
+            existing = session.scalar(query)
+            if existing is None:
+                raise
+            response.status_code = 200
+            return existing.payload
+        return record.payload
+    @app.post('/api/v1/recommendations', status_code=201)
+    def recommend(payload: RecommendationInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        if os.getenv('SHARED_JOBS_ENABLED', 'false').lower() != 'true':
+            raise HTTPException(503, '共享岗位推荐暂未开放')
+        version = resource(session, user, payload.resume_version_id, 'version').payload
+        if version['status'] != 'confirmed':
+            raise HTTPException(409, '请先确认简历版本')
+        filters = resolved_filters(session, user, payload)
+        rows = session.scalars(select(SharedJob).order_by(SharedJob.updated_at.desc()))
+        ranked = []
+        excluded_count = 0
+        for row in rows:
+            job = row.payload
+            if not catalogue_visible(job):
+                continue
+            if job.get('description_quality') in {'missing', 'obfuscated', 'needs_review'}:
+                excluded_count += 1
+                continue
+            if not job_filters.meets_constraints(job, filters):
+                excluded_count += 1
+                continue
+            requirements = job.get('requirements') or documents.requirements(job.get('description', ''))
+            if not requirements:
+                continue
+            job = {**job, 'id': row.id}
+            analysis_job = {**job, 'requirements': requirements}
+            items = analysis.match_items(version, analysis_job, 'rules')
+            score, dimensions, coverage = analysis.scores(items)
+            ranked.append({'job': job, 'priority_score': score, 'coverage': coverage, 'dimensions': dimensions, 'items': items, 'priority': '优先关注' if score >= 50 else ('可以尝试' if score > 0 else '补充信息后再判断')})
+        ranked.sort(key=lambda item: (item['priority_score'], item['coverage'], item['job'].get('published_at', '')), reverse=True)
+        criteria = filters.model_dump(mode='json')
+        criteria['resume_version_id'] = str(payload.resume_version_id)
+        snapshot = {'resume_version_id': version['id'], 'resume_snapshot': version, 'criteria': criteria, 'jobs': ranked, 'excluded_count': excluded_count, 'engine': 'literal-evidence-ranking-v1', 'note': '仅将已选择的条件作为限制，未选条件不限；筛选后按已确认简历中的字面证据排序，不代表录用概率；“信息不足”表示简历未提供证据。'}
+        record = put(session, user, 'recommendation', snapshot)
+        return record.payload
+    @app.get('/api/v1/recommendations')
+    def recommendations(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return [row.payload for row in collection(session, user, 'recommendation')]
+    @app.get('/api/v1/recommendations/{recommendation_id}')
+    def recommendation(recommendation_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return resource(session, user, recommendation_id, 'recommendation').payload
+    @app.post('/api/v1/matches', status_code=201)
+    def match(payload: MatchInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        version, job = confirmed_inputs(session, user, payload)
+        items = analysis.match_items(version, job, payload.mode)
+        score, dimensions, coverage = analysis.scores(items)
+        result = {'resume_version_id': version['id'], 'job_id': job['id'], 'resume_snapshot': version, 'job_snapshot': job, 'score': score, 'dimensions': dimensions, 'coverage': coverage, 'items': items, **analysis.metadata(payload.mode)}
+        result['diagnosis'] = analysis.diagnosis({**result, 'id': ''})
+        record = put(session, user, 'report', result)
+        record.payload = {**record.payload, 'diagnosis': {**result['diagnosis'], 'report_id': record.id}}
+        return record.payload
+    @app.get('/api/v1/reports')
+    def reports(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return [r.payload for r in collection(session, user, 'report')]
+    @app.get('/api/v1/matches/{report_id}')
+    def report(report_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return resource(session, user, report_id, 'report').payload
+    @app.post('/api/v1/diagnoses')
+    def diagnose(report_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return resource(session, user, report_id, 'report').payload['diagnosis']
+    @app.get('/api/v1/reports/{report_id}/export')
+    def export_report(report_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        data = resource(session, user, report_id, 'report').payload
+        return JSONResponse(data, headers={'Content-Disposition': f'attachment; filename="career-report-{report_id}.json"'})
+    @app.post('/api/v1/interviews', status_code=201)
+    def start_interview(payload: MatchInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        version, job = confirmed_inputs(session, user, payload)
+        return put(session, user, 'interview', {'resume_version_id': version['id'], 'job_id': job['id'], 'resume_snapshot': version, 'job_snapshot': job, 'status': 'active', 'question_index': 0, 'questions': analysis.questions(job, version, payload.mode), 'turns': [], 'followup_used': False, **analysis.metadata(payload.mode)}).payload
+    @app.get('/api/v1/interviews')
+    def list_interviews(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return [r.payload for r in collection(session, user, 'interview')]
+    @app.get('/api/v1/interviews/{interview_id}')
+    def interview(interview_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return resource(session, user, interview_id, 'interview').payload
+    @app.post('/api/v1/interviews/{interview_id}/answers')
+    def submit(interview_id: UUID, payload: Answer, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, interview_id, 'interview')
+        current = record.payload
+        if current['status'] != 'active' or current['question_index'] != payload.question_index:
+            raise HTTPException(409, '当前问题已处理，请刷新会话')
+        if not payload.answer.strip():
+            raise HTTPException(422, '回答不能为空')
+        q = current['questions'][current['question_index']]
+        result = analysis.feedback(payload.answer, q, current['engine'])
+        questions = list(current['questions'])
+        followed = current['followup_used']
+        # One adaptive clarification at most, bounded to four total questions.
+        if not followed and result['score'] < 60:
+            questions.insert(current['question_index'] + 1, result['followup'])
+            followed = True
+        turns = current['turns'] + [{'question': q, 'answer': payload.answer, 'feedback': result}]
+        index = current['question_index'] + 1
+        status = 'completed' if index >= len(questions) else 'active'
+        summary = None
+        if status == 'completed':
+            summary = {'average': round(sum(t['feedback']['score'] for t in turns) / len(turns)), 'suggestions': list(dict.fromkeys(t['feedback']['suggestion'] for t in turns))}
+        record.payload = {**current, 'questions': questions, 'turns': turns, 'question_index': index, 'status': status, 'followup_used': followed, 'summary': summary}
+        session.flush()
+        return record.payload
+    @app.get('/api/v1/interviews/{interview_id}/export')
+    def export_interview(interview_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return JSONResponse(resource(session, user, interview_id, 'interview').payload, headers={'Content-Disposition': f'attachment; filename="interview-{interview_id}.json"'})
+    @app.delete('/api/v1/auth/account', status_code=204)
+    def delete_account(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        for r in collection(session, user, 'resume'):
+            if r.payload.get('file_key'):
+                storage.delete(r.payload['file_key'])
+        session.execute(delete(JobExpectation).where(JobExpectation.owner_id == user.id))
+        session.execute(delete(Resource).where(Resource.owner_id == user.id))
+        session.execute(delete(LoginSession).where(LoginSession.owner_id == user.id))
+        session.delete(user)
+    return app
+
+app = create_app()

@@ -1,0 +1,40 @@
+export type User = { id: string; name: string; username: string; email?: string; is_admin: boolean }
+export type Version = { id: string; resume_id: string; name: string; number: number; status: string; text: string; parse_error: string | null }
+export type Resume = { id: string; name: string; filename?: string; versions: Version[] }
+export type Requirement = { label: string; category: 'skill' | 'experience' | 'education' | 'other'; source: string; required: boolean }
+export type Job = { id: string; title: string; company: string; location: string; description: string; requirements: Requirement[]; revision: number; status: string; source_shared_job_id?: string; source_url?: string; source_snapshot?: SharedJob; description_warning?: string }
+export type SharedJob = { id: string; title: string; company: string; location: string; salary: string; category: 'full_time' | 'internship' | 'part_time' | 'unspecified' | 'unknown'; description: string; education: string; major: string; industry?: string; job_function?: string; experience?: string; source: string; source_url: string; source_key: string; source_job_id: string; published_at: string; collected_at: string; last_checked_at: string; active: boolean; status: 'needs_review' | 'published' | 'inactive'; description_quality: string; review_method?: string; requirements?: Requirement[]; revision: number }
+export type RecommendationFilters = ExpectationFilters & { keyword: string; expectation_id?: string | null }
+export type ExpectationFilters = { locations: string[]; positions: string[]; categories: string[]; industries: string[]; job_functions: string[]; majors: string[]; education: string; min_salary: number; published_days: number }
+export type JobExpectation = { id: string; filters: ExpectationFilters; revision: number; created_at: string; updated_at: string }
+export type FilterOption = { value: string; count?: number }
+export type FilterOptions = Record<'locations' | 'positions' | 'industries' | 'job_functions' | 'majors', FilterOption[]>
+export type Recommendation = { id: string; criteria: Partial<RecommendationFilters> & { resume_version_id: string }; excluded_count?: number; engine: string; note: string; jobs: { job: SharedJob; priority_score: number; coverage: number; priority: string; items: { requirement: string; status: string; explanation: string; job_evidence: string; resume_evidence: string }[] }[] }
+export type Diagnosis = { keyword_gaps: string[]; suggestions: string[]; rewrite_draft: string; note: string; engine: string }
+export type Report = { id: string; created_at: string; resume_version_id: string; job_id: string; job_snapshot: Job; resume_snapshot: Version; score: number; coverage: number; dimensions: Record<string, number>; engine: string; model: string; scoring_version: string; diagnosis: Diagnosis; items: { requirement: string; category: string; status: string; explanation: string; job_evidence: string; resume_evidence: string }[] }
+export type Interview = { id: string; job_id: string; job_snapshot: Job; resume_snapshot: Version; engine: string; status: string; question_index: number; questions: string[]; turns: { question: string; answer: string; feedback: { score: number; clarity: number; method: number; result: number; evidence: string; suggestion: string } }[]; summary: { average: number; suggestions: string[] } | null }
+export function errorMessage(detail: unknown): string {
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) return detail.map(d => typeof d?.msg === 'string' ? d.msg : '输入格式不正确').join('；')
+  return '请求失败，请稍后重试'
+}
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch(`/api/v1${path}`, { credentials: 'same-origin', ...options, headers: options.body instanceof FormData ? options.headers : { 'Content-Type': 'application/json', ...options.headers } })
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(errorMessage(data.detail))
+  }
+  if (response.status === 204) return undefined as T
+  return response.json()
+}
+export const json = (method: string, body?: unknown): RequestInit => ({ method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+export function currentVersion(resumes: Resume[], id: string): Version | undefined {
+  return resumes.flatMap(r => r.versions).find(v => v.id === id)
+}
+export function canAnalyze(version?: Version, job?: Job): boolean {
+  return version?.status === 'confirmed' && job?.status === 'confirmed'
+}
+export const categoryName = (value: string) => ({ skill: '技能与职责', experience: '经验', education: '学历', other: '其他' }[value] || value)
+export const statusName = (value: string) => ({ confirmed: '已确认', needs_confirmation: '待确认', parse_failed: '解析失败', active: '进行中', completed: '已完成' }[value] || value)
+
+export const jobCategoryName = (value: string) => ({ full_time: '全职', internship: '实习', part_time: '兼职', unspecified: '不限', unknown: '工作性质未提供' }[value] || '工作性质未提供')
