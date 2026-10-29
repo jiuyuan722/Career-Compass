@@ -17,8 +17,9 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator, model_vali
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
+from starlette.concurrency import run_in_threadpool
 from .database import Base, DATA_DIR, JobExpectation, JobSyncRun, LoginSession, Resource, SharedJob, User, database, now
-from . import analysis, documents, job_filters, job_roles
+from . import analysis, documents, job_filters, job_roles, materials
 from .sources import zzu
 from .storage import file_store
 
@@ -54,6 +55,9 @@ class Requirement(BaseModel):
     category: Literal['skill', 'experience', 'education', 'other'] = 'skill'
     required: bool = True
     source: str = Field(min_length=1, max_length=4000)
+class MaterialText(ResumeText):
+    category: Literal['certificate', 'agreement', 'other'] = 'other'
+    revision: int = Field(ge=1)
 class JobInput(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     company: str = Field(default='', max_length=120)
@@ -314,13 +318,14 @@ def create_app(database_url=None, storage_path=None):
     async def upload_resume(file: UploadFile = File(), name: str = Form('新简历'), user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         raw = await file.read(documents.MAX_UPLOAD + 1)
         suffix = documents.check_upload(file.filename or '', file.content_type or '', raw)
-        text, error = documents.extract(raw, suffix)
+        extracted = await run_in_threadpool(documents.extract_detail, raw, suffix)
+        text, error = extracted['text'], extracted['error']
         record = put(session, user, 'resume', {'name': name.strip()[:120] or '新简历'})
         filename = record.id + suffix
         storage.put(filename, raw)
         record.payload = {**record.payload, 'file_key': filename, 'filename': (file.filename or '简历').replace('\\', '/').split('/')[-1]}
         try:
-            put(session, user, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': 1, 'status': 'parse_failed' if error else 'needs_confirmation', 'parse_error': error, **documents.structure(text)}, record.id)
+            put(session, user, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': 1, 'status': 'parse_failed' if error else 'needs_confirmation', 'parse_error': error, 'extraction_pages': extracted['pages'], **documents.structure(text)}, record.id)
             session.commit()
         except Exception:
             storage.delete(filename)
@@ -337,10 +342,11 @@ def create_app(database_url=None, storage_path=None):
         key = record.payload.get('file_key')
         if not key:
             raise HTTPException(409, '手动简历没有原文件，请直接编辑')
-        text, error = documents.extract(storage.read(key), Path(key).suffix)
+        extracted = documents.extract_detail(storage.read(key), Path(key).suffix)
+        text, error = extracted['text'], extracted['error']
         number = len(collection(session, user, 'version', record.id)) + 1
         record.payload = {**record.payload, 'updated_at': now()}
-        return put(session, user, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': number, 'status': 'parse_failed' if error else 'needs_confirmation', 'parse_error': error, **documents.structure(text)}, record.id).payload
+        return put(session, user, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': number, 'status': 'parse_failed' if error else 'needs_confirmation', 'parse_error': error, 'extraction_pages': extracted['pages'], **documents.structure(text)}, record.id).payload
     @app.get('/api/v1/resumes/{resume_id}/versions')
     def versions(resume_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         record = resource(session, user, resume_id, 'resume')
@@ -351,7 +357,7 @@ def create_app(database_url=None, storage_path=None):
         parent = resource(session, user, old.parent_id, 'resume')
         parent.payload = {**parent.payload, 'updated_at': now()}
         all_versions = collection(session, user, 'version', old.parent_id)
-        result = put(session, user, 'version', {'resume_id': old.parent_id, 'name': payload.name, 'number': len(all_versions) + 1, 'based_on': old.id, 'status': 'confirmed', 'parse_error': None, **documents.structure(payload.text)}, old.parent_id)
+        result = put(session, user, 'version', {'resume_id': old.parent_id, 'name': payload.name, 'number': len(all_versions) + 1, 'based_on': old.id, 'status': 'confirmed', 'parse_error': None, 'extraction_pages': old.payload.get('extraction_pages', []), **documents.structure(payload.text)}, old.parent_id)
         return result.payload
     @app.get('/api/v1/resumes/{resume_id}/file')
     def download(resume_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
@@ -373,6 +379,56 @@ def create_app(database_url=None, storage_path=None):
         remove_related(session, user, records, ids)
         if record.payload.get('file_key'):
             storage.delete(record.payload['file_key'])
+    def material_data(record):
+        return {**record.payload, 'revision': record.revision}
+    @app.get('/api/v1/materials')
+    def list_materials(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return [material_data(r) for r in collection(session, user, 'material')]
+    @app.post('/api/v1/materials', status_code=201)
+    async def upload_material(file: UploadFile = File(), category: Literal['certificate', 'agreement', 'other'] = Form('other'), user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        raw = await file.read(documents.MAX_UPLOAD + 1)
+        suffix = documents.check_upload(file.filename or '', file.content_type or '', raw)
+        if suffix not in {'.pdf', '.png', '.jpg', '.jpeg'}:
+            raise HTTPException(415, '就业材料仅支持 PDF、PNG 和 JPEG')
+        result = await run_in_threadpool(documents.extract_detail, raw, suffix)
+        filename = (file.filename or '材料').replace('\\', '/').split('/')[-1][:200]
+        record = put(session, user, 'material', {'name': filename[:120], 'filename': filename, 'category': category, 'status': 'parse_failed' if result['error'] else 'needs_confirmation', 'text': result['text'], 'parse_error': result['error'], 'extraction_pages': result['pages'], 'fields': materials.fields(result['text'])})
+        key = record.id + suffix
+        storage.put(key, raw)
+        record.payload = {**record.payload, 'file_key': key}
+        try:
+            session.commit()
+        except Exception:
+            storage.delete(key)
+            raise
+        return material_data(record)
+    @app.patch('/api/v1/materials/{material_id}')
+    def confirm_material(material_id: UUID, payload: MaterialText, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, material_id, 'material')
+        if record.revision != payload.revision:
+            raise HTTPException(409, '材料已更新，请刷新后再试')
+        record.payload = {**record.payload, 'name': payload.name, 'text': payload.text, 'category': payload.category, 'status': 'confirmed', 'parse_error': None, 'fields': materials.fields(payload.text), 'updated_at': now()}
+        session.flush()
+        return material_data(record)
+    @app.post('/api/v1/materials/{material_id}/reparse')
+    def reparse_material(material_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, material_id, 'material')
+        if record.payload['status'] == 'confirmed':
+            raise HTTPException(409, '已确认材料不重新解析，请直接修改或上传新材料')
+        key = record.payload['file_key']
+        result = documents.extract_detail(storage.read(key), Path(key).suffix)
+        record.payload = {**record.payload, 'text': result['text'], 'parse_error': result['error'], 'extraction_pages': result['pages'], 'fields': materials.fields(result['text']), 'status': 'parse_failed' if result['error'] else 'needs_confirmation', 'updated_at': now()}
+        session.flush()
+        return material_data(record)
+    @app.get('/api/v1/materials/{material_id}/file')
+    def material_file(material_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, material_id, 'material')
+        return storage.response(record.payload['file_key'], record.payload['filename'])
+    @app.delete('/api/v1/materials/{material_id}', status_code=204)
+    def delete_material(material_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, material_id, 'material')
+        storage.delete(record.payload['file_key'])
+        session.delete(record)
     def job_payload(payload, revision):
         data = payload.model_dump(exclude={'revision', 'confirmed'})
         reqs = data['requirements'] if data['requirements'] is not None else documents.requirements(payload.description)
@@ -655,7 +711,7 @@ def create_app(database_url=None, storage_path=None):
         return JSONResponse(resource(session, user, interview_id, 'interview').payload, headers={'Content-Disposition': f'attachment; filename="interview-{interview_id}.json"'})
     @app.delete('/api/v1/auth/account', status_code=204)
     def delete_account(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
-        for r in collection(session, user, 'resume'):
+        for r in collection(session, user, 'resume') + collection(session, user, 'material'):
             if r.payload.get('file_key'):
                 storage.delete(r.payload['file_key'])
         session.execute(delete(JobExpectation).where(JobExpectation.owner_id == user.id))

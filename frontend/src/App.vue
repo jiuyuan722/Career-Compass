@@ -5,6 +5,7 @@ import type { User, Resume, Version, Job, Report, Interview, SharedJob } from '.
 import JobExpectationWorkspace from './JobExpectationWorkspace.vue'
 import ResumeOnboarding from './ResumeOnboarding.vue'
 import ResumeDocument from './ResumeDocument.vue'
+import MaterialsWorkspace from './MaterialsWorkspace.vue'
 
 const user = ref<User | null>(null)
 const authMode = ref<'login' | 'register'>('login')
@@ -83,7 +84,7 @@ const interview = ref<Interview | null>(null)
 const answer = ref('')
 const mode = ref<'rules' | 'model'>('rules')
 const config = ref({ model_configured: false, model: '', shared_jobs_enabled: false, zzu_publication_enabled: false })
-const nav = computed(() => user.value?.is_admin ? [{ key: 'admin', label: '岗位审核' }] : [{ key: 'overview', label: '总览' }, { key: 'resume', label: '我的简历' }, { key: 'recommend', label: '岗位推荐' }, { key: 'jobs', label: '目标岗位' }, { key: 'match', label: '匹配分析' }, { key: 'diagnosis', label: '简历诊断' }, { key: 'interview', label: '模拟面试' }, { key: 'history', label: '历史记录' }])
+const nav = computed(() => user.value?.is_admin ? [{ key: 'admin', label: '岗位审核' }] : [{ key: 'overview', label: '总览' }, { key: 'resume', label: '我的简历' }, { key: 'materials', label: '就业材料' }, { key: 'recommend', label: '岗位推荐' }, { key: 'jobs', label: '目标岗位' }, { key: 'match', label: '匹配分析' }, { key: 'diagnosis', label: '简历诊断' }, { key: 'interview', label: '模拟面试' }, { key: 'history', label: '历史记录' }])
 
 async function run(task: () => Promise<void>, message = '正在处理，请稍候…') {
   if (busy.value || initializing.value) return
@@ -132,7 +133,7 @@ function removeAccount() {
 }
 function uploadFile(file: File) {
   return run(async () => {
-    if (!/\.(pdf|docx|txt)$/i.test(file.name)) throw new Error('请选择 PDF、DOCX 或 UTF-8 TXT 文件。')
+    if (!/\.(pdf|docx|txt|png|jpe?g)$/i.test(file.name)) throw new Error('请选择 PDF、DOCX、TXT、PNG 或 JPEG 文件。')
     if (!file.size || file.size > 5 * 1024 * 1024) throw new Error('文件不能为空，且不得超过 5 MB。')
     const form = new FormData(); form.append('file', file); form.append('name', file.name.replace(/\.[^.]+$/, ''))
     const result = await api<Resume>('/resumes', { method: 'POST', body: form })
@@ -276,7 +277,7 @@ onMounted(async () => {
     <aside class="sidebar">
       <p class="eyebrow">职途领航</p><p class="side-title">{{ user.is_admin ? '岗位审核工作台' : '求职准备工作台' }}</p>
       <nav aria-label="主导航"><button v-for="item in nav" :key="item.key" :class="{ active: section === item.key }" @click="section=item.key">{{ item.label }}</button></nav>
-      <div v-if="!user.is_admin" class="planned-group"><p class="eyebrow">后续规划</p><div>用户能力画像 <small>规划中</small></div><div>就业材料 AI 核验 <small>规划中</small></div><div>研究生精准育人与就业 <small>规划中</small></div></div>
+      <div v-if="!user.is_admin" class="planned-group"><p class="eyebrow">后续规划</p><div>用户能力画像 <small>规划中</small></div><div>研究生精准育人与就业 <small>规划中</small></div></div>
     </aside>
     <main class="main">
       <div v-if="!user.is_admin" v-show="section === 'resume'">
@@ -287,6 +288,7 @@ onMounted(async () => {
             @update:draft="updateResumeDraft" @back="backResume" @new="newResume" @save="saveResume" />
         </div>
       </div>
+      <MaterialsWorkspace v-if="!user.is_admin && section === 'materials'" />
       <JobExpectationWorkspace v-if="!user.is_admin" :key="expectationRevision" v-show="section === 'recommend'" :initial-expectation-id="savedExpectationId" :resumes="resumes" :version-id="versionId" :enabled="config.shared_jobs_enabled" :jobs="sharedJobs" :targets="jobs" @choose-version="chooseVersion" @target-added="targetAdded" @view-target="viewTarget" />
       <template v-if="section === 'overview'">
         <div class="heading"><div><h1>{{ user.name }}，继续你的求职准备</h1><p>先确认简历和岗位，再开始分析与练习。</p></div><button class="primary" @click="section='resume'">管理我的简历 →</button></div>

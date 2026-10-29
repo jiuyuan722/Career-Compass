@@ -7,17 +7,21 @@ import pymupdf
 from docx import Document
 from fastapi import HTTPException
 from .resume_profile import parse_profile
+from . import ocr
 MAX_UPLOAD = 5 * 1024 * 1024
 MAX_TEXT = 40000
 MIMES = {'.pdf': {'application/pdf'}, '.docx': {'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}, '.txt': {'text/plain'}}
+MIMES.update({'.png': {'image/png'}, '.jpg': {'image/jpeg'}, '.jpeg': {'image/jpeg'}})
 def check_upload(filename, mime, data):
     suffix = Path(filename).suffix.lower()
     if suffix not in MIMES or mime not in MIMES[suffix] | {'application/octet-stream'}:
-        raise HTTPException(415, '仅支持 PDF、DOCX 和 UTF-8 TXT 文件')
+        raise HTTPException(415, '仅支持 PDF、DOCX、UTF-8 TXT、PNG 和 JPEG 文件')
     if not data or len(data) > MAX_UPLOAD:
         raise HTTPException(413, '文件不能为空，且不得超过 5 MB')
     if suffix == '.pdf' and not data.startswith(b'%PDF-'):
         raise HTTPException(415, '文件内容与 PDF 格式不一致')
+    if suffix in {'.png', '.jpg', '.jpeg'}:
+        ocr.check_image(data, suffix)
     if suffix == '.docx':
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -29,27 +33,58 @@ def check_upload(filename, mime, data):
             raise HTTPException(415, '文件内容与 DOCX 格式不一致')
     return suffix
 
-def extract(data, suffix):
+def extract_detail(data, suffix):
+    pages = []
+    def failed(message):
+        return {'text': '', 'error': message, 'pages': pages}
     try:
         if suffix == '.pdf':
             with pymupdf.open(stream=data, filetype='pdf') as doc:
                 if doc.needs_pass:
-                    return '', 'PDF 已加密，请提供未加密版本或手动录入。'
+                    return failed('PDF 已加密，请提供未加密版本或手动录入。')
                 if len(doc) > 50:
-                    return '', 'PDF 超过 50 页，请精简或手动录入。'
-                text = '\n'.join(page.get_text() for page in doc)
+                    return failed('PDF 超过 50 页，请精简或手动录入。')
+                chunks = []
+                scanned = 0
+                for number, page in enumerate(doc, 1):
+                    value = page.get_text().strip()
+                    if value:
+                        pages.append({'page': number, 'method': 'text', 'lines': []})
+                    else:
+                        scanned += 1
+                        if scanned > ocr.MAX_PAGES:
+                            return failed(f'需 OCR 的页面超过 {ocr.MAX_PAGES} 页，请拆分文件。')
+                        scale = min(2, (ocr.MAX_PIXELS / max(1, page.rect.width * page.rect.height)) ** .5)
+                        pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+                        result = ocr.recognize(pix.tobytes('png'))
+                        value = result['text']
+                        pages.append({'page': number, 'method': 'ocr', 'lines': result['lines']})
+                    chunks.append(value)
+                    if sum(map(len, chunks)) > MAX_TEXT:
+                        return failed('提取文字超过 40,000 字，请精简文件或手动录入。')
+                text = '\n'.join(chunks)
+        elif suffix in {'.png', '.jpg', '.jpeg'}:
+            result = ocr.recognize(data)
+            text = result['text']
+            pages.append({'page': 1, 'method': 'ocr', 'lines': result['lines']})
         elif suffix == '.docx':
             doc = Document(io.BytesIO(data))
             text = '\n'.join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for r in t.rows for c in r.cells])
         else:
             text = data.decode('utf-8-sig')
         if not text.strip():
-            return '', '未提取到文字；扫描版 PDF 暂不支持 OCR，请手动录入或上传可检索 PDF。'
+            return failed('未提取到文字，请上传清晰文件或手动录入。')
         if len(text) > MAX_TEXT:
-            return '', '提取文字超过 40,000 字，请精简文件或手动录入。'
-        return text.strip(), None
+            return failed('提取文字超过 40,000 字，请精简文件或手动录入。')
+        return {'text': text.strip(), 'error': None, 'pages': pages}
+    except ocr.OCRError as exc:
+        return failed(str(exc))
     except Exception:
-        return '', '解析失败，请更换文件或在下方手动录入。'
+        return failed('解析失败，请更换文件或在下方手动录入。')
+
+def extract(data, suffix):
+    result = extract_detail(data, suffix)
+    return result['text'], result['error']
 
 def lines(text):
     return [s.strip() for s in re.split(r'[\n；;。]+', text) if s.strip()]

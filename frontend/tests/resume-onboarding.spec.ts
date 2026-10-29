@@ -87,6 +87,25 @@ test('uploaded resume pre-fills explicit facts, supplements missing preferences 
   await expect(page.getByRole('button', { name: '返回上一页', exact: true })).toHaveCount(0)
 })
 
+test('education section and table layout prefill known facts while absent preferences remain empty', async ({ page }) => {
+  await register(page)
+  await page.getByLabel('上传已有简历').setInputFiles(resume('education-layout.txt', '个人简历\n教育背景\n2022.09-至今\n某师范大学\n计算机科学与技术\n项目经历\nJava 项目'))
+  const supplement = page.getByRole('region', { name: '核对并补充简历' })
+  await expect(supplement).toContainText('计算机科学与技术')
+  await expect(page.getByLabel('需求专业', { exact: true })).toContainText('已选择 1 项')
+  for (const field of ['期望岗位', '意向城市', '工作性质', '本人学历', '最低月薪', '行业类别']) {
+    await expect(page.getByLabel(field, { exact: true })).toContainText('不限')
+  }
+  await supplement.getByText('查看解析依据', { exact: true }).click()
+  await expect(supplement.locator('.parse-evidence')).toContainText('需求专业：计算机科学与技术')
+  await page.getByRole('button', { name: '返回选择', exact: true }).click()
+  await page.getByLabel('上传已有简历').setInputFiles(resume('table-layout.txt', '基本信息\n学 历\n本科\n专 业 软件工程\n求职意向\n期望岗位 Java工程师\n意向城市\n郑州\n工作性质 全职\n最低月薪 8000元/月'))
+  await expect(page.getByLabel('本人学历', { exact: true })).toContainText('本科')
+  await expect(page.getByLabel('最低月薪', { exact: true })).toContainText('8,000')
+  await expect(page.getByLabel('工作性质', { exact: true })).toContainText('已选择 1 项')
+  await expect(page.getByRole('region', { name: '核对并补充简历' })).toContainText('软件工程')
+})
+
 test('supplement preserves existing preferences and failed confirmation can retry without duplicate expectations', async ({ page }) => {
   await register(page)
   await page.request.post('/api/v1/job-expectations', { data: { filters: { locations: ['上海'], education: '硕士' } } })

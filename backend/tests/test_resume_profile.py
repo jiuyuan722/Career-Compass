@@ -33,6 +33,35 @@ def test_inline_and_pdf_wrapped_labels():
     assert profile['fields']['min_salary'] == 15000
 
 
+def test_education_table_without_labels_prefills_major_from_original_text():
+    text = '个人简历\n教育背景\n2022.09-至今\n某师范大学\n计算机科学与技术\n■\n主修课程：数据结构、数据库系统原理\n项目经历\n完成 Java 项目'
+    result = parse_profile(text)
+    assert result['fields'] == {'majors': ['计算机科学与技术']}
+    assert result['evidence']['majors'] == '计算机科学与技术'
+    assert result['evidence']['majors'] in text
+
+
+def test_table_labels_without_colons_and_spaced_label_characters():
+    text = '基本信息\n学 历\n本科\n专 业 软件工程\n求职意向\n期望岗位 Java工程师\n意向城市\n郑州\n工作性质 全职\n最低月薪 8000元/月'
+    result = parse_profile(text)
+    assert result['fields'] == {'education': '本科', 'majors': ['软件工程'], 'positions': ['Java工程师'], 'locations': ['郑州'], 'categories': ['full_time'], 'min_salary': 8000}
+    assert all(source in text for source in result['evidence'].values())
+    assert parse_profile('学\t历：本科\n专　业：软件工程')['fields'] == {'education': '本科', 'majors': ['软件工程']}
+
+
+@pytest.mark.parametrize('text', [
+    '项目经历\n计算机科学与技术\n岗位要求\n专 业 软件工程\n学 历 本科',
+    '教育背景\n主修课程：计算机科学与技术、软件工程\n项目经历\n软件工程',
+    '教育背景\n熟悉软件工程开发流程\n工作经历\n计算机科学与技术',
+    '期望岗位\n意向城市：郑州',
+])
+def test_unlabelled_major_is_limited_to_education_and_labels_do_not_consume_labels(text):
+    result = parse_profile(text)
+    assert 'majors' not in result['fields']
+    assert 'education' not in result['fields']
+    assert 'positions' not in result['fields']
+
+
 def test_ambiguous_salary_and_requirement_sections_remain_unset():
     for text in ['期望薪资：200元/天', '期望薪资：30元/小时', '期望薪资：8000', '岗位要求：\n学历：本科\n专业：软件工程']:
         assert parse_profile(text)['fields'] == {}

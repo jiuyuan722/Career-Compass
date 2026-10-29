@@ -3,6 +3,7 @@ import { computed, nextTick, ref } from 'vue'
 import { api, json, jobCategoryName } from './api'
 import type { ExpectationFilters, FilterOptions, JobExpectation, Version } from './api'
 import SearchMultiSelect from './SearchMultiSelect.vue'
+import ExtractionDetails from './ExtractionDetails.vue'
 
 const props = defineProps<{ busy: boolean; hasUpload: boolean; resumeDraft: { name: string; text: string } }>()
 const emit = defineEmits<{ upload: [file: File]; resumeUpload: []; writtenForm: []; manual: []; saved: [id: string]; complete: []; back: []; 'update:resumeDraft': [draft: { name: string; text: string }] }>()
@@ -118,9 +119,9 @@ async function proceed() {
         <span class="resume-entry-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m-4 4 4-4 4 4M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5" /></svg></span>
         <h2>已有简历？直接导入</h2>
         <p>选择文件或拖拽到此处，导入后核对简历内容。</p>
-        <small>支持 PDF、DOCX、UTF-8 TXT，最大 5 MB</small>
+        <small>支持 PDF（含扫描件）、DOCX、TXT、PNG、JPEG，最大 5 MB</small>
         <div class="actions"><button type="button" class="primary" :disabled="busy" @click="hasUpload ? emit('resumeUpload') : fileInput?.click()">{{ hasUpload ? '继续完善' : '选择文件' }}</button><button v-if="hasUpload" type="button" class="link" :disabled="busy" @click="fileInput?.click()">重新选择文件</button></div>
-        <input ref="fileInput" class="resume-file-input" type="file" accept=".pdf,.docx,.txt" aria-label="上传已有简历" :disabled="busy" @change="selectFile">
+        <input ref="fileInput" class="resume-file-input" type="file" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" aria-label="上传已有简历" :disabled="busy" @change="selectFile">
       </article>
       <article class="resume-entry-card">
         <span class="resume-entry-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8M9 15l1-4 8-8 3 3-8 8-4 1ZM9 17h6" /></svg></span>
@@ -154,6 +155,7 @@ async function proceed() {
         <template v-if="uploaded">
           <label>简历名称<input :value="resumeDraft.name" required maxlength="120" @input="emit('update:resumeDraft', { ...resumeDraft, name: ($event.target as HTMLInputElement).value })"></label>
           <label>简历文本<textarea :value="resumeDraft.text" required rows="9" maxlength="40000" placeholder="请补充真实的教育、技能和项目经历…" @input="emit('update:resumeDraft', { ...resumeDraft, text: ($event.target as HTMLTextAreaElement).value })" /></label>
+          <ExtractionDetails :pages="uploaded.extraction_pages" />
         </template>
         <div class="resume-profile-footer"><small>求职期望将同步用于岗位推荐。</small><button class="primary" :disabled="saving || busy || !loaded || !metadataReady || (!!uploaded && !resumeDraft.text.trim())">{{ saving || busy ? '正在保存…' : uploaded ? '保存并查看岗位推荐' : '下一步：填写简历' }}</button></div>
       </fieldset>

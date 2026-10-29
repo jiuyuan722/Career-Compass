@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { statusName } from './api'
 import type { Version } from './api'
+import ExtractionDetails from './ExtractionDetails.vue'
 const props = defineProps<{ editing: boolean; manual: boolean; busy: boolean; version?: Version; draft: { name: string; text: string } }>()
 const emit = defineEmits<{
   'update:draft': [draft: { name: string; text: string }]; back: []; new: []; save: []
@@ -32,6 +33,7 @@ function update(field: 'name' | 'text', event: Event) { emit('update:draft', { .
       </div>
       <p v-if="version?.parse_error" class="error-text">{{ version.parse_error }}</p>
       <div class="resume-content" aria-label="简历内容">{{ version?.text || '暂未提取到简历内容，请上传新简历。' }}</div>
+      <ExtractionDetails :pages="version?.extraction_pages" />
     </template>
   </section>
 </template>
