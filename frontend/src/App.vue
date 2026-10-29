@@ -5,6 +5,8 @@ import type { User, Resume, Version, Job, Report, Interview, SharedJob } from '.
 import JobExpectationWorkspace from './JobExpectationWorkspace.vue'
 import ResumeOnboarding from './ResumeOnboarding.vue'
 import ResumeDocument from './ResumeDocument.vue'
+import TargetJobList from './TargetJobList.vue'
+import JobDetailDialog from './JobDetailDialog.vue'
 
 const user = ref<User | null>(null)
 const authMode = ref<'login' | 'register'>('login')
@@ -76,8 +78,13 @@ function continueUploadedResume() { return run(async () => {
 const expectationRevision = ref(0)
 const savedExpectationId = ref('')
 function expectationSaved(id: string) { savedExpectationId.value = id; expectationRevision.value++ }
+const expectationWorkspace = ref<InstanceType<typeof JobExpectationWorkspace> | null>(null)
 const jobDraft = ref({ title: '', company: '', location: '', description: '', requirements: [] as Job['requirements'] })
 const editingJob = ref<Job | null>(null)
+const targetDetails = ref<Job | null>(null)
+const targetDetailsJob = computed(() => targetDetails.value ? { ...targetDetails.value.source_snapshot, id: targetDetails.value.id, title: targetDetails.value.title, company: targetDetails.value.company, location: targetDetails.value.location, description: targetDetails.value.description, source_url: targetDetails.value.source_url, description_quality: targetDetails.value.description_warning ? 'needs_review' : 'readable' } : null)
+const jobEditorOpen = ref(false)
+watch(section, (next, previous) => { if (previous === 'jobs' && next !== 'jobs') { jobEditorOpen.value = false; targetDetails.value = null } })
 const match = ref<Report | null>(null)
 const interview = ref<Interview | null>(null)
 const answer = ref('')
@@ -115,7 +122,7 @@ function reset() {
   adminJobs.value = []; adminDraft.value = null
   sharedJobs.value = []
   chooseVersion(''); jobId.value = ''; match.value = null; interview.value = null
-  editingJob.value = null; answer.value = ''; section.value = 'resume'
+  editingJob.value = null; targetDetails.value = null; jobEditorOpen.value = false; answer.value = ''; section.value = 'resume'
   resumeScreen.value = 'default'; resumeTrail.value = []
   uploadedDraft.value = null; writtenDraft.value = null
   savedExpectationId.value = ''
@@ -172,24 +179,30 @@ function saveResume() { return run(async () => {
   rememberResumeDraft()
   showResume('default')
 }) }
-function newJob() {
-  editingJob.value = null
-  jobDraft.value = { title: '', company: '', location: '', description: '', requirements: [] }
-}
+function browseRecommendedTargets() { return run(async () => {
+  section.value = 'recommend'
+  await nextTick()
+  await expectationWorkspace.value?.openLatestExpectation()
+}) }
 function editJob(job: Job) {
+  targetDetails.value = null
+  jobEditorOpen.value = true
   editingJob.value = job; jobId.value = job.id
   jobDraft.value = { title: job.title, company: job.company, location: job.location, description: job.description, requirements: job.requirements.map(x => ({ ...x })) }
 }
 function saveJob(confirmed: boolean) { return run(async () => {
+  if (!editingJob.value) return
   const data = { ...jobDraft.value, requirements: jobDraft.value.requirements.length ? jobDraft.value.requirements : null, confirmed, revision: editingJob.value?.revision }
-  const job = await api<Job>(editingJob.value ? `/jobs/${editingJob.value.id}` : '/jobs', json(editingJob.value ? 'PATCH' : 'POST', data))
+  const job = await api<Job>(`/jobs/${editingJob.value.id}`, json('PATCH', data))
   await load(); editJob(job); notice.value = confirmed ? '岗位要求已确认。' : '岗位已保存，请核对要求后确认。'
 }) }
 function removeJob() {
   if (!editingJob.value || !window.confirm('删除岗位及关联报告和面试？')) return
   const id = editingJob.value.id
-  return run(async () => { await api(`/jobs/${id}`, json('DELETE')); newJob(); await load(); notice.value = '岗位及关联数据已删除。' })
+  return run(async () => { await api(`/jobs/${id}`, json('DELETE')); editingJob.value = null; targetDetails.value = null; jobEditorOpen.value = false; jobDraft.value = { title: '', company: '', location: '', description: '', requirements: [] }; await load(); notice.value = '岗位及关联数据已删除。' })
 }
+function removeTarget(job: Job) { editingJob.value = job; return removeJob() }
+function showTargetMatch() { notice.value = '匹配度功能开发中，暂未计算简历匹配度。' }
 const inputs = () => ({ resume_version_id: versionId.value, job_id: jobId.value, mode: mode.value })
 function createMatch() { return run(async () => {
   match.value = await api<Report>('/matches', json('POST', inputs()))
@@ -216,7 +229,7 @@ function targetAdded(job: Job) {
 }
 function viewTarget(id: string) {
   const job = jobs.value.find(item => item.id === id)
-  if (job) { editJob(job); section.value = 'jobs' }
+  if (job) { jobEditorOpen.value = false; targetDetails.value = job; section.value = 'jobs' }
 }
 function refreshAdmin() { return run(async () => {
   adminJobs.value = await api<SharedJob[]>('/admin/jobs')
@@ -287,7 +300,7 @@ onMounted(async () => {
             @update:draft="updateResumeDraft" @back="backResume" @new="newResume" @save="saveResume" />
         </div>
       </div>
-      <JobExpectationWorkspace v-if="!user.is_admin" :key="expectationRevision" v-show="section === 'recommend'" :initial-expectation-id="savedExpectationId" :resumes="resumes" :version-id="versionId" :enabled="config.shared_jobs_enabled" :jobs="sharedJobs" :targets="jobs" @choose-version="chooseVersion" @target-added="targetAdded" @view-target="viewTarget" />
+      <JobExpectationWorkspace v-if="!user.is_admin" ref="expectationWorkspace" :key="expectationRevision" v-show="section === 'recommend'" :initial-expectation-id="savedExpectationId" :resumes="resumes" :version-id="versionId" :enabled="config.shared_jobs_enabled" :jobs="sharedJobs" :targets="jobs" @choose-version="chooseVersion" @target-added="targetAdded" @view-target="viewTarget" />
       <template v-if="section === 'overview'">
         <div class="heading"><div><h1>{{ user.name }}，继续你的求职准备</h1><p>先确认简历和岗位，再开始分析与练习。</p></div><button class="primary" @click="section='resume'">管理我的简历 →</button></div>
         <div class="metrics"><div class="card"><b>{{ resumes.length }}</b><small>已保存简历</small><p>{{ resumes.flatMap(r => r.versions).filter(v => v.status === 'confirmed').length }} 个已确认版本</p></div><div class="card"><b>{{ jobs.length }}</b><small>目标岗位</small><p>{{ jobs.filter(j => j.status === 'confirmed').length }} 个已确认岗位</p></div><div class="card"><b>{{ interviews.filter(i => i.status === 'completed').length }}</b><small>已完成面试</small><p>{{ reports.length }} 份历史匹配报告</p></div></div>
@@ -300,12 +313,13 @@ onMounted(async () => {
           <form v-if="adminDraft" id="admin-review-form" class="card" @submit.prevent="saveSharedJob"><h2>核对与审核</h2><label>岗位名称<input v-model="adminDraft.title" required maxlength="120"></label><label>单位<input v-model="adminDraft.company" maxlength="120"></label><div class="form-row"><label>地点<input v-model="adminDraft.location" maxlength="120"></label><label>薪资<input v-model="adminDraft.salary" maxlength="120"></label></div><label>岗位类型<select v-model="adminDraft.category"><option value="full_time">全职</option><option value="internship">实习</option><option value="part_time">兼职</option><option value="unspecified">不限</option><option value="unknown">未提供</option></select></label><label>学历要求<input v-model="adminDraft.education" maxlength="300"></label><label>专业要求<input v-model="adminDraft.major" maxlength="500"></label><label>JD<textarea v-model="adminDraft.description" required maxlength="20000" rows="12"></textarea></label><div class="form-row"><label>行业类别<input v-model="adminDraft.industry" maxlength="200"></label><label>职能类别<input v-model="adminDraft.job_function" maxlength="200"></label></div><label>经验要求<input v-model="adminDraft.experience" maxlength="200"></label><label>原始来源<input v-model="adminDraft.source_url" required type="url"></label><p class="muted">审核方式：{{ adminDraft.review_method === 'initial_batch_default' ? '首次导入默认通过' : adminDraft.review_method === 'manual' ? '人工审核' : '待核对' }} · 解析质量：{{ adminDraft.description_quality }} · 最近核验：{{ adminDraft.last_checked_at || '未知' }}</p><div class="actions"><button class="secondary" :disabled="busy">保存修改</button><button type="button" class="primary" :disabled="busy" @click="updateSharedStatus(adminDraft, 'published')">审核通过</button><button type="button" class="secondary" :disabled="busy" @click="updateSharedStatus(adminDraft, 'needs_review')">退回待审核</button><button type="button" class="danger" :disabled="busy" @click="updateSharedStatus(adminDraft, 'inactive')">停用</button></div></form></div>
       </template>
       <template v-else-if="section === 'jobs'">
-        <div class="heading"><div><h1>目标岗位</h1><p>粘贴招聘描述，核对每一项要求和原文依据。</p></div><button class="primary" :disabled="busy" @click="newJob">新增岗位</button></div>
-        <div class="split"><div class="card"><h2>已保存岗位</h2><p v-if="!jobs.length" class="empty">还没有岗位，在右侧添加第一个目标。</p><button v-for="j in jobs" :key="j.id" class="job" :class="{ selected: editingJob?.id === j.id }" @click="editJob(j)"><span><strong>{{ j.title }}</strong><small>{{ j.company }} · {{ j.location }}</small></span><span class="pill">{{ statusName(j.status) }}</span></button></div>
-        <form class="card" @submit.prevent="saveJob(false)"><h2>{{ editingJob ? '编辑岗位' : '新增目标岗位' }}</h2><p v-if="editingJob?.source_url" class="muted">岗位来源：<a :href="editingJob.source_url" target="_blank" rel="noopener noreferrer">查看原始岗位</a></p><p v-if="editingJob?.description_warning" class="note">{{ editingJob.description_warning }}</p><label>岗位名称<input v-model="jobDraft.title" required maxlength="120"></label><div class="form-row"><label>公司<input v-model="jobDraft.company" maxlength="120"></label><label>地点<input v-model="jobDraft.location" maxlength="120"></label></div><label>岗位描述 JD<textarea v-model="jobDraft.description" required maxlength="20000" rows="7" @input="jobDraft.requirements=[]" /></label>
+        <div class="heading"><div><h1>目标岗位</h1><p>{{ jobEditorOpen ? '核对岗位描述与要求，确认后用于匹配分析和面试。' : '管理已添加的目标岗位，查看详情并核对岗位要求。' }}</p></div><button v-if="jobEditorOpen" type="button" class="secondary" :disabled="busy" @click="jobEditorOpen = false">返回目标岗位</button><button v-else type="button" class="primary" :disabled="busy" @click="browseRecommendedTargets">新增岗位</button></div>
+        <TargetJobList v-if="!jobEditorOpen" :jobs="jobs" :disabled="busy" @details="targetDetails = $event" @match="showTargetMatch" @browse="browseRecommendedTargets" />
+        <JobDetailDialog :job="targetDetailsJob" @close="targetDetails = null"><template v-if="targetDetails" #actions><button type="button" class="secondary" :disabled="busy" @click="showTargetMatch">查看匹配度</button><button type="button" class="secondary" :disabled="busy" @click="editJob(targetDetails)">核对岗位要求</button><button type="button" class="danger" :disabled="busy" @click="removeTarget(targetDetails)">删除岗位</button></template></JobDetailDialog>
+        <form v-if="jobEditorOpen && editingJob" class="card" @submit.prevent="saveJob(false)"><h2>编辑岗位</h2><p v-if="editingJob?.source_url" class="muted">岗位来源：<a :href="editingJob.source_url" target="_blank" rel="noopener noreferrer">查看原始岗位</a></p><p v-if="editingJob?.description_warning" class="note">{{ editingJob.description_warning }}</p><label>岗位名称<input v-model="jobDraft.title" required maxlength="120"></label><div class="form-row"><label>公司<input v-model="jobDraft.company" maxlength="120"></label><label>地点<input v-model="jobDraft.location" maxlength="120"></label></div><label>岗位描述 JD<textarea v-model="jobDraft.description" required maxlength="20000" rows="7" @input="jobDraft.requirements=[]" /></label>
           <h3 v-if="jobDraft.requirements.length">逐项核对要求</h3><div v-for="(req, index) in jobDraft.requirements" :key="index" class="requirement"><label>要求 {{ index+1 }}<input v-model="req.label" required maxlength="2000"></label><label>原文引用<textarea v-model="req.source" required maxlength="4000" rows="2" /></label><div class="actions"><label>分类<select v-model="req.category"><option value="skill">技能与职责</option><option value="experience">经验</option><option value="education">学历</option><option value="other">其他</option></select></label><label class="check"><input v-model="req.required" type="checkbox">必须满足</label><button type="button" class="link danger-text" @click="jobDraft.requirements.splice(index,1)">移除此要求</button></div></div>
           <div class="actions"><button class="secondary" :disabled="busy">{{ jobDraft.requirements.length ? '保存为待确认' : '提取岗位要求' }}</button><button v-if="jobDraft.requirements.length" type="button" class="primary" :disabled="busy" @click="saveJob(true)">确认岗位要求</button><button v-if="editingJob" type="button" class="danger" :disabled="busy" @click="removeJob">删除岗位</button></div>
-        </form></div>
+        </form>
       </template>
       <template v-else-if="section === 'match' || section === 'interview'">
         <div class="heading"><div><h1>{{ section === 'match' ? '匹配分析' : '模拟面试' }}</h1><p>{{ section === 'match' ? '了解岗位要求与你的经历是否匹配。' : '根据岗位练习，最多 4 轮，自动保存进度。' }}</p></div></div>
