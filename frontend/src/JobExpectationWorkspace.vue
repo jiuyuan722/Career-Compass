@@ -13,6 +13,7 @@ import type {
 import SearchMultiSelect from "./SearchMultiSelect.vue";
 
 const props = defineProps<{
+  initialExpectationId?: string;
   resumes: Resume[];
   versionId: string;
   enabled: boolean;
@@ -189,6 +190,10 @@ async function initialize() {
     expectations.value = saved;
     options.value = choices;
     error.value = "";
+    if (props.initialExpectationId && saved.some(item => item.id === props.initialExpectationId)) {
+      activeId.value = props.initialExpectationId;
+      if (props.enabled) await searchJobs();
+    }
   } catch (e) {
     initializationFailed.value = true;
     error.value = e instanceof Error ? e.message : "期望加载失败，请重试";

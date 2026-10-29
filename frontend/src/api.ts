@@ -1,5 +1,6 @@
 export type User = { id: string; name: string; username: string; email?: string; is_admin: boolean }
-export type Version = { id: string; resume_id: string; name: string; number: number; status: string; text: string; parse_error: string | null }
+export type ParsedProfile = { fields: Partial<ExpectationFilters>; evidence: Record<string, string>; missing_fields: string[]; method: string }
+export type Version = { id: string; resume_id: string; name: string; number: number; status: string; text: string; parse_error: string | null; parsed_profile?: ParsedProfile }
 export type Resume = { id: string; name: string; filename?: string; versions: Version[] }
 export type Requirement = { label: string; category: 'skill' | 'experience' | 'education' | 'other'; source: string; required: boolean }
 export type Job = { id: string; title: string; company: string; location: string; description: string; requirements: Requirement[]; revision: number; status: string; source_shared_job_id?: string; source_url?: string; source_snapshot?: SharedJob; description_warning?: string }

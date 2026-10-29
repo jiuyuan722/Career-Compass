@@ -235,6 +235,7 @@ test('expectation details show styled actions and bold titles, support multiple 
   await page.getByRole('button', { name: '移除工作性质：实习', exact: true }).click()
   await expect(page.getByRole('combobox', { name: '工作性质', exact: true })).toContainText('请选择工作性质')
   await page.getByRole('button', { name: '保存并应用', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '编辑求职期望', exact: true })).toBeHidden()
   const cleared = await (await page.request.get('/api/v1/job-expectations')).json()
   expect(cleared[0].filters.categories).toEqual([])
   await card.getByRole('button', { name: '详情', exact: true }).click()

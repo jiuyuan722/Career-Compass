@@ -6,6 +6,7 @@ from pathlib import Path
 import pymupdf
 from docx import Document
 from fastapi import HTTPException
+from .resume_profile import parse_profile
 MAX_UPLOAD = 5 * 1024 * 1024
 MAX_TEXT = 40000
 MIMES = {'.pdf': {'application/pdf'}, '.docx': {'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}, '.txt': {'text/plain'}}
@@ -53,7 +54,7 @@ def extract(data, suffix):
 def lines(text):
     return [s.strip() for s in re.split(r'[\n；;。]+', text) if s.strip()]
 def structure(text):
-    return {'text': text, 'evidence': [{'label': f'片段 {i+1}', 'content': line, 'source': f'文本段 {i+1}'} for i, line in enumerate(lines(text))]}
+    return {'text': text, 'parsed_profile': parse_profile(text), 'evidence': [{'label': f'片段 {i+1}', 'content': line, 'source': f'文本段 {i+1}'} for i, line in enumerate(lines(text))]}
 def requirements(text):
     result = []
     for line in lines(text)[:30]:
