@@ -1,5 +1,6 @@
 """Explicit job constraints, independent of resume evidence ranking."""
 import re
+from .job_roles import position_matches
 from datetime import datetime, timezone
 
 EDUCATION = {'中专': 1, '高中': 1, '大专': 2, '专科': 2, '本科': 3, '学士': 3, '硕士': 4, '博士': 5}
@@ -62,7 +63,7 @@ def city_options(value):
 def meets_constraints(job, criteria):
     if criteria.locations and not any(city_matches(job.get('location'), city) for city in criteria.locations):
         return False
-    if criteria.positions and not any(position.casefold() in (job.get('title') or '').casefold() for position in criteria.positions):
+    if criteria.positions and not position_matches(job, criteria.positions):
         return False
     if criteria.categories and job.get('category') not in {*criteria.categories, 'unspecified'}:
         return False

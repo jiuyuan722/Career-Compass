@@ -18,7 +18,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 from .database import Base, DATA_DIR, JobExpectation, JobSyncRun, LoginSession, Resource, SharedJob, User, database, now
-from . import analysis, documents, job_filters
+from . import analysis, documents, job_filters, job_roles
 from .sources import zzu
 from .storage import file_store
 
@@ -504,18 +504,20 @@ def create_app(database_url=None, storage_path=None):
     @app.get('/api/v1/shared-jobs/options')
     def shared_job_options(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         counts = {key: Counter() for key in ('locations', 'positions', 'industries', 'job_functions', 'majors')}
+        role_counts = Counter()
         if os.getenv('SHARED_JOBS_ENABLED', 'false').lower() == 'true':
             for row in session.scalars(select(SharedJob)):
                 job = row.payload
                 if not catalogue_visible(job):
                     continue
+                role_counts.update(job_roles.role_ids(job))
                 counts['locations'].update(job_filters.city_options(job.get('location')))
                 counts['majors'].update(job_filters.major_options(job.get('major')))
                 for field, source in [('positions', 'title'), ('industries', 'industry'), ('job_functions', 'job_function')]:
                     value = (job.get(source) or '').strip()
                     if value and value not in {'/', '-'} and len(value) <= 200:
                         counts[field][value] += 1
-        return {field: [{'value': value, 'count': count} for value, count in sorted(counter.items(), key=lambda item: (-item[1], item[0]))] for field, counter in counts.items()}
+        return {**{field: [{'value': value, 'count': count} for value, count in sorted(counter.items(), key=lambda item: (-item[1], item[0]))] for field, counter in counts.items()}, 'roles': job_roles.catalogue(role_counts)}
     @app.get('/api/v1/shared-jobs/{job_id}')
     def shared_job(job_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         if os.getenv('SHARED_JOBS_ENABLED', 'false').lower() != 'true':
