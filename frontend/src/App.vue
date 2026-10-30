@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { api, json, canAnalyze, currentVersion, categoryName, statusName } from './api'
-import type { User, Resume, Version, Job, Report, Interview, SharedJob } from './api'
+import type { User, Resume, Version, Job, Report, Interview, SharedJob, ResumeDraft } from './api'
 import JobExpectationWorkspace from './JobExpectationWorkspace.vue'
 import ResumeOnboarding from './ResumeOnboarding.vue'
 import ResumeDocument from './ResumeDocument.vue'
@@ -41,8 +41,8 @@ const jobId = ref('')
 const version = computed(() => currentVersion(resumes.value, versionId.value))
 const selectedJob = computed(() => jobs.value.find(j => j.id === jobId.value))
 const ready = computed(() => canAnalyze(version.value, selectedJob.value))
-const resumeDraft = ref({ name: '', text: '' })
-type ResumeDraftSnapshot = { versionId: string; draft: { name: string; text: string } }
+const resumeDraft = ref<ResumeDraft>({ name: '', text: '' })
+type ResumeDraftSnapshot = { versionId: string; draft: ResumeDraft }
 const uploadedDraft = ref<ResumeDraftSnapshot | null>(null)
 const writtenDraft = ref<ResumeDraftSnapshot | null>(null)
 const hasUploadedResume = computed(() => resumes.value.some(item => !!item.filename))
@@ -51,7 +51,7 @@ function rememberResumeDraft() {
   if (resumeScreen.value === 'supplement' || (resumeScreen.value === 'edit' && resumes.value.some(item => item.filename && item.versions.some(v => v.id === versionId.value)))) uploadedDraft.value = snapshot
   else if (resumeScreen.value === 'manual' || resumeScreen.value === 'edit') writtenDraft.value = snapshot
 }
-function updateResumeDraft(draft: { name: string; text: string }) { resumeDraft.value = draft; rememberResumeDraft() }
+function updateResumeDraft(draft: ResumeDraft) { resumeDraft.value = draft; rememberResumeDraft() }
 type ResumeScreen = 'default' | 'entry' | 'preferences' | 'manual' | 'edit' | 'supplement'
 const resumeScreen = ref<ResumeScreen>('default')
 const resumeTrail = ref<ResumeScreen[]>([])
@@ -101,7 +101,7 @@ async function run(task: () => Promise<void>, message = '正在处理，请稍�
 function chooseVersion(id: string) {
   versionId.value = id
   const v = currentVersion(resumes.value, id)
-  resumeDraft.value = { name: v?.name || '', text: v?.text || '' }
+  resumeDraft.value = { name: v?.name || '', text: v?.text || '', ...(v?.content ? { content: JSON.parse(JSON.stringify(v.content)) } : {}) }
 }
 async function load() {
   if (user.value?.is_admin) {
@@ -158,7 +158,7 @@ function manualResume() {
   showResume('manual'); section.value = 'resume'
 }
 function finishUploadedResume() { return run(async () => {
-  if (!version.value || !resumeDraft.value.text.trim()) throw new Error('请先补充简历内容，再查看岗位推荐。')
+  if (!version.value) throw new Error('请先补充简历内容，再查看岗位推荐。')
   const confirmed = await api<Version>(`/resume-versions/${version.value.id}`, json('PATCH', resumeDraft.value))
   await load(); chooseVersion(confirmed.id)
   rememberResumeDraft()
@@ -295,7 +295,7 @@ onMounted(async () => {
     <main class="main">
       <div v-if="!user.is_admin" v-show="section === 'resume'">
         <div class="resume-workspace">
-          <ResumeOnboarding ref="onboarding" v-show="resumeScreen === 'entry' || resumeScreen === 'preferences' || resumeScreen === 'supplement' || (resumeScreen === 'default' && !resumes.length)" :busy="busy" :has-upload="hasUploadedResume" :resume-draft="resumeDraft" @update:resume-draft="updateResumeDraft" @upload="uploadFile" @resume-upload="continueUploadedResume" @written-form="openWrittenPreferences" @manual="manualResume" @saved="expectationSaved" @back="backResume" @complete="finishUploadedResume" />
+          <ResumeOnboarding ref="onboarding" v-show="resumeScreen === 'entry' || resumeScreen === 'preferences' || resumeScreen === 'supplement' || (resumeScreen === 'default' && !resumes.length)" :active="section === 'resume'" :busy="busy" :has-upload="hasUploadedResume" :resume-draft="resumeDraft" @update:resume-draft="updateResumeDraft" @upload="uploadFile" @resume-upload="continueUploadedResume" @written-form="openWrittenPreferences" @manual="manualResume" @saved="expectationSaved" @back="backResume" @complete="finishUploadedResume" />
           <ResumeDocument v-if="resumeScreen === 'manual' || resumeScreen === 'edit' || (resumeScreen === 'default' && resumes.length)"
             :editing="resumeScreen === 'manual' || resumeScreen === 'edit'" :manual="resumeScreen === 'manual'" :busy="busy" :version="version" :draft="resumeDraft"
             @update:draft="updateResumeDraft" @back="backResume" @new="newResume" @save="saveResume" />

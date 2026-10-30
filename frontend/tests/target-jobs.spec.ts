@@ -74,7 +74,7 @@ test('target jobs show cards without a side form and preserve review and deletio
   await expect(page.getByRole('heading', { name: '新增目标岗位', exact: true })).toHaveCount(0)
 })
 
-test('add target opens recommendations with the most recently saved expectation and retries loading failures', async ({ page }) => {
+test('add target opens the union of current expectations and retries loading failures', async ({ page }) => {
   await page.request.post('/api/v1/auth/register', { data: { username: `latest-expectation-${Date.now()}`, password: 'workflow-test-123' } })
   const first = await (await page.request.post('/api/v1/job-expectations', { data: { filters: { positions: ['Java'], locations: ['郑州'] } } })).json()
   await page.request.post('/api/v1/job-expectations', { data: { filters: { positions: ['Python'], locations: ['北京'] } } })
@@ -85,16 +85,16 @@ test('add target opens recommendations with the most recently saved expectation 
   const nav = page.getByRole('navigation', { name: '主导航' })
   await nav.getByRole('button', { name: '岗位推荐', exact: true }).click()
   await expect(page.locator('.expectation-chip')).toHaveCount(2)
-  await expect(page.locator('.expectation-chip[aria-current=true]')).toHaveCount(0)
+  await expect(page.locator('.expectation-chip[aria-current=true]')).toHaveCount(2)
   await page.getByRole('searchbox', { name: '搜索岗位', exact: true }).fill('之前未应用的关键词')
   await nav.getByRole('button', { name: '目标岗位', exact: true }).click()
-  const request = page.waitForRequest(request => request.url().includes('/api/v1/shared-jobs?') && new URL(request.url()).searchParams.get('expectation_id') === first.id)
+  const request = page.waitForRequest(request => request.url().includes('/api/v1/shared-jobs?') && new URL(request.url()).searchParams.getAll('expectation_ids').includes(first.id))
   await page.getByRole('button', { name: '新增岗位', exact: true }).click()
   const criteria = new URL((await request).url()).searchParams
   expect(criteria.get('keyword')).toBe('')
   const active = page.locator('.expectation-chip[aria-current=true]')
-  await expect(active).toContainText('Java')
-  await expect(active).toContainText('上海')
+  await expect(active).toHaveCount(2)
+  await expect(active.filter({ hasText: 'Java' })).toContainText('上海')
   await expect(page.locator('.job-catalog-card')).toContainText('Java 最新期望岗位')
   await expect(page.getByRole('heading', { name: '新增目标岗位', exact: true })).toHaveCount(0)
   await expect(page.getByLabel('岗位描述 JD', { exact: true })).toHaveCount(0)
@@ -104,6 +104,6 @@ test('add target opens recommendations with the most recently saved expectation 
   await expect(page.getByRole('button', { name: '重试加载', exact: true })).toBeVisible()
   await page.unroute('**/api/v1/job-expectations')
   await page.getByRole('button', { name: '重试加载', exact: true }).click()
-  await expect(active).toContainText('上海')
+  await expect(active.filter({ hasText: 'Java' })).toContainText('上海')
   await expect(page.getByRole('button', { name: '查找岗位', exact: true })).toBeEnabled()
 })

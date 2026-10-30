@@ -7,6 +7,7 @@ import pymupdf
 from docx import Document
 from fastapi import HTTPException
 from .resume_profile import parse_profile
+from . import resume_content
 from . import ocr
 MAX_UPLOAD = 5 * 1024 * 1024
 MAX_TEXT = 40000
@@ -89,7 +90,8 @@ def extract(data, suffix):
 def lines(text):
     return [s.strip() for s in re.split(r'[\n；;。]+', text) if s.strip()]
 def structure(text):
-    return {'text': text, 'parsed_profile': parse_profile(text), 'evidence': [{'label': f'片段 {i+1}', 'content': line, 'source': f'文本段 {i+1}'} for i, line in enumerate(lines(text))]}
+    content, content_evidence = resume_content.parse(text)
+    return {'text': text, 'source_text': text, 'content': content, 'content_evidence': content_evidence, 'parsed_profile': parse_profile(text), 'evidence': [{'label': f'片段 {i+1}', 'content': line, 'source': f'文本段 {i+1}'} for i, line in enumerate(lines(text))]}
 def requirements(text):
     result = []
     for line in lines(text)[:30]:

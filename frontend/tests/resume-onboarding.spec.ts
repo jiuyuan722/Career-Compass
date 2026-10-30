@@ -8,6 +8,15 @@ async function register(page: import('@playwright/test').Page) {
   await expect(page.getByRole('region', { name: '选择简历创建方式' })).toBeVisible()
 }
 const resume = (name = 'resume.txt', text = 'Java SQL\n通过开发课程项目验证结果。') => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) })
+async function editUploadedExpectations(page: import('@playwright/test').Page) {
+  const section = page.getByRole('region', { name: '期望职位', exact: true })
+  await section.getByRole('button', { name: '编辑期望职位' }).click()
+  for (const summary of await section.getByText('补充筛选条件', { exact: true }).all()) await summary.click()
+  return section
+}
+async function completeUploadedExpectations(page: import('@playwright/test').Page) {
+  await page.getByRole('region', { name: '期望职位', exact: true }).getByRole('button', { name: '完成', exact: true }).click()
+}
 
 test('submitted resume is read-only and upload new resume is its only action', async ({ page }) => {
   for (const text of ['学历：本科\n真实项目经历', '   \n']) {
@@ -73,12 +82,13 @@ test('uploaded resume pre-fills explicit facts, supplements missing preferences 
   await page.getByLabel('上传已有简历').setInputFiles(resume('profile.txt', '学历：本科\n所学专业：软件工程\n期望岗位：Java工程师\n工作经历：北京某公司\n项目经历：Java 与 SQL 开发'))
   const supplement = page.getByRole('region', { name: '核对并补充简历' })
   await expect(supplement).toBeVisible()
+  await editUploadedExpectations(page)
   await expect(page.getByLabel('本人学历', { exact: true })).toContainText('本科')
   await expect(supplement).toContainText('软件工程')
   await expect(page.getByLabel('意向城市', { exact: true })).toContainText('不限')
-  await expect(supplement).toContainText('待补充')
   await chooseFilter(page, '意向城市', '郑州')
   await page.screenshot({ path: 'test-results/resume-parsed-supplement.png', fullPage: true })
+  await completeUploadedExpectations(page)
   await page.getByRole('button', { name: '保存并查看岗位推荐' }).click()
   await expect(page.getByRole('heading', { name: '求职期望', exact: true })).toBeVisible()
   await expect(page.locator('.expectation-chip[aria-current="true"]')).toContainText('城市：郑州')
@@ -92,14 +102,16 @@ test('education section and table layout prefill known facts while absent prefer
   await page.getByLabel('上传已有简历').setInputFiles(resume('education-layout.txt', '个人简历\n教育背景\n2022.09-至今\n某师范大学\n计算机科学与技术\n项目经历\nJava 项目'))
   const supplement = page.getByRole('region', { name: '核对并补充简历' })
   await expect(supplement).toContainText('计算机科学与技术')
+  await editUploadedExpectations(page)
   await expect(page.getByLabel('需求专业', { exact: true })).toContainText('已选择 1 项')
   for (const field of ['期望岗位', '意向城市', '工作性质', '本人学历', '最低月薪', '行业类别']) {
     await expect(page.getByLabel(field, { exact: true })).toContainText('不限')
   }
   await supplement.getByText('查看解析依据', { exact: true }).click()
-  await expect(supplement.locator('.parse-evidence')).toContainText('需求专业：计算机科学与技术')
+  await expect(supplement.locator('.parse-evidence')).toContainText('计算机科学与技术')
   await page.getByRole('button', { name: '返回选择', exact: true }).click()
   await page.getByLabel('上传已有简历').setInputFiles(resume('table-layout.txt', '基本信息\n学 历\n本科\n专 业 软件工程\n求职意向\n期望岗位 Java工程师\n意向城市\n郑州\n工作性质 全职\n最低月薪 8000元/月'))
+  await editUploadedExpectations(page)
   await expect(page.getByLabel('本人学历', { exact: true })).toContainText('本科')
   await expect(page.getByLabel('最低月薪', { exact: true })).toContainText('8,000')
   await expect(page.getByLabel('工作性质', { exact: true })).toContainText('已选择 1 项')
@@ -111,15 +123,17 @@ test('supplement preserves existing preferences and failed confirmation can retr
   await page.request.post('/api/v1/job-expectations', { data: { filters: { locations: ['上海'], education: '硕士' } } })
   await page.getByLabel('上传已有简历').setInputFiles(resume('another.txt', '学历：本科\n意向城市：北京\n项目：SQL 数据分析'))
   await expect(page.getByRole('region', { name: '核对并补充简历' })).toContainText('上海')
-  await expect(page.getByLabel('本人学历', { exact: true })).toContainText('硕士')
+  const expectations = await editUploadedExpectations(page)
+  await expect(expectations.getByRole('article', { name: '求职期望第1组' }).getByLabel('本人学历', { exact: true })).toContainText('硕士')
+  await completeUploadedExpectations(page)
   await page.route('**/api/v1/resume-versions/*', route => route.fulfill({ status: 503, json: { detail: '确认暂时失败' } }))
   await page.getByRole('button', { name: '保存并查看岗位推荐' }).click()
   await expect(page.locator('.banner.error')).toContainText('确认暂时失败')
   await expect(page.getByLabel('简历文本')).toHaveValue(/SQL/)
   await page.unroute('**/api/v1/resume-versions/*')
   await page.getByRole('button', { name: '保存并查看岗位推荐' }).click()
-  await expect(page.locator('.expectation-chip[aria-current="true"]')).toContainText('城市：上海')
-  expect(await (await page.request.get('/api/v1/job-expectations')).json()).toHaveLength(1)
+  await expect(page.locator('.expectation-chip[aria-current="true"]').filter({ hasText: '城市：上海' })).toHaveCount(1)
+  expect(await (await page.request.get('/api/v1/job-expectations')).json()).toHaveLength(2)
 })
 
 test('failed text extraction can be completed manually and supplement back stays inside resume flow', async ({ page }) => {
@@ -277,6 +291,7 @@ test('entry is the resume root and its two paths independently resume previous e
   await page.request.post('/api/v1/job-expectations', { data: { filters: { education: '本科' } } })
   await page.getByLabel('上传已有简历').setInputFiles(resume('root.txt', '学历：本科\n上传路径的真实项目'))
   await page.getByLabel('简历文本').fill('上传路径已经修改的项目内容')
+  await editUploadedExpectations(page)
   await chooseFilter(page, '意向城市', '郑州')
   await page.getByRole('button', { name: '返回选择', exact: true }).click()
   await expect(page.getByRole('button', { name: '返回我的简历', exact: true })).toHaveCount(0)
@@ -309,6 +324,11 @@ test('entry is the resume root and its two paths independently resume previous e
   await page.getByRole('button', { name: '上一步', exact: true }).click()
   await page.getByRole('button', { name: '返回选择', exact: true }).click()
   await page.getByRole('button', { name: '继续完善', exact: true }).click()
+  const expectations = await editUploadedExpectations(page)
+  await completeUploadedExpectations(page)
+  await expect(expectations.getByRole('alert')).toContainText('已更新')
+  await expectations.getByRole('button', { name: '重新核对' }).click()
+  await completeUploadedExpectations(page)
   await page.getByRole('button', { name: '保存并查看岗位推荐' }).click()
   await expect(page.getByRole('heading', { name: '求职期望', exact: true })).toBeVisible()
   await expect(page.locator('.expectation-chip[aria-current="true"]')).toContainText('城市：郑州')

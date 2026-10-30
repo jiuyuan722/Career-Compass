@@ -203,14 +203,12 @@ async function loadWorkspace() {
       applyLatestOnLoad = false;
       editing.value = false;
       keyword.value = "";
-      const latest = [...saved].sort(
-        (a, b) =>
-          Date.parse(b.updated_at) - Date.parse(a.updated_at) ||
-          Date.parse(b.created_at) - Date.parse(a.created_at),
-      )[0];
-      activeId.value = latest?.id || "";
-      if (latest) await searchJobs();
+      activeId.value = saved.length ? "all" : "";
+      if (saved.length) await searchJobs();
       else openEditor();
+    } else if ((!props.initialExpectationId || props.initialExpectationId === 'all') && saved.length) {
+      activeId.value = 'all';
+      if (props.enabled) await searchJobs();
     } else if (props.initialExpectationId && saved.some(item => item.id === props.initialExpectationId)) {
       activeId.value = props.initialExpectationId;
       if (props.enabled) await searchJobs();
@@ -267,9 +265,9 @@ async function searchJobs() {
   page.value = 1;
   closeDetails();
   try {
-    const criteria = {
+    const criteria: { keyword: string; expectation_id?: string; expectation_ids?: string[] } = {
       keyword: query,
-      ...(expectation ? { expectation_id: expectation } : {}),
+      ...(expectation === 'all' ? { expectation_ids: expectations.value.map(item => item.id) } : expectation ? { expectation_id: expectation } : {}),
     };
     if (version) {
       const ranked = await api<Recommendation>("/recommendations", {
@@ -279,7 +277,9 @@ async function searchJobs() {
       if (current !== requestId || !alive) return;
       result.value = ranked;
     } else {
-      const params = new URLSearchParams(criteria);
+      const params = new URLSearchParams({ keyword: query });
+      if (criteria.expectation_id) params.set('expectation_id', criteria.expectation_id);
+      for (const id of criteria.expectation_ids || []) params.append('expectation_ids', id);
       const jobs = await api<SharedJob[]>(`/shared-jobs?${params}`, {
         signal: controller.signal,
       });
@@ -310,7 +310,7 @@ async function saveExpectation() {
     expectations.value = editId.value
       ? expectations.value.map((item) => (item.id === saved.id ? saved : item))
       : [...expectations.value, saved];
-    activeId.value = saved.id;
+    activeId.value = activeId.value === 'all' ? 'all' : saved.id;
     editing.value = false;
     await searchJobs();
   } catch (e) {
@@ -328,8 +328,8 @@ async function deleteExpectation() {
     expectations.value = expectations.value.filter(
       (item) => item.id !== editId.value,
     );
-    const wasActive = activeId.value === editId.value;
-    if (wasActive) activeId.value = "";
+    const wasActive = activeId.value === editId.value || activeId.value === 'all';
+    if (activeId.value === editId.value || !expectations.value.length) activeId.value = "";
     editing.value = false;
     confirmDelete.value = false;
     notice.value = "求职期望已删除。";
@@ -544,12 +544,12 @@ function closeDetails() { selected.value = null; }
             v-for="item in expectations"
             :key="item.id"
             class="expectation-chip"
-            :aria-current="activeId === item.id ? 'true' : undefined"
+            :aria-current="activeId === item.id || activeId === 'all' ? 'true' : undefined"
           >
             <div class="expectation-title">
               <strong>{{ label(item) }}</strong
               ><span class="expectation-actions"
-                ><span v-if="activeId === item.id" class="expectation-state"
+                ><span v-if="activeId === item.id || activeId === 'all'" class="expectation-state"
                   >已应用</span
                 ><button
                   type="button"
@@ -575,6 +575,7 @@ function closeDetails() { selected.value = null; }
           已保存五个期望；需要新增时，请先删除一个。
         </p>
       </section>
+      <button v-if="expectations.length > 1 && activeId !== 'all'" type="button" class="secondary" @click="activeId = 'all'; searchJobs()">应用全部期望（并集）</button>
       <section
         class="job-browser"
         aria-labelledby="browse-heading"
@@ -613,8 +614,8 @@ function closeDetails() { selected.value = null; }
             <span class="current-expectation"
               ><span v-if="activeExpectation" class="muted"
                 >当前期望：{{ label(activeExpectation) }}</span
-              ><button
-                v-if="activeExpectation"
+              ><span v-if="activeId === 'all'" class="muted">当前期望：全部 {{ expectations.length }} 组（并集）</span><button
+                v-if="activeExpectation || activeId === 'all'"
                 type="button"
                 class="link"
                 @click="unlimited"

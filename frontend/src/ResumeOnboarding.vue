@@ -1,26 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { api, json, jobCategoryName } from './api'
-import type { ExpectationFilters, FilterOptions, JobExpectation, Version } from './api'
+import type { ExpectationFilters, FilterOptions, JobExpectation, Version, ResumeDraft } from './api'
 import SearchMultiSelect from './SearchMultiSelect.vue'
-import ExtractionDetails from './ExtractionDetails.vue'
+import StructuredResumeEditor from './StructuredResumeEditor.vue'
 
-const props = defineProps<{ busy: boolean; hasUpload: boolean; resumeDraft: { name: string; text: string } }>()
-const emit = defineEmits<{ upload: [file: File]; resumeUpload: []; writtenForm: []; manual: []; saved: [id: string]; complete: []; back: []; 'update:resumeDraft': [draft: { name: string; text: string }] }>()
+const props = defineProps<{ busy: boolean; hasUpload: boolean; resumeDraft: ResumeDraft; active: boolean }>()
+const emit = defineEmits<{ upload: [file: File]; resumeUpload: []; writtenForm: []; manual: []; saved: [id: string]; complete: []; back: []; 'update:resumeDraft': [draft: ResumeDraft] }>()
 const uploaded = ref<Version | null>(null)
-const fieldNames: Record<string, string> = { positions: '期望岗位', locations: '意向城市', categories: '工作性质', education: '本人学历', min_salary: '最低月薪', industries: '行业类别', majors: '需求专业' }
-const missing = computed(() => Object.keys(fieldNames).filter(key => {
-  const value = draft.value[key as keyof ExpectationFilters]
-  return Array.isArray(value) ? !value.length : !value
-}).map(key => fieldNames[key]))
 type FormSnapshot = { draft: ExpectationFilters; existing: JobExpectation | null; uploaded: Version | null }
-const uploadForm = ref<FormSnapshot | null>(null)
 const writtenForm = ref<FormSnapshot | null>(null)
 function rememberForm() {
-  if (!loaded.value) return
+  if (!loaded.value || uploaded.value) return
   const snapshot = JSON.parse(JSON.stringify({ draft: draft.value, existing: existing.value, uploaded: uploaded.value })) as FormSnapshot
-  if (uploaded.value) uploadForm.value = snapshot
-  else writtenForm.value = snapshot
+  writtenForm.value = snapshot
 }
 function restoreForm(snapshot: FormSnapshot) {
   draft.value = JSON.parse(JSON.stringify(snapshot.draft)); existing.value = snapshot.existing; uploaded.value = snapshot.uploaded; loaded.value = true
@@ -35,9 +28,8 @@ async function openWrittenForm() {
 }
 async function prepareUpload(version: Version) {
   rememberForm()
-  if (uploadForm.value?.uploaded?.id === version.id) restoreForm(uploadForm.value)
-  else { uploaded.value = version; loaded.value = false }
-  await openForm()
+  uploaded.value = version
+  filling.value = true
 }
 defineExpose({ showEntries, prepareUpload })
 const filling = ref(false)
@@ -84,17 +76,6 @@ async function openForm() {
     existing.value = saved[0] || null
     if (existing.value) draft.value = JSON.parse(JSON.stringify(existing.value.filters))
     else draft.value = { positions: [], locations: [], categories: [], education: '', min_salary: 0, industries: [], majors: [], job_functions: [], published_days: 0 }
-    if (uploaded.value?.parsed_profile) {
-      const parsed = uploaded.value.parsed_profile.fields
-      const roleOptions = options.roles || options.positions
-      const parsedPositions = parsed.positions?.map(value => roleOptions.find(item => [item.value, item.label, ...(item.aliases || [])].some(name => name?.toLowerCase() === value.toLowerCase()))?.value || value)
-      // Existing preferences belong to the user and take precedence over a new file.
-      for (const key of Object.keys(fieldNames) as (keyof ExpectationFilters)[]) {
-        const current = draft.value[key]
-        if ((Array.isArray(current) ? current.length : current) || !parsed[key]) continue
-        Object.assign(draft.value, { [key]: key === 'positions' ? parsedPositions : parsed[key] })
-      }
-    }
     loaded.value = true
     metadataReady.value = true
   } catch (e) { error.value = e instanceof Error ? e.message : '选项加载失败，请重试' }
@@ -102,11 +83,10 @@ async function openForm() {
 }
 async function proceed() {
   if (!loaded.value || !metadataReady.value || saving.value || props.busy) return
-  if (uploaded.value && !props.resumeDraft.text.trim()) { error.value = '请先补充简历内容，再保存并查看岗位推荐。'; return }
   saving.value = true; error.value = ''
   try {
     existing.value = await api<JobExpectation>(existing.value ? `/job-expectations/${existing.value.id}` : '/job-expectations', json(existing.value ? 'PATCH' : 'POST', { filters: draft.value, ...(existing.value ? { revision: existing.value.revision } : {}) }))
-    emit('saved', existing.value.id); if (uploaded.value) emit('complete'); else emit('manual')
+    emit('saved', existing.value.id); emit('manual')
   } catch (e) { error.value = e instanceof Error ? e.message : '保存失败，请重试' }
   finally { saving.value = false }
 }
@@ -132,13 +112,9 @@ async function proceed() {
       </article>
     </div>
   </section>
-  <section v-else ref="form" class="card resume-profile" tabindex="-1" :aria-label="uploaded ? '核对并补充简历' : '填写求职期望'">
-    <div class="resume-profile-heading"><div><h2>{{ uploaded ? '核对并补充简历' : '填写求职期望' }}</h2><p>{{ uploaded ? '已预填明确识别的信息，请核对并补充求职期望。' : '按需选择，未选择的项目均为不限。' }}</p></div><button type="button" class="link" :disabled="saving || loading || busy" @click="emit('back')">返回选择</button></div>
-    <template v-if="uploaded && loaded">
-      <p v-if="uploaded.parse_error" class="error-text" role="alert">{{ uploaded.parse_error }} 请在下方补充简历内容。</p>
-      <p class="note" role="status">{{ missing.length ? `待补充：${missing.join('、')}。暂不设置的条件可保留不限。` : '求职期望已完整，请核对后保存。' }}</p>
-      <details v-if="Object.keys(uploaded.parsed_profile?.evidence || {}).length" class="parse-evidence"><summary>查看解析依据</summary><p v-for="(source, key) in uploaded.parsed_profile?.evidence" :key="key">{{ fieldNames[key] }}：{{ source }}</p></details>
-    </template>
+  <StructuredResumeEditor v-else-if="uploaded" :key="uploaded.id" :version="uploaded" :draft="resumeDraft" :busy="busy" :active="active" @update:draft="emit('update:resumeDraft', $event)" @back="emit('back')" @complete="emit('complete')" @saved="emit('saved', $event)" />
+  <section v-else ref="form" class="card resume-profile" tabindex="-1" aria-label="填写求职期望">
+    <div class="resume-profile-heading"><div><h2>填写求职期望</h2><p>按需选择，未选择的项目均为不限。</p></div><button type="button" class="link" :disabled="saving || loading || busy" @click="emit('back')">返回选择</button></div>
     <p v-if="loading" role="status">正在加载选项…</p>
     <div v-if="error" role="alert"><p class="error-text">{{ error }}</p><button v-if="!loaded || !metadataReady" class="secondary" @click="openForm">重试加载</button></div>
     <form @submit.prevent="proceed">
@@ -152,12 +128,7 @@ async function proceed() {
           <SearchMultiSelect id="resume-industry" label="行业类别" v-model="draft.industries" :options="choices.industries" :disabled="saving || !loaded" />
           <SearchMultiSelect id="resume-major" label="需求专业" v-model="draft.majors" :options="choices.majors" :disabled="saving || !loaded" />
         </div>
-        <template v-if="uploaded">
-          <label>简历名称<input :value="resumeDraft.name" required maxlength="120" @input="emit('update:resumeDraft', { ...resumeDraft, name: ($event.target as HTMLInputElement).value })"></label>
-          <label>简历文本<textarea :value="resumeDraft.text" required rows="9" maxlength="40000" placeholder="请补充真实的教育、技能和项目经历…" @input="emit('update:resumeDraft', { ...resumeDraft, text: ($event.target as HTMLTextAreaElement).value })" /></label>
-          <ExtractionDetails :pages="uploaded.extraction_pages" />
-        </template>
-        <div class="resume-profile-footer"><small>求职期望将同步用于岗位推荐。</small><button class="primary" :disabled="saving || busy || !loaded || !metadataReady || (!!uploaded && !resumeDraft.text.trim())">{{ saving || busy ? '正在保存…' : uploaded ? '保存并查看岗位推荐' : '下一步：填写简历' }}</button></div>
+        <div class="resume-profile-footer"><small>求职期望将同步用于岗位推荐。</small><button class="primary" :disabled="saving || busy || !loaded || !metadataReady">{{ saving || busy ? '正在保存…' : '下一步：填写简历' }}</button></div>
       </fieldset>
     </form>
   </section>

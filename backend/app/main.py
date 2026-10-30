@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
@@ -22,6 +22,7 @@ from .database import Base, DATA_DIR, JobExpectation, JobSyncRun, LoginSession, 
 from . import analysis, documents, job_filters, job_roles, materials
 from .sources import zzu
 from .storage import file_store
+from .resume_content import ResumeContent, render as render_resume
 
 class Account(BaseModel):
     username: str = Field(min_length=3, max_length=254, validation_alias=AliasChoices('username', 'email'))
@@ -55,6 +56,17 @@ class Requirement(BaseModel):
     category: Literal['skill', 'experience', 'education', 'other'] = 'skill'
     required: bool = True
     source: str = Field(min_length=1, max_length=4000)
+class ResumeConfirmation(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    text: str = Field(default='', max_length=40000)
+    content: ResumeContent | None = None
+    @model_validator(mode='after')
+    def current_content(self):
+        self.name = self.name.strip()
+        self.text = render_resume(self.content) if self.content is not None else self.text.strip()
+        if not self.name or not self.text or len(self.text) > 40000:
+            raise ValueError('请填写简历名称和实际简历内容，内容不得超过 40,000 字')
+        return self
 class MaterialText(ResumeText):
     category: Literal['certificate', 'agreement', 'other'] = 'other'
     revision: int = Field(ge=1)
@@ -87,6 +99,7 @@ class AdminJobInput(BaseModel):
     revision: int | None = None
 class JobFilters(BaseModel):
     expectation_id: UUID | None = None
+    expectation_ids: list[UUID] = Field(default_factory=list, max_length=5)
     locations: list[str] = Field(default_factory=list, max_length=50)
     positions: list[str] = Field(default_factory=list, max_length=50)
     categories: list[Literal['full_time', 'internship', 'part_time']] = Field(default_factory=list, max_length=3)
@@ -110,6 +123,8 @@ class JobFilters(BaseModel):
         return list(dict.fromkeys(value.strip() for value in values))
     @model_validator(mode='after')
     def no_conflicting_legacy_choices(self):
+        if self.expectation_id and self.expectation_ids:
+            raise ValueError('不能同时指定单组和多组期望')
         for plural, singular in [('locations', 'location'), ('categories', 'category'), ('industries', 'industry'), ('job_functions', 'job_function'), ('majors', 'major')]:
             if getattr(self, plural) and getattr(self, singular) not in ('', 'all'):
                 raise ValueError('同一条件不能同时使用旧单值和新多选参数')
@@ -121,12 +136,26 @@ class ExpectationInput(BaseModel):
     revision: int | None = None
     @model_validator(mode='after')
     def template_only(self):
-        if self.filters.expectation_id or self.filters.keyword.strip():
+        if self.filters.expectation_id or self.filters.expectation_ids or self.filters.keyword.strip():
             raise ValueError('期望只保存筛选条件，不绑定其他期望或搜索关键词')
         return self
 class Answer(BaseModel):
     answer: str = Field(min_length=1, max_length=10000)
     question_index: int = Field(ge=0)
+class ExpectationRevision(BaseModel):
+    id: UUID
+    revision: int = Field(ge=1)
+class ExpectationItem(ExpectationInput):
+    id: UUID
+class ExpectationSet(BaseModel):
+    request_id: UUID
+    base: list[ExpectationRevision] = Field(max_length=5)
+    items: list[ExpectationItem] = Field(max_length=5)
+    @model_validator(mode='after')
+    def unique_records(self):
+        if len({item.id for item in self.items}) != len(self.items) or len({item.id for item in self.base}) != len(self.base):
+            raise ValueError('期望记录不可重复')
+        return self
 
 def identifier():
     return str(uuid4())
@@ -227,6 +256,10 @@ def create_app(database_url=None, storage_path=None):
         return row
     def expectation_data(row):
         return {'id': row.id, 'filters': row.filters, 'revision': row.revision, 'created_at': row.created_at, 'updated_at': row.updated_at}
+    def lock_expectations(session, user):
+        # Serialize changes to one user's collection, including empty collections.
+        # A no-op owner update acquires a write lock on both SQLite and PostgreSQL.
+        session.execute(update(User).where(User.id == user.id).values(name=User.name))
     def resolved_filters(session, user, payload):
         filters = JobFilters.model_validate(payload.model_dump())
         if filters.expectation_id:
@@ -236,6 +269,14 @@ def create_app(database_url=None, storage_path=None):
                 raise HTTPException(422, '使用求职期望时，请勿同时传入其他筛选条件')
             filters = JobFilters.model_validate({**row.filters, 'expectation_id': row.id, 'keyword': filters.keyword})
         return filters
+    def filter_groups(session, user, payload):
+        if not payload.expectation_ids:
+            return [resolved_filters(session, user, payload)], []
+        direct = payload.model_dump(exclude={'expectation_id', 'expectation_ids', 'keyword', 'resume_version_id'})
+        if direct != JobFilters().model_dump(exclude={'expectation_id', 'expectation_ids', 'keyword'}):
+            raise HTTPException(422, '使用求职期望时，请勿同时传入其他筛选条件')
+        rows = [expectation_row(session, user, value) for value in dict.fromkeys(payload.expectation_ids)]
+        return [JobFilters.model_validate({**row.filters, 'keyword': payload.keyword}) for row in rows], [expectation_data(row) for row in rows]
     def sync_zzu(run_id, sessions, limit_per_category):
         try:
             imported = zzu.collect(limit_per_category=limit_per_category)
@@ -352,12 +393,20 @@ def create_app(database_url=None, storage_path=None):
         record = resource(session, user, resume_id, 'resume')
         return [v.payload for v in collection(session, user, 'version', record.id)]
     @app.patch('/api/v1/resume-versions/{version_id}', status_code=201)
-    def confirm_resume(version_id: UUID, payload: ResumeText, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+    def confirm_resume(version_id: UUID, payload: ResumeConfirmation, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         old = resource(session, user, version_id, 'version')
         parent = resource(session, user, old.parent_id, 'resume')
         parent.payload = {**parent.payload, 'updated_at': now()}
         all_versions = collection(session, user, 'version', old.parent_id)
-        result = put(session, user, 'version', {'resume_id': old.parent_id, 'name': payload.name, 'number': len(all_versions) + 1, 'based_on': old.id, 'status': 'confirmed', 'parse_error': None, 'extraction_pages': old.payload.get('extraction_pages', []), **documents.structure(payload.text)}, old.parent_id)
+        current = documents.structure(payload.text)
+        if payload.content is not None:
+            current.update(content=payload.content.model_dump(), source_text=old.payload.get('source_text', old.payload['text']), content_evidence=old.payload.get('content_evidence', {}))
+        expectations = list(session.scalars(select(JobExpectation).where(JobExpectation.owner_id == user.id).order_by(JobExpectation.slot)))
+        current['expectation_snapshot'] = [expectation_data(row) for row in expectations]
+        for previous in all_versions:
+            if previous.payload.get('based_on') == old.id and previous.payload.get('name') == payload.name and previous.payload.get('text') == payload.text and previous.payload.get('content') == current['content'] and previous.payload.get('expectation_snapshot') == current['expectation_snapshot']:
+                return previous.payload
+        result = put(session, user, 'version', {'resume_id': old.parent_id, 'name': payload.name, 'number': len(all_versions) + 1, 'based_on': old.id, 'status': 'confirmed', 'parse_error': None, 'extraction_pages': old.payload.get('extraction_pages', []), **current}, old.parent_id)
         return result.payload
     @app.get('/api/v1/resumes/{resume_id}/file')
     def download(resume_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
@@ -528,6 +577,7 @@ def create_app(database_url=None, storage_path=None):
         return [expectation_data(row) for row in rows]
     @app.post('/api/v1/job-expectations', status_code=201)
     def add_expectation(payload: ExpectationInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        lock_expectations(session, user)
         for slot in range(1, 6):
             row = JobExpectation(id=identifier(), owner_id=user.id, slot=slot, filters=payload.filters.model_dump(mode='json'))
             try:
@@ -538,8 +588,48 @@ def create_app(database_url=None, storage_path=None):
             except IntegrityError:
                 continue
         raise HTTPException(409, '最多保存五个求职期望，请先删除已有期望')
+    @app.put('/api/v1/job-expectations')
+    def save_expectation_set(payload: ExpectationSet, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        lock_expectations(session, user)
+        key = str(payload.request_id)
+        request = payload.model_dump(mode='json')
+        previous = session.scalar(select(Resource).where(Resource.owner_id == user.id, Resource.kind == 'expectation_save', Resource.source_key == key))
+        if previous:
+            if previous.payload['request'] != request:
+                raise HTTPException(409, '请勿重复使用不同内容的保存请求')
+            return previous.payload['items']
+        rows = list(session.scalars(select(JobExpectation).where(JobExpectation.owner_id == user.id).order_by(JobExpectation.created_at, JobExpectation.id)))
+        if {row.id: row.revision for row in rows} != {str(item.id): item.revision for item in payload.base}:
+            raise HTTPException(409, '求职期望已更新，草稿已保留，请重新核对后保存')
+        existing = {row.id: row for row in rows}
+        wanted = {str(item.id) for item in payload.items}
+        for item in payload.items:
+            if str(item.id) not in existing and session.get(JobExpectation, str(item.id)) is not None:
+                raise HTTPException(404, '求职期望不存在')
+        for row in rows:
+            if row.id not in wanted:
+                session.delete(row)
+        session.flush()
+        slots = {row.slot for row in rows if row.id in wanted}
+        for item in payload.items:
+            row = existing.get(str(item.id))
+            filters = item.filters.model_dump(mode='json')
+            if row is not None:
+                if row.filters != filters:
+                    row.filters = filters
+                    row.updated_at = now()
+            else:
+                slot = next(value for value in range(1, 6) if value not in slots)
+                slots.add(slot)
+                session.add(JobExpectation(id=str(item.id), owner_id=user.id, slot=slot, filters=filters))
+        session.flush()
+        saved = [expectation_data(row) for row in session.scalars(select(JobExpectation).where(JobExpectation.owner_id == user.id).order_by(JobExpectation.created_at, JobExpectation.id))]
+        receipt = put(session, user, 'expectation_save', {'request': request, 'items': saved})
+        receipt.source_key = key
+        return saved
     @app.patch('/api/v1/job-expectations/{expectation_id}')
     def edit_expectation(expectation_id: UUID, payload: ExpectationInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        lock_expectations(session, user)
         row = expectation_row(session, user, expectation_id)
         if payload.revision != row.revision:
             raise HTTPException(409, '求职期望已更新，请重新打开后修改')
@@ -549,14 +639,15 @@ def create_app(database_url=None, storage_path=None):
         return expectation_data(row)
     @app.delete('/api/v1/job-expectations/{expectation_id}', status_code=204)
     def delete_expectation(expectation_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        lock_expectations(session, user)
         session.delete(expectation_row(session, user, expectation_id))
     @app.get('/api/v1/shared-jobs')
     def shared_jobs(criteria: Annotated[JobFilters, Query()], user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
-        criteria = resolved_filters(session, user, criteria)
+        groups, _ = filter_groups(session, user, criteria)
         if os.getenv('SHARED_JOBS_ENABLED', 'false').lower() != 'true':
             return []
         rows = session.scalars(select(SharedJob).order_by(SharedJob.updated_at.desc()))
-        return [{**row.payload, 'id': row.id} for row in rows if catalogue_visible(row.payload) and job_filters.meets_constraints(row.payload, criteria)]
+        return [{**row.payload, 'id': row.id} for row in rows if catalogue_visible(row.payload) and any(job_filters.meets_constraints(row.payload, group) for group in groups)]
     @app.get('/api/v1/shared-jobs/options')
     def shared_job_options(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         counts = {key: Counter() for key in ('locations', 'positions', 'industries', 'job_functions', 'majors')}
@@ -614,7 +705,7 @@ def create_app(database_url=None, storage_path=None):
         version = resource(session, user, payload.resume_version_id, 'version').payload
         if version['status'] != 'confirmed':
             raise HTTPException(409, '请先确认简历版本')
-        filters = resolved_filters(session, user, payload)
+        groups, expectation_groups = filter_groups(session, user, payload)
         rows = session.scalars(select(SharedJob).order_by(SharedJob.updated_at.desc()))
         ranked = []
         excluded_count = 0
@@ -625,7 +716,7 @@ def create_app(database_url=None, storage_path=None):
             if job.get('description_quality') in {'missing', 'obfuscated', 'needs_review'}:
                 excluded_count += 1
                 continue
-            if not job_filters.meets_constraints(job, filters):
+            if not any(job_filters.meets_constraints(job, group) for group in groups):
                 excluded_count += 1
                 continue
             requirements = job.get('requirements') or documents.requirements(job.get('description', ''))
@@ -637,7 +728,7 @@ def create_app(database_url=None, storage_path=None):
             score, dimensions, coverage = analysis.scores(items)
             ranked.append({'job': job, 'priority_score': score, 'coverage': coverage, 'dimensions': dimensions, 'items': items, 'priority': '优先关注' if score >= 50 else ('可以尝试' if score > 0 else '补充信息后再判断')})
         ranked.sort(key=lambda item: (item['priority_score'], item['coverage'], item['job'].get('published_at', '')), reverse=True)
-        criteria = filters.model_dump(mode='json')
+        criteria = groups[0].model_dump(mode='json') if not expectation_groups else {'keyword': payload.keyword, 'expectation_ids': [row['id'] for row in expectation_groups], 'expectation_groups': expectation_groups}
         criteria['resume_version_id'] = str(payload.resume_version_id)
         snapshot = {'resume_version_id': version['id'], 'resume_snapshot': version, 'criteria': criteria, 'jobs': ranked, 'excluded_count': excluded_count, 'engine': 'literal-evidence-ranking-v1', 'note': '仅将已选择的条件作为限制，未选条件不限；筛选后按已确认简历中的字面证据排序，不代表录用概率；“信息不足”表示简历未提供证据。'}
         record = put(session, user, 'recommendation', snapshot)
