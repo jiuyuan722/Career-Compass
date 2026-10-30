@@ -97,8 +97,9 @@ def parse(text):
             result['advantages'] += ('\n' if result['advantages'] else '') + line
         elif section in SECTION_TITLES:
             key = ENTRY_LABELS.get(inline[1]) if inline else None
+            field_value = inline[2] if inline else line
             # A repeated named entry starts the next record even without blank lines.
-            if entry and key in {'organization', 'title'} and entry[key] and inline[2] != entry[key]:
+            if entry and key in {'organization', 'title'} and entry[key] and field_value != entry[key]:
                 entry = None
             dates = DATE_RANGE.search(line)
             if entry and dates and entry['start'] and not key:
@@ -108,19 +109,17 @@ def parse(text):
                 result[section].append(entry)
             if section == 'education' and not key and line in COMMON_MAJORS:
                 key = 'major'
-                inline = ('', '', line)
             elif section == 'education' and not key and re.fullmatch(r'(博士|硕士|本科|大专|中专|高中)(在读|已毕业)?', line):
                 key = 'degree'
-                inline = ('', '', line)
             if key == 'dates':
                 if dates:
                     entry['start'], entry['end'] = dates['start'], dates['end']
                 else:
-                    entry['start'] = inline[2]
+                    entry['start'] = field_value
             elif key and key != 'description':
-                entry[key] = inline[2]
+                entry[key] = field_value
             else:
-                value = inline[2] if key == 'description' else line
+                value = field_value if key == 'description' else line
                 if dates:
                     entry['start'], entry['end'] = dates['start'], dates['end']
                     value = (line[:dates.start()] + line[dates.end():]).strip(' |，,\t')

@@ -163,18 +163,20 @@ function finishUploadedResume() { return run(async () => {
   await load(); chooseVersion(confirmed.id)
   rememberResumeDraft()
   resumeScreen.value = 'default'; resumeTrail.value = []
+  savedExpectationId.value = 'all'
   expectationRevision.value++; section.value = 'recommend'
   notice.value = '简历与求职期望已保存，可以查看岗位推荐。'
 }) }
 function saveResume() { return run(async () => {
+  const payload = { name: resumeDraft.value.name, text: resumeDraft.value.text }
   if (version.value) {
-    const v = await api<Version>(`/resume-versions/${version.value.id}`, json('PATCH', resumeDraft.value))
+    const v = await api<Version>(`/resume-versions/${version.value.id}`, json('PATCH', payload))
     await load(); chooseVersion(v.id); notice.value = '已保存新的确认版本，旧版本保留。'
   } else {
-    const r = await api<Resume>('/resumes/text', json('POST', resumeDraft.value))
+    const r = await api<Resume>('/resumes/text', json('POST', payload))
     const createdId = r.versions[0]?.id || ''
     await load(); chooseVersion(createdId)
-    const confirmed = await api<Version>(`/resume-versions/${createdId}`, json('PATCH', resumeDraft.value))
+    const confirmed = await api<Version>(`/resume-versions/${createdId}`, json('PATCH', payload))
     await load(); chooseVersion(confirmed.id); notice.value = '简历已确认并保存，可用于岗位推荐和匹配分析。'
   }
   rememberResumeDraft()
