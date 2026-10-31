@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 import time
 from collections import deque
@@ -52,6 +53,24 @@ def deepseek(monkeypatch):
     server.shutdown()
     server.server_close()
     worker.join(timeout=2)
+
+
+def test_external_provider_uses_http_proxy_with_socks_proxy_also_configured(client, deepseek, monkeypatch):
+    respond, calls = deepseek
+    proxy = os.environ['DEEPSEEK_BASE_URL']
+    for key in ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']:
+        monkeypatch.setenv(key, proxy)
+    for key in ['ALL_PROXY', 'all_proxy']:
+        monkeypatch.setenv(key, proxy.replace('http://', 'socks5h://'))
+    for key in ['NO_PROXY', 'no_proxy']:
+        monkeypatch.setenv(key, '')
+    monkeypatch.setenv('DEEPSEEK_BASE_URL', 'http://provider.invalid')
+    register(client)
+    respond({'personal': {'name': {'value': '张华', 'quote': '张华'}}})
+    response = client.post('/api/v1/resumes', files={'file': ('proxy.txt', '张华'.encode(), 'text/plain')})
+    assert response.status_code == 201, response.text
+    assert response.json()['versions'][0]['ai_status']['status'] == 'success'
+    assert calls[0]['path'] == 'http://provider.invalid/chat/completions'
 
 
 def test_deepseek_matching_and_diagnosis_share_a_real_http_client(client, deepseek):

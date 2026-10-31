@@ -117,6 +117,8 @@ cd backend
 
 直接启动后端读取的是进程环境变量，不会仅因根目录存在 `.env` 就自动加载；Docker Compose 会读取 `.env` 并传入相关配置。密钥不使用任何 `VITE_` 变量，前端配置接口只返回是否配置、提供商与模型名，不返回 Key。“已配置”不代表已经真实联调通过。
 
+后端依赖中的 `httpx[socks]` 包含 SOCKS 代理支持，兼容配置了 `HTTP_PROXY`、`HTTPS_PROXY` 和 `ALL_PROXY` 的环境。更新依赖后重启后端工作进程；仅重启自动重载器的父进程可能仍留下旧进程的依赖缓存。
+
 保留 Ollama 原生 `/api/chat` 结构化输出兼容，使用时明确设置提供商：
 
 ```powershell
