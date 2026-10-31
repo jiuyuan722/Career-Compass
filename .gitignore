@@ -10,3 +10,4 @@ backend/data/
 .venv/
 .scratch/uv-cache/
 .scratch/playwright-browsers/
+.scratch/libreoffice/

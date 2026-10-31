@@ -166,6 +166,21 @@ class ExpectationSet(BaseModel):
             raise ValueError('期望记录不可重复')
         return self
 
+class ResumeCompletion(BaseModel):
+    request_id: UUID
+    resume: ResumeConfirmation
+    expectations: ExpectationSet
+
+    @model_validator(mode='before')
+    @classmethod
+    def visible_content_only(cls, data):
+        if isinstance(data, dict):
+            resume = data.get('resume')
+            if not isinstance(resume, dict) or not isinstance(resume.get('content'), dict):
+                raise ValueError('请填写分区简历内容')
+            data = {**data, 'resume': {**resume, 'content': {**resume['content'], 'other': ''}}}
+        return data
+
 def identifier():
     return str(uuid4())
 def password_hash(password, salt=None):
@@ -367,7 +382,7 @@ def create_app(database_url=None, storage_path=None):
     @app.post('/api/v1/resumes', status_code=201)
     async def upload_resume(file: UploadFile = File(), name: str = Form('新简历'), user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         raw = await file.read(documents.MAX_UPLOAD + 1)
-        suffix = documents.check_upload(file.filename or '', file.content_type or '', raw)
+        suffix = documents.check_upload(file.filename or '', file.content_type or '', raw, allow_doc=True)
         extracted = await run_in_threadpool(documents.extract_detail, raw, suffix)
         text, error = extracted['text'], extracted['error']
         structured = await run_in_threadpool(smart_resume.structure, text)
@@ -432,7 +447,7 @@ def create_app(database_url=None, storage_path=None):
             same_protection = payload.content is None or (previous.payload.get('protected_paths', []) == current.get('protected_paths', []) and previous.payload.get('source_spans', {}) == current.get('source_spans', {}))
             if previous.payload.get('based_on') == old.id and previous.payload.get('name') == payload.name and previous.payload.get('text') == payload.text and previous.payload.get('content') == current['content'] and previous.payload.get('expectation_snapshot') == current['expectation_snapshot'] and same_protection:
                 return previous.payload
-        result = put(session, user, 'version', {'resume_id': old.parent_id, 'name': payload.name, 'number': len(all_versions) + 1, 'based_on': old.id, 'status': 'confirmed', 'parse_error': None, 'extraction_pages': old.payload.get('extraction_pages', []), **current}, old.parent_id)
+        result = put(session, user, 'version', {'resume_id': old.parent_id, 'name': payload.name, 'number': len(all_versions) + 1, 'based_on': old.id, 'status': 'confirmed', 'parse_error': None, 'extraction_pages': old.payload.get('extraction_pages', []), 'ai_status': old.payload.get('ai_status'), **current}, old.parent_id)
         return result.payload
     @app.get('/api/v1/resumes/{resume_id}/file')
     def download(resume_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
@@ -441,6 +456,22 @@ def create_app(database_url=None, storage_path=None):
         if not key:
             raise HTTPException(404, '原文件不存在')
         return storage.response(key, record.payload['filename'])
+    @app.post('/api/v1/resume-versions/{version_id}/complete', status_code=201)
+    def complete_resume(version_id: UUID, payload: ResumeCompletion, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        lock_expectations(session, user)
+        old = resource(session, user, version_id, 'version')
+        request = {'version_id': str(version_id), **payload.model_dump(mode='json')}
+        previous = session.scalar(select(Resource).where(Resource.owner_id == user.id, Resource.kind == 'resume_completion', Resource.source_key == str(payload.request_id)))
+        if previous:
+            if previous.payload['request'] != request:
+                raise HTTPException(409, '请勿重复使用不同内容的保存请求')
+            return previous.payload['result']
+        saved = apply_expectation_set(payload.expectations, user, session)
+        confirmed = confirm_resume(version_id, payload.resume, user, session)
+        result = {'version': confirmed, 'expectations': saved}
+        receipt = put(session, user, 'resume_completion', {'request': request, 'result': result}, old.parent_id)
+        receipt.source_key = str(payload.request_id)
+        return result
     def remove_related(session, user, records, ids):
         for record in records:
             p = record.payload
@@ -624,6 +655,11 @@ def create_app(database_url=None, storage_path=None):
             if previous.payload['request'] != request:
                 raise HTTPException(409, '请勿重复使用不同内容的保存请求')
             return previous.payload['items']
+        saved = apply_expectation_set(payload, user, session)
+        receipt = put(session, user, 'expectation_save', {'request': request, 'items': saved})
+        receipt.source_key = key
+        return saved
+    def apply_expectation_set(payload, user, session):
         rows = list(session.scalars(select(JobExpectation).where(JobExpectation.owner_id == user.id).order_by(JobExpectation.created_at, JobExpectation.id)))
         if {row.id: row.revision for row in rows} != {str(item.id): item.revision for item in payload.base}:
             raise HTTPException(409, '求职期望已更新，草稿已保留，请重新核对后保存')
@@ -650,8 +686,6 @@ def create_app(database_url=None, storage_path=None):
                 session.add(JobExpectation(id=str(item.id), owner_id=user.id, slot=slot, filters=filters))
         session.flush()
         saved = [expectation_data(row) for row in session.scalars(select(JobExpectation).where(JobExpectation.owner_id == user.id).order_by(JobExpectation.created_at, JobExpectation.id))]
-        receipt = put(session, user, 'expectation_save', {'request': request, 'items': saved})
-        receipt.source_key = key
         return saved
     @app.patch('/api/v1/job-expectations/{expectation_id}')
     def edit_expectation(expectation_id: UUID, payload: ExpectationInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):

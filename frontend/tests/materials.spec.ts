@@ -29,5 +29,5 @@ test('local OCR supports image resume and material confirmation, persistence and
   expect((await page.request.get('/api/v1/materials')).ok()).toBe(true)
   await page.getByRole('button', { name: '我的简历', exact: true }).click()
   await page.getByLabel('上传已有简历', { exact: true }).setInputFiles({ name: '简历.png', mimeType: 'image/png', buffer })
-  await expect(page.getByRole('region', { name: '个人信息', exact: true })).toContainText('张三', { timeout: 60000 })
+  await expect(page.getByRole('region', { name: '个人信息', exact: true }).getByLabel('姓名', { exact: true })).toHaveValue('张三', { timeout: 60000 })
 })

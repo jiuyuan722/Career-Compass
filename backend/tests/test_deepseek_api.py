@@ -146,7 +146,7 @@ def test_upload_semantically_fills_grounded_sections_and_keeps_unassigned_text(c
     response = client.post('/api/v1/resumes', files={'file': ('unlabelled.txt', SOURCE.encode(), 'text/plain')})
     assert response.status_code == 201, response.text
     draft = response.json()['versions'][0]
-    assert draft['ai_status']['status'] == 'success'
+    assert draft['ai_status']['status'] == 'partial'
     assert draft['content']['personal']['name'] == '张华'
     assert draft['content']['personal']['email'] == 'zhang@example.com'
     assert draft['content']['personal']['phone'] == ''
@@ -163,6 +163,20 @@ def test_upload_semantically_fills_grounded_sections_and_keeps_unassigned_text(c
     assert 'SQL' not in confirmed.json()['text']
     assert confirmed.json()['source_text'] == SOURCE
     assert len(calls) == 1  # confirmation is not another paid extraction
+
+
+def test_empty_model_extraction_reports_failure_but_keeps_basic_fields(client, deepseek):
+    respond, _ = deepseek
+    register(client)
+    respond({})
+    source = '姓名：张华\n未归类备注'
+    response = client.post('/api/v1/resumes', files={'file': ('empty-model.txt', source.encode(), 'text/plain')})
+    assert response.status_code == 201, response.text
+    draft = response.json()['versions'][0]
+    assert draft['ai_status']['status'] == 'empty'
+    assert draft['ai_status']['code'] == 'no_fields'
+    assert draft['content']['personal']['name'] == '张华'
+    assert '重试' not in draft['ai_status']['message']
 
 
 def test_retry_extracts_owned_source_without_persisting_a_version_or_preferences(client, deepseek):

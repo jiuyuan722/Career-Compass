@@ -31,9 +31,11 @@ class Handler(BaseHTTPRequestHandler):
         prompt = request['messages'][0]['content']
         context = json.loads(request['messages'][1]['content'])
         source = context.get('resume', '')
-        if 'DS_UI_' not in source and '"title": "Feedback"' not in prompt:
+        if 'DS_UI_' not in source and 'zhang@example.com' not in source and '"title": "Feedback"' not in prompt:
             return self.reply(503, {'error': 'Synthetic test documents only'})
         if '"title": "Extraction"' in prompt:
+            if 'DS_UI_EMPTY' in source:
+                return self.reply(200, {'choices': [{'finish_reason': 'stop', 'message': {'content': '{}'}}]})
             counts[source] += 1
             if 'DS_UI_RETRY' in source and counts[source] == 1:
                 return self.reply(503, {'error': 'First extraction intentionally unavailable'})

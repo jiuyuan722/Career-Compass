@@ -9,20 +9,27 @@ from fastapi import HTTPException
 from .resume_profile import parse_profile
 from . import resume_content
 from . import ocr
+from . import legacy_doc
 MAX_UPLOAD = 5 * 1024 * 1024
 MAX_TEXT = 40000
 MIMES = {'.pdf': {'application/pdf'}, '.docx': {'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}, '.txt': {'text/plain'}}
 MIMES.update({'.png': {'image/png'}, '.jpg': {'image/jpeg'}, '.jpeg': {'image/jpeg'}})
-def check_upload(filename, mime, data):
+MIMES['.doc'] = {'application/msword'}
+def check_upload(filename, mime, data, allow_doc=False):
     suffix = Path(filename).suffix.lower()
-    if suffix not in MIMES or mime not in MIMES[suffix] | {'application/octet-stream'}:
-        raise HTTPException(415, '仅支持 PDF、DOCX、UTF-8 TXT、PNG 和 JPEG 文件')
+    if suffix not in MIMES or (suffix == '.doc' and not allow_doc) or mime not in MIMES[suffix] | {'application/octet-stream'}:
+        raise HTTPException(415, '仅支持 ' + ('DOC、' if allow_doc else '') + 'PDF、DOCX、UTF-8 TXT、PNG 和 JPEG 文件')
     if not data or len(data) > MAX_UPLOAD:
         raise HTTPException(413, '文件不能为空，且不得超过 5 MB')
     if suffix == '.pdf' and not data.startswith(b'%PDF-'):
         raise HTTPException(415, '文件内容与 PDF 格式不一致')
     if suffix in {'.png', '.jpg', '.jpeg'}:
         ocr.check_image(data, suffix)
+    if suffix == '.doc':
+        try:
+            legacy_doc.check(data)
+        except legacy_doc.ConversionError as error:
+            raise HTTPException(415, str(error)) from None
     if suffix == '.docx':
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -39,6 +46,8 @@ def extract_detail(data, suffix):
     def failed(message):
         return {'text': '', 'error': message, 'pages': pages}
     try:
+        if suffix == '.doc':
+            return extract_detail(legacy_doc.to_pdf(data), '.pdf')
         if suffix == '.pdf':
             with pymupdf.open(stream=data, filetype='pdf') as doc:
                 if doc.needs_pass:
@@ -78,7 +87,7 @@ def extract_detail(data, suffix):
         if len(text) > MAX_TEXT:
             return failed('提取文字超过 40,000 字，请精简文件或手动录入。')
         return {'text': text.strip(), 'error': None, 'pages': pages}
-    except ocr.OCRError as exc:
+    except (ocr.OCRError, legacy_doc.ConversionError) as exc:
         return failed(str(exc))
     except Exception:
         return failed('解析失败，请更换文件或在下方手动录入。')

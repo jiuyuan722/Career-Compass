@@ -5,7 +5,7 @@ import type { ExpectationFilters, FilterOptions, JobExpectation, Version, Resume
 import SearchMultiSelect from './SearchMultiSelect.vue'
 import StructuredResumeEditor from './StructuredResumeEditor.vue'
 
-const props = defineProps<{ busy: boolean; hasUpload: boolean; resumeDraft: ResumeDraft; active: boolean }>()
+const props = defineProps<{ busy: boolean; hasUpload: boolean; resumeDraft: ResumeDraft; active: boolean; expectationConflictRevision?: number }>()
 const emit = defineEmits<{ upload: [file: File]; resumeUpload: []; writtenForm: []; manual: []; saved: [id: string]; complete: []; back: []; 'update:resumeDraft': [draft: ResumeDraft] }>()
 const uploaded = ref<Version | null>(null)
 type FormSnapshot = { draft: ExpectationFilters; existing: JobExpectation | null; uploaded: Version | null }
@@ -99,9 +99,9 @@ async function proceed() {
         <span class="resume-entry-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m-4 4 4-4 4 4M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5" /></svg></span>
         <h2>已有简历？直接导入</h2>
         <p>选择文件或拖拽到此处，导入后核对简历内容。</p>
-        <small>支持 PDF（含扫描件）、DOCX、TXT、PNG、JPEG，最大 5 MB</small>
+        <small>支持 DOC、DOCX、PDF（含扫描件）、TXT、PNG、JPEG，最大 5 MB</small>
         <div class="actions"><button type="button" class="primary" :disabled="busy" @click="hasUpload ? emit('resumeUpload') : fileInput?.click()">{{ hasUpload ? '继续完善' : '选择文件' }}</button><button v-if="hasUpload" type="button" class="link" :disabled="busy" @click="fileInput?.click()">重新选择文件</button></div>
-        <input ref="fileInput" class="resume-file-input" type="file" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg" aria-label="上传已有简历" :disabled="busy" @change="selectFile">
+        <input ref="fileInput" class="resume-file-input" type="file" accept=".doc,.docx,.pdf,.txt,.png,.jpg,.jpeg" aria-label="上传已有简历" :disabled="busy" @change="selectFile">
       </article>
       <article class="resume-entry-card">
         <span class="resume-entry-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8M9 15l1-4 8-8 3 3-8 8-4 1ZM9 17h6" /></svg></span>
@@ -112,7 +112,7 @@ async function proceed() {
       </article>
     </div>
   </section>
-  <StructuredResumeEditor v-else-if="uploaded" :key="uploaded.id" :version="uploaded" :draft="resumeDraft" :busy="busy" :active="active" @update:draft="emit('update:resumeDraft', $event)" @back="emit('back')" @complete="emit('complete')" @saved="emit('saved', $event)" />
+  <StructuredResumeEditor v-else-if="uploaded" :key="uploaded.id" :expectation-conflict-revision="expectationConflictRevision" :version="uploaded" :draft="resumeDraft" :busy="busy" :active="active" @update:draft="emit('update:resumeDraft', $event)" @back="emit('back')" @complete="emit('complete')" @saved="emit('saved', $event)" />
   <section v-else ref="form" class="card resume-profile" tabindex="-1" aria-label="填写求职期望">
     <div class="resume-profile-heading"><div><h2>填写求职期望</h2><p>按需选择，未选择的项目均为不限。</p></div><button type="button" class="link" :disabled="saving || loading || busy" @click="emit('back')">返回选择</button></div>
     <p v-if="loading" role="status">正在加载选项…</p>

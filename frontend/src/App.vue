@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { api, json, canAnalyze, currentVersion, categoryName, statusName } from './api'
-import type { User, Resume, Version, Job, Report, Interview, SharedJob, ResumeDraft } from './api'
+import type { User, Resume, Version, Job, Report, Interview, SharedJob, ResumeDraft, JobExpectation } from './api'
+import { clone, emptyFilters } from './resumeContent'
 import JobExpectationWorkspace from './JobExpectationWorkspace.vue'
 import ResumeOnboarding from './ResumeOnboarding.vue'
 import ResumeDocument from './ResumeDocument.vue'
@@ -42,13 +43,17 @@ const version = computed(() => currentVersion(resumes.value, versionId.value))
 const selectedJob = computed(() => jobs.value.find(j => j.id === jobId.value))
 const ready = computed(() => canAnalyze(version.value, selectedJob.value))
 const resumeDraft = ref<ResumeDraft>({ name: '', text: '' })
+const editorVersionId = ref('')
+const editorVersion = computed(() => currentVersion(resumes.value, editorVersionId.value))
+let completionRequest: { signature: string; id: string } | undefined
+const expectationConflictRevision = ref(0)
 type ResumeDraftSnapshot = { versionId: string; draft: ResumeDraft }
 const uploadedDraft = ref<ResumeDraftSnapshot | null>(null)
 const writtenDraft = ref<ResumeDraftSnapshot | null>(null)
 const hasUploadedResume = computed(() => resumes.value.some(item => !!item.filename))
 function rememberResumeDraft() {
-  const snapshot = { versionId: versionId.value, draft: { ...resumeDraft.value } }
-  if (resumeScreen.value === 'supplement' || (resumeScreen.value === 'edit' && resumes.value.some(item => item.filename && item.versions.some(v => v.id === versionId.value)))) uploadedDraft.value = snapshot
+  const snapshot = { versionId: editorVersionId.value, draft: clone(resumeDraft.value) }
+  if (resumeScreen.value === 'supplement' || (resumeScreen.value === 'edit' && resumes.value.some(item => item.filename && item.versions.some(v => v.id === editorVersionId.value)))) uploadedDraft.value = snapshot
   else if (resumeScreen.value === 'manual' || resumeScreen.value === 'edit') writtenDraft.value = snapshot
 }
 function updateResumeDraft(draft: ResumeDraft) { resumeDraft.value = draft; rememberResumeDraft() }
@@ -71,7 +76,7 @@ function continueUploadedResume() { return run(async () => {
   const cached = uploadedDraft.value
   const saved = cached && currentVersion(resumes.value, cached.versionId) || resumes.value.find(item => item.filename)?.versions[0]
   if (!saved) return
-  chooseVersion(saved.id)
+  chooseEditor(saved.id)
   if (cached?.versionId === saved.id) resumeDraft.value = { ...cached.draft }
   resumeTrail.value = ['entry']; resumeScreen.value = 'supplement'
   await onboarding.value?.prepareUpload(saved)
@@ -100,10 +105,14 @@ async function run(task: () => Promise<void>, message = '正在处理，请稍�
 }
 function chooseVersion(id: string) {
   versionId.value = id
+}
+function chooseEditor(id: string) {
+  expectationConflictRevision.value = 0
+  editorVersionId.value = id
   const v = currentVersion(resumes.value, id)
   resumeDraft.value = { name: v?.name || '', text: v?.text || '', ...(v?.content ? { content: JSON.parse(JSON.stringify(v.content)), sourceSpans: v.source_spans, contentEvidence: v.content_evidence, protectedPaths: v.protected_paths, aiStatus: v.ai_status, suggestedExpectations: v.suggested_expectations } : {}) }
 }
-async function load() {
+async function load(restoreEditor = false) {
   if (user.value?.is_admin) {
     section.value = 'admin'
     adminJobs.value = await api<SharedJob[]>('/admin/jobs')
@@ -117,12 +126,24 @@ async function load() {
   if (!j.some(x => x.id === jobId.value)) jobId.value = j[0]?.id || ''
   if (!match.value || !p.some(x => x.id === match.value?.id)) match.value = p[0] || null
   interview.value = i.find(x => x.id === interview.value?.id) || i.find(x => x.status === 'active') || i[0] || null
+  if (restoreEditor) {
+    const all = r.flatMap(item => item.versions).sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
+    const saved = all.find(item => item.status === 'confirmed') || all[0]
+    chooseEditor(saved?.id || '')
+    if (saved) {
+      if (r.find(item => item.id === saved.resume_id)?.filename) {
+        resumeScreen.value = 'supplement'; resumeTrail.value = ['entry']
+        await nextTick(); await onboarding.value?.prepareUpload(saved)
+      } else resumeScreen.value = 'edit'
+      rememberResumeDraft()
+    }
+  }
 }
 function reset() {
   resumes.value = []; jobs.value = []; reports.value = []; interviews.value = []
   adminJobs.value = []; adminDraft.value = null
   sharedJobs.value = []
-  chooseVersion(''); jobId.value = ''; match.value = null; interview.value = null
+  chooseVersion(''); chooseEditor(''); completionRequest = undefined; jobId.value = ''; match.value = null; interview.value = null
   editingJob.value = null; targetDetails.value = null; jobEditorOpen.value = false; answer.value = ''; section.value = 'resume'
   resumeScreen.value = 'default'; resumeTrail.value = []
   uploadedDraft.value = null; writtenDraft.value = null
@@ -131,7 +152,7 @@ function reset() {
 }
 function authenticate() { return run(async () => {
   user.value = await api<User>(`/auth/${authMode.value}`, json('POST', { ...account.value, role: loginRole.value, name: account.value.name || '同学' }))
-  account.value.password = ''; reset(); await load()
+  account.value.password = ''; reset(); await load(true)
 }) }
 function logout() { return run(async () => { await api('/auth/logout', json('POST')); user.value = null; reset() }) }
 function removeAccount() {
@@ -140,11 +161,11 @@ function removeAccount() {
 }
 function uploadFile(file: File) {
   return run(async () => {
-    if (!/\.(pdf|docx|txt|png|jpe?g)$/i.test(file.name)) throw new Error('请选择 PDF、DOCX、TXT、PNG 或 JPEG 文件。')
+    if (!/\.(pdf|docx?|txt|png|jpe?g)$/i.test(file.name)) throw new Error('请选择 DOC、DOCX、PDF、TXT、PNG 或 JPEG 文件。')
     if (!file.size || file.size > 5 * 1024 * 1024) throw new Error('文件不能为空，且不得超过 5 MB。')
     const form = new FormData(); form.append('file', file); form.append('name', file.name.replace(/\.[^.]+$/, ''))
     const result = await api<Resume>('/resumes', { method: 'POST', body: form })
-    await load(); chooseVersion(result.versions[0]?.id || '')
+    await load(); chooseEditor(result.versions[0]?.id || '')
     resumeTrail.value.push('entry'); resumeScreen.value = 'supplement'
     await onboarding.value?.prepareUpload(result.versions[0]!)
     rememberResumeDraft()
@@ -153,34 +174,53 @@ function uploadFile(file: File) {
 }
 function manualResume() {
   const cached = writtenDraft.value
-  chooseVersion(cached && currentVersion(resumes.value, cached.versionId) ? cached.versionId : '')
+  chooseEditor(cached && currentVersion(resumes.value, cached.versionId) ? cached.versionId : '')
   resumeDraft.value = cached ? { ...cached.draft } : { name: '我的简历', text: '' }
   showResume('manual'); section.value = 'resume'
 }
 function finishUploadedResume() { return run(async () => {
-  if (!version.value) throw new Error('请先补充简历内容，再查看岗位推荐。')
-  const confirmed = await api<Version>(`/resume-versions/${version.value.id}`, json('PATCH', { name: resumeDraft.value.name, content: resumeDraft.value.content, text: resumeDraft.value.text, source_spans: resumeDraft.value.sourceSpans, content_evidence: resumeDraft.value.contentEvidence, protected_paths: resumeDraft.value.protectedPaths }))
-  await load(); chooseVersion(confirmed.id)
+  if (!editorVersion.value) throw new Error('请先补充简历内容，再查看岗位推荐。')
+  const targetId = editorVersion.value.id
+  const current = clone(resumeDraft.value)
+  const preferences = current.preferences || { base: [], items: [], dirty: false }
+  const snapshot = { resume: { name: current.name, content: current.content, source_spans: current.sourceSpans, content_evidence: current.contentEvidence, protected_paths: current.protectedPaths }, expectations: { base: preferences.base, items: preferences.items } }
+  const signature = JSON.stringify({ targetId, ...snapshot })
+  if (completionRequest?.signature !== signature) completionRequest = { signature, id: crypto.randomUUID() }
+  const id = completionRequest!.id
+  let result: { version: Version; expectations: JobExpectation[] }
+  try {
+    result = await api<typeof result>(`/resume-versions/${targetId}/complete`, json('POST', { request_id: id, ...snapshot, expectations: { ...snapshot.expectations, request_id: id } }))
+  } catch (e) {
+    if (editorVersionId.value === targetId && e instanceof Error && e.message.includes('求职期望已更新')) expectationConflictRevision.value++
+    throw e
+  }
+  const wasActive = section.value === 'resume' && resumeScreen.value === 'supplement'
+  await load()
+  if (editorVersionId.value !== targetId) return
+  chooseEditor(result.version.id); chooseVersion(result.version.id)
+  resumeDraft.value.preferences = { base: result.expectations.map(item => ({ id: item.id, revision: item.revision })), items: result.expectations.map(item => ({ id: item.id, filters: { ...emptyFilters(), ...clone(item.filters) } })), dirty: false, edited: true }
+  resumeDraft.value.suggestedExpectations = []
+  await onboarding.value?.prepareUpload(result.version)
   rememberResumeDraft()
-  resumeScreen.value = 'default'; resumeTrail.value = []
+  completionRequest = undefined
   savedExpectationId.value = 'all'
-  expectationRevision.value++; section.value = 'recommend'
+  expectationRevision.value++; if (wasActive && section.value === 'resume' && resumeScreen.value === 'supplement') section.value = 'recommend'
   notice.value = '简历与求职期望已保存，可以查看岗位推荐。'
 }) }
 function saveResume() { return run(async () => {
   const payload = { name: resumeDraft.value.name, text: resumeDraft.value.text }
-  if (version.value) {
-    const v = await api<Version>(`/resume-versions/${version.value.id}`, json('PATCH', payload))
-    await load(); chooseVersion(v.id); notice.value = '已保存新的确认版本，旧版本保留。'
+  if (editorVersion.value) {
+    const v = await api<Version>(`/resume-versions/${editorVersion.value.id}`, json('PATCH', payload))
+    await load(); chooseEditor(v.id); chooseVersion(v.id); notice.value = '已保存新的确认版本，旧版本保留。'
   } else {
     const r = await api<Resume>('/resumes/text', json('POST', payload))
     const createdId = r.versions[0]?.id || ''
-    await load(); chooseVersion(createdId)
+    await load(); chooseEditor(createdId)
     const confirmed = await api<Version>(`/resume-versions/${createdId}`, json('PATCH', payload))
-    await load(); chooseVersion(confirmed.id); notice.value = '简历已确认并保存，可用于岗位推荐和匹配分析。'
+    await load(); chooseEditor(confirmed.id); chooseVersion(confirmed.id); notice.value = '简历已确认并保存，可用于岗位推荐和匹配分析。'
   }
   rememberResumeDraft()
-  showResume('default')
+  resumeScreen.value = 'edit'
 }) }
 function browseRecommendedTargets() { return run(async () => {
   section.value = 'recommend'
@@ -258,9 +298,13 @@ onMounted(async () => {
     const response = await fetch('/api/v1/auth/me')
     if (response.status === 401) return
     if (!response.ok) throw new Error('服务暂不可用，请确认后端已启动。')
-    user.value = await response.json(); await load()
+    user.value = await response.json(); await load(true)
   } catch (e) { error.value = e instanceof Error ? e.message : '工作台加载失败，请刷新重试。' }
-  finally { initializing.value = false }
+  finally {
+    initializing.value = false
+    await nextTick()
+    if (resumeScreen.value === 'supplement' && editorVersion.value) await onboarding.value?.prepareUpload(editorVersion.value)
+  }
 })
 </script>
 
@@ -297,9 +341,9 @@ onMounted(async () => {
     <main class="main">
       <div v-if="!user.is_admin" v-show="section === 'resume'">
         <div class="resume-workspace">
-          <ResumeOnboarding ref="onboarding" v-show="resumeScreen === 'entry' || resumeScreen === 'preferences' || resumeScreen === 'supplement' || (resumeScreen === 'default' && !resumes.length)" :active="section === 'resume'" :busy="busy" :has-upload="hasUploadedResume" :resume-draft="resumeDraft" @update:resume-draft="updateResumeDraft" @upload="uploadFile" @resume-upload="continueUploadedResume" @written-form="openWrittenPreferences" @manual="manualResume" @saved="expectationSaved" @back="backResume" @complete="finishUploadedResume" />
+          <ResumeOnboarding ref="onboarding" :expectation-conflict-revision="expectationConflictRevision" v-show="resumeScreen === 'entry' || resumeScreen === 'preferences' || resumeScreen === 'supplement' || (resumeScreen === 'default' && !resumes.length)" :active="section === 'resume'" :busy="busy" :has-upload="hasUploadedResume" :resume-draft="resumeDraft" @update:resume-draft="updateResumeDraft" @upload="uploadFile" @resume-upload="continueUploadedResume" @written-form="openWrittenPreferences" @manual="manualResume" @saved="expectationSaved" @back="backResume" @complete="finishUploadedResume" />
           <ResumeDocument v-if="resumeScreen === 'manual' || resumeScreen === 'edit' || (resumeScreen === 'default' && resumes.length)"
-            :editing="resumeScreen === 'manual' || resumeScreen === 'edit'" :manual="resumeScreen === 'manual'" :busy="busy" :version="version" :draft="resumeDraft"
+            :editing="resumeScreen === 'manual' || resumeScreen === 'edit'" :manual="resumeScreen === 'manual'" :busy="busy" :version="editorVersion" :draft="resumeDraft"
             @update:draft="updateResumeDraft" @back="backResume" @new="newResume" @save="saveResume" />
         </div>
       </div>

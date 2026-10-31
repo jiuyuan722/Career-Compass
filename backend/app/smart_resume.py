@@ -220,6 +220,7 @@ def extract(text, base=None, config=None):
                     intent_spans.append(found[1])
         if filters and filters not in suggestions:
             suggestions.append(filters)
+    has_model_fields = bool(spans or intent_spans)
     # Compute the remainder from literal coverage, never from a model-written summary.
     for key, value in content['personal'].items():
         path = 'personal.' + key
@@ -258,9 +259,11 @@ def extract(text, base=None, config=None):
     content = resume_content.ResumeContent.model_validate(content).model_dump()
     for index, span in enumerate(intent_spans):
         spans['expectations.' + str(index)] = span
+    status = 'empty' if not has_model_fields else 'partial' if rejected else 'success'
+    message = {'empty': '智能识别未能提取有效字段，已保留可用内容，请根据解析依据手动补充。', 'partial': '部分内容未能可靠识别，请根据解析依据核对并补充。', 'success': '智能填充已完成，请核对原文与填写结果。'}[status]
     return {**base, 'content': content, 'content_evidence': evidence, 'source_spans': spans, 'source_ignored_spans': ignored,
             'suggested_expectations': suggestions,
-            'ai_status': {'status': 'success', **config.metadata(), 'schema_version': 'grounded-resume-v1', 'message': '智能填充已完成，请核对原文与填写结果。', 'rejected_fields': rejected}}
+            'ai_status': {'status': status, 'code': 'no_fields' if status == 'empty' else '', **config.metadata(), 'schema_version': 'grounded-resume-v1', 'message': message, 'rejected_fields': rejected}}
 
 
 def structure(text):
@@ -273,4 +276,5 @@ def structure(text):
             return {**base, 'ai_status': {'status': 'basic', 'message': '基础识别已完成，可核对并补充。'}}
         return extract(text, base, config)
     except llm.ModelError as error:
-        return {**base, 'ai_status': {'status': 'not_configured' if error.code == 'not_configured' else 'fallback', 'code': error.code, 'message': error.message + ' 已保留基础识别结果，可手动核对或重试。'}}
+        reason = {'not_configured': '模型尚未配置', 'configuration': '模型配置无效', 'authentication': '模型服务认证失败', 'quota': '模型服务额度不足', 'rate_limited': '模型服务繁忙', 'timeout': '模型服务响应超时', 'empty_output': '模型未返回有效内容', 'invalid_output': '模型返回格式无效', 'incomplete_output': '模型输出不完整'}.get(error.code, '模型服务暂时不可用')
+        return {**base, 'ai_status': {'status': 'not_configured' if error.code == 'not_configured' else 'fallback', 'code': error.code, 'message': reason + '。已保留可用内容，请根据解析依据手动补充。'}}

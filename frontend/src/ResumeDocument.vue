@@ -13,11 +13,12 @@ function update(field: 'name' | 'text', event: Event) { emit('update:draft', { .
   <section class="card resume-document" :aria-label="editing ? '编辑简历内容' : '已提交的简历'">
     <div class="resume-document-heading">
       <button v-if="editing" class="secondary" type="button" :disabled="busy" @click="emit('back')">上一步</button>
+      <button v-if="editing" class="link" type="button" :disabled="busy" @click="emit('new')">上传新简历</button>
       <span v-if="version" class="pill" :class="{ green: version.status === 'confirmed' }">{{ statusName(version.status) }} · v{{ version.number }}</span>
     </div>
     <template v-if="editing">
       <h2>{{ manual ? '填写简历内容' : '核对与修改简历' }}</h2>
-      <p class="muted">补充真实的教育、技能和项目经历，保存后可查看已提交的简历。</p>
+      <p class="muted">补充真实的教育、技能和项目经历，保存后可继续核对和修改。</p>
       <p v-if="version?.parse_error" class="error-text">{{ version.parse_error }}</p>
       <form @submit.prevent="emit('save')">
         <label>简历名称<input :value="draft.name" required maxlength="120" :disabled="busy" @input="update('name', $event)"></label>
