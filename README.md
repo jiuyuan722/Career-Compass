@@ -98,6 +98,8 @@ cd backend
 
 ## 旧版 Word DOC 转换
 
+“历史记录”提供独立的简历版本预览和编辑入口。预览保持历史内容只读，打开历史版本编辑时保留其他会话内草稿，保存产生新版本；已经提交的旧草稿不会被误当作该历史版本的新内容。
+
 DOC 使用 LibreOffice 在本地转为临时 PDF，再进入现有文本提取／OCR。Windows 先安装 LibreOffice Writer，必要时在启动后端的终端配置：
 
 ```powershell

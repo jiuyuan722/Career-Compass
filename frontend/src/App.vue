@@ -6,6 +6,7 @@ import { clone, emptyFilters } from './resumeContent'
 import JobExpectationWorkspace from './JobExpectationWorkspace.vue'
 import ResumeOnboarding from './ResumeOnboarding.vue'
 import ResumeDocument from './ResumeDocument.vue'
+import ResumeVersionHistory from './ResumeVersionHistory.vue'
 import MaterialsWorkspace from './MaterialsWorkspace.vue'
 import TargetJobList from './TargetJobList.vue'
 import JobDetailDialog from './JobDetailDialog.vue'
@@ -43,6 +44,7 @@ const version = computed(() => currentVersion(resumes.value, versionId.value))
 const selectedJob = computed(() => jobs.value.find(j => j.id === jobId.value))
 const ready = computed(() => canAnalyze(version.value, selectedJob.value))
 const resumeDraft = ref<ResumeDraft>({ name: '', text: '' })
+const resumeDrafts = new Map<string, ResumeDraft>()
 const editorVersionId = ref('')
 const editorVersion = computed(() => currentVersion(resumes.value, editorVersionId.value))
 let completionRequest: { signature: string; id: string } | undefined
@@ -53,6 +55,7 @@ const writtenDraft = ref<ResumeDraftSnapshot | null>(null)
 const hasUploadedResume = computed(() => resumes.value.some(item => !!item.filename))
 function rememberResumeDraft() {
   const snapshot = { versionId: editorVersionId.value, draft: clone(resumeDraft.value) }
+  if (snapshot.versionId) resumeDrafts.set(snapshot.versionId, snapshot.draft)
   if (resumeScreen.value === 'supplement' || (resumeScreen.value === 'edit' && resumes.value.some(item => item.filename && item.versions.some(v => v.id === editorVersionId.value)))) uploadedDraft.value = snapshot
   else if (resumeScreen.value === 'manual' || resumeScreen.value === 'edit') writtenDraft.value = snapshot
 }
@@ -112,6 +115,18 @@ function chooseEditor(id: string) {
   const v = currentVersion(resumes.value, id)
   resumeDraft.value = { name: v?.name || '', text: v?.text || '', ...(v?.content ? { content: JSON.parse(JSON.stringify(v.content)), sourceSpans: v.source_spans, contentEvidence: v.content_evidence, protectedPaths: v.protected_paths, aiStatus: v.ai_status, suggestedExpectations: v.suggested_expectations } : {}) }
 }
+function editHistoricalVersion(saved: Version) { return run(async () => {
+  rememberResumeDraft()
+  const cached = resumeDrafts.get(saved.id)
+  chooseEditor(saved.id)
+  if (cached) resumeDraft.value = clone(cached)
+  if (resumes.value.find(item => item.id === saved.resume_id)?.filename) {
+    resumeScreen.value = 'supplement'; resumeTrail.value = ['entry']
+    await nextTick(); await onboarding.value?.prepareUpload(saved)
+  } else { resumeScreen.value = 'edit'; resumeTrail.value = ['entry'] }
+  section.value = 'resume'
+  rememberResumeDraft()
+}) }
 async function load(restoreEditor = false) {
   if (user.value?.is_admin) {
     section.value = 'admin'
@@ -121,12 +136,18 @@ async function load(restoreEditor = false) {
   const [r, j, p, i, c, shared] = await Promise.all([api<Resume[]>('/resumes'), api<Job[]>('/jobs'), api<Report[]>('/reports'), api<Interview[]>('/interviews'), api<typeof config.value>('/config'), api<SharedJob[]>('/shared-jobs')])
   resumes.value = r; jobs.value = j; reports.value = p; interviews.value = i; config.value = c
   sharedJobs.value = shared
+  const knownVersions = new Set(r.flatMap(item => item.versions).map(item => item.id))
+  const editorRemoved = !!editorVersionId.value && !knownVersions.has(editorVersionId.value)
+  for (const id of resumeDrafts.keys()) if (!knownVersions.has(id)) resumeDrafts.delete(id)
+  if (uploadedDraft.value && !knownVersions.has(uploadedDraft.value.versionId)) uploadedDraft.value = null
+  if (writtenDraft.value?.versionId && !knownVersions.has(writtenDraft.value.versionId)) writtenDraft.value = null
+  if (editorRemoved) { chooseEditor(''); resumeScreen.value = 'default'; resumeTrail.value = []; onboarding.value?.showEntries() }
   const next = currentVersion(r, versionId.value) || r.flatMap(x => x.versions).find(v => v.status === 'confirmed') || r[0]?.versions[0]
   chooseVersion(next?.id || '')
   if (!j.some(x => x.id === jobId.value)) jobId.value = j[0]?.id || ''
   if (!match.value || !p.some(x => x.id === match.value?.id)) match.value = p[0] || null
   interview.value = i.find(x => x.id === interview.value?.id) || i.find(x => x.status === 'active') || i[0] || null
-  if (restoreEditor) {
+  if (restoreEditor || editorRemoved) {
     const all = r.flatMap(item => item.versions).sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
     const saved = all.find(item => item.status === 'confirmed') || all[0]
     chooseEditor(saved?.id || '')
@@ -140,6 +161,7 @@ async function load(restoreEditor = false) {
   }
 }
 function reset() {
+  resumeDrafts.clear()
   resumes.value = []; jobs.value = []; reports.value = []; interviews.value = []
   adminJobs.value = []; adminDraft.value = null
   sharedJobs.value = []
@@ -197,6 +219,7 @@ function finishUploadedResume() { return run(async () => {
   const wasActive = section.value === 'resume' && resumeScreen.value === 'supplement'
   await load()
   if (editorVersionId.value !== targetId) return
+  resumeDrafts.delete(targetId)
   chooseEditor(result.version.id); chooseVersion(result.version.id)
   resumeDraft.value.preferences = { base: result.expectations.map(item => ({ id: item.id, revision: item.revision })), items: result.expectations.map(item => ({ id: item.id, filters: { ...emptyFilters(), ...clone(item.filters) } })), dirty: false, edited: true }
   resumeDraft.value.suggestedExpectations = []
@@ -208,6 +231,7 @@ function finishUploadedResume() { return run(async () => {
   notice.value = '简历与求职期望已保存，可以查看岗位推荐。'
 }) }
 function saveResume() { return run(async () => {
+  const previousId = editorVersionId.value
   const payload = { name: resumeDraft.value.name, text: resumeDraft.value.text }
   if (editorVersion.value) {
     const v = await api<Version>(`/resume-versions/${editorVersion.value.id}`, json('PATCH', payload))
@@ -219,6 +243,7 @@ function saveResume() { return run(async () => {
     const confirmed = await api<Version>(`/resume-versions/${createdId}`, json('PATCH', payload))
     await load(); chooseEditor(confirmed.id); chooseVersion(confirmed.id); notice.value = '简历已确认并保存，可用于岗位推荐和匹配分析。'
   }
+  resumeDrafts.delete(previousId)
   rememberResumeDraft()
   resumeScreen.value = 'edit'
 }) }
@@ -384,7 +409,8 @@ onMounted(async () => {
         <div v-if="match" class="split"><div class="card"><h2>{{ match.job_snapshot.title }} · 待核对事项</h2><p v-if="!match.diagnosis.keyword_gaps.length">当前要求均有字面证据，建议继续核对经历细节。</p><div v-for="suggestion in match.diagnosis.suggestions" :key="suggestion" class="item">{{ suggestion }}</div></div><div class="card"><h2>事实摘录草稿</h2><p class="answer-text">{{ match.diagnosis.rewrite_draft || '暂无可引用证据，不生成草稿。' }}</p><div class="note">{{ match.diagnosis.note }}</div><button class="primary" @click="section='resume'">返回简历编辑</button></div></div><div v-else class="card empty">请先生成或在历史记录中打开一份报告。</div>
       </template>
       <template v-else-if="section === 'history'">
-        <div class="heading"><div><h1>历史记录</h1><p>查看以往报告和面试记录。</p></div><button class="secondary" :disabled="busy" @click="run(load)">刷新记录</button></div>
+        <div class="heading"><div><h1>历史记录</h1><p>查看简历版本、匹配报告和面试记录。</p></div><button class="secondary" :disabled="busy" @click="run(load)">刷新记录</button></div>
+        <ResumeVersionHistory :resumes="resumes" :busy="busy" @edit="editHistoricalVersion" />
         <div class="split"><div class="card"><h2>匹配报告</h2><p v-if="!reports.length" class="empty">暂无报告</p><button v-for="r in reports" :key="r.id" class="job" @click="viewReport(r)"><span><strong>{{ r.job_snapshot.title }} · {{ r.score }} 分</strong><small>{{ new Date(r.created_at).toLocaleString() }} · {{ r.engine === 'rules' ? '文本证据匹配' : 'AI 辅助分析' }}</small></span><span>查看 →</span></button></div><div class="card"><h2>面试练习</h2><p v-if="!interviews.length" class="empty">暂无面试</p><button v-for="i in interviews" :key="i.id" class="job" @click="interview=i; section='interview'; answer=''"><span><strong>{{ i.job_snapshot.title }}</strong><small>{{ i.turns.length }} 轮已保存 · {{ statusName(i.status) }}</small></span><span>继续 / 复盘 →</span></button></div></div>
         <div class="account-settings"><span class="muted">{{ user.username }} · 数据会保留至你主动删除。</span><button class="link danger-text" :disabled="busy" @click="removeAccount">删除账号及全部数据</button></div>
       </template>

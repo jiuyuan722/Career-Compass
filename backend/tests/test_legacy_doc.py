@@ -1,6 +1,8 @@
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import tempfile
+import io
+import olefile
 
 from test_main import client, app, register
 
@@ -27,6 +29,17 @@ def test_doc_validation_and_material_scope(client):
     response = client.post('/api/v1/resumes', files={'file': ('fake.doc', b'not a Word file', 'application/msword')})
     assert response.status_code == 415
     assert client.post('/api/v1/materials', files={'file': ('resume.doc', FIXTURE.read_bytes(), 'application/msword')}).status_code == 415
+
+
+def test_ole_stream_names_alone_do_not_make_a_valid_word_document(client):
+    register(client)
+    buffer = io.BytesIO(FIXTURE.read_bytes())
+    with olefile.OleFileIO(buffer, write_mode=True) as document:
+        original = document.openstream('WordDocument').read()
+        document.write_stream('WordDocument', b'\x00' * len(original))
+    response = client.post('/api/v1/resumes', files={'file': ('pretend.doc', buffer.getvalue(), 'application/msword')})
+    assert response.status_code == 415, response.text
+    assert client.get('/api/v1/resumes').json() == []
 
 
 def test_missing_converter_preserves_a_recoverable_original(client, monkeypatch, tmp_path):

@@ -21,8 +21,19 @@ class ConversionError(Exception):
 def check(data):
     try:
         with olefile.OleFileIO(io.BytesIO(data)) as document:
-            if not document.exists('WordDocument') or not any(document.exists(name) for name in ['0Table', '1Table']):
+            if not document.exists('WordDocument'):
                 raise ValueError()
+            word = document.openstream('WordDocument').read()
+            number = lambda offset: int.from_bytes(word[offset:offset + 2], 'little')
+            # MS-DOC 2.5.1/2.5.2: FibBase, Word magic/version and selected Table stream.
+            if len(word) < 32 or number(0) != 0xA5EC or number(2) not in {0xC1, 0xD9, 0x101, 0x10C, 0x112}:
+                raise ValueError()
+            flags = number(10)
+            if not document.exists('1Table' if flags & 0x200 else '0Table'):
+                raise ValueError()
+            if not flags & 0x100:
+                if len(word) < 154 or number(32) != 14 or number(62) != 22 or number(152) not in {93, 108, 136, 164, 183} or len(word) < 156 + number(152) * 8:
+                    raise ValueError()
     except (OSError, ValueError, TypeError):
         raise ConversionError('文件内容与旧版 Word DOC 格式不一致。') from None
 
