@@ -155,3 +155,32 @@ def render(content):
     if data['other'].strip():
         blocks.append(data['other'].strip())
     return '\n\n'.join(blocks)
+
+
+def source_span(value, quote, text, region=None):
+    if not value.strip() or quote not in text or (region is not None and (region not in text or quote not in region)):
+        return None
+    chars = [(i, char) for i, char in enumerate(quote) if not char.isspace()]
+    needle = ''.join(value.split())
+    start = ''.join(char for _, char in chars).find(needle)
+    if start < 0:
+        return None
+    offset = text.index(region) + region.index(quote) if region is not None else text.index(quote)
+    return (offset + chars[start][0], offset + chars[start + len(needle) - 1][0] + 1)
+
+
+def provenance_spans(content, evidence, text):
+    spans = {}
+    fields = [('personal.' + key, value, evidence.get('personal.' + key, '')) for key, value in content['personal'].items()]
+    fields.append(('advantages', content['advantages'], content['advantages']))
+    for section in SECTION_TITLES:
+        for entry in content[section]:
+            for key, value in entry.items():
+                if key != 'id':
+                    path = section + '.' + entry['id'] + '.' + key
+                    fields.append((path, value, evidence.get(path) or evidence.get(section + '.' + entry['id'], '')))
+    for path, value, quote in fields:
+        found = source_span(value, quote.strip(), text) if value and quote.strip() else None
+        if found:
+            spans[path] = found
+    return spans

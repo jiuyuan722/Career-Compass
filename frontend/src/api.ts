@@ -5,9 +5,12 @@ export type ResumePersonal = { name: string; gender: string; birth_date: string;
 export type ResumeEntry = { id: string; title: string; organization: string; role: string; start: string; end: string; degree: string; major: string; description: string }
 export type ResumeSection = 'education' | 'work' | 'projects' | 'certificates' | 'organizations' | 'volunteering' | 'skills'
 export type ResumeContent = Record<ResumeSection, ResumeEntry[]> & { version: number; personal: ResumePersonal; advantages: string; other: string }
-export type ExpectationState = { base: { id: string; revision: number }[]; items: { id: string; filters: ExpectationFilters }[]; dirty: boolean; requestId?: string; signature?: string }
-export type ResumeDraft = { name: string; text: string; content?: ResumeContent; preferences?: ExpectationState }
-export type Version = { id: string; resume_id: string; name: string; number: number; status: string; text: string; parse_error: string | null; parsed_profile?: ParsedProfile; extraction_pages?: ExtractionPage[]; content?: ResumeContent; source_text?: string; content_evidence?: Record<string, string> }
+export type ExpectationState = { base: { id: string; revision: number }[]; items: { id: string; filters: ExpectationFilters }[]; dirty: boolean; edited?: boolean; requestId?: string; signature?: string }
+export type AIStatus = { status: string; provider?: string; model?: string; code?: string; message: string; rejected_fields?: number }
+export type SourceSpans = Record<string, [number, number]>
+export type ResumeAutofill = { content: ResumeContent; content_evidence: Record<string, string>; source_spans: SourceSpans; source_ignored_spans: [number, number][]; suggested_expectations: Partial<ExpectationFilters>[]; ai_status: AIStatus }
+export type ResumeDraft = { name: string; text: string; content?: ResumeContent; preferences?: ExpectationState; protectedPaths?: string[]; sourceSpans?: SourceSpans; contentEvidence?: Record<string, string>; aiStatus?: AIStatus; suggestedExpectations?: Partial<ExpectationFilters>[] }
+export type Version = { id: string; resume_id: string; name: string; number: number; status: string; text: string; parse_error: string | null; parsed_profile?: ParsedProfile; extraction_pages?: ExtractionPage[]; content?: ResumeContent; source_text?: string; content_evidence?: Record<string, string>; source_spans?: SourceSpans; source_ignored_spans?: [number, number][]; suggested_expectations?: Partial<ExpectationFilters>[]; ai_status?: AIStatus; protected_paths?: string[] }
 export type Resume = { id: string; name: string; filename?: string; versions: Version[] }
 export type Requirement = { label: string; category: 'skill' | 'experience' | 'education' | 'other'; source: string; required: boolean }
 export type Job = { id: string; title: string; company: string; location: string; description: string; requirements: Requirement[]; revision: number; status: string; source_shared_job_id?: string; source_url?: string; source_snapshot?: SharedJob; description_warning?: string }
@@ -23,6 +26,7 @@ export type Report = { id: string; created_at: string; resume_version_id: string
 export type Interview = { id: string; job_id: string; job_snapshot: Job; resume_snapshot: Version; engine: string; status: string; question_index: number; questions: string[]; turns: { question: string; answer: string; feedback: { score: number; clarity: number; method: number; result: number; evidence: string; suggestion: string } }[]; summary: { average: number; suggestions: string[] } | null }
 export function errorMessage(detail: unknown): string {
   if (typeof detail === 'string') return detail
+  if (detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string') return detail.message
   if (Array.isArray(detail)) return detail.map(d => typeof d?.msg === 'string' ? d.msg : '输入格式不正确').join('；')
   return '请求失败，请稍后重试'
 }

@@ -100,15 +100,39 @@ cd backend
 
 默认是**本地规则**，页面明确标注：只检查完整要求表述在确认文本中的字面覆盖，不理解同义词。分数是证据覆盖分，不是就业能力分或录用概率；未提及保留“信息不足”，不据此推断能力缺失。
 
-真实模型通过 Ollama 原生 `/api/chat` 接口接入，支持 JSON Schema 结构化输出。先自行准备支持结构化输出的模型服务，再在启动后端的终端设置：
+系统共用的模型客户端支持 DeepSeek 和原有 Ollama。上传文字取得后自动调用已配置的 DeepSeek 进行分区填充；匹配、随匹配生成的诊断、面试出题和反馈继续由“文本证据匹配／AI 辅助分析”选择。岗位推荐的硬筛选、并集、去重和规则排序保持不变。
+
+在项目根目录的 PowerShell 中配置 DeepSeek（密钥通过隐藏输入取得，不写进命令或代码）：
 
 ```powershell
+$taskDeepSeekKey = Read-Host 'DeepSeek API Key' -AsSecureString
+$env:DEEPSEEK_API_KEY = ([System.Net.NetworkCredential]::new('', $taskDeepSeekKey)).Password
+$env:AI_PROVIDER = 'deepseek'
+$env:DEEPSEEK_MODEL = 'deepseek-flash'
+$env:DEEPSEEK_BASE_URL = 'https://api.deepseek.com'
+$env:AI_TIMEOUT_SECONDS = '60'
+cd backend
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+直接启动后端读取的是进程环境变量，不会仅因根目录存在 `.env` 就自动加载；Docker Compose 会读取 `.env` 并传入相关配置。密钥不使用任何 `VITE_` 变量，前端配置接口只返回是否配置、提供商与模型名，不返回 Key。“已配置”不代表已经真实联调通过。
+
+保留 Ollama 原生 `/api/chat` 结构化输出兼容，使用时明确设置提供商：
+
+```powershell
+$env:AI_PROVIDER = 'ollama'
 $env:OLLAMA_URL = 'http://127.0.0.1:11434'
 $env:OLLAMA_MODEL = '替换为已安装的模型名'
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-重启后，页面可选择“真实模型”。该模式会把选中简历、岗位或回答发送给配置的模型服务；前端不保存模型凭据。模型辅助匹配、诊断建议、面试出题与反馈；超时或结构不合规返回错误，不自动伪装为成功或切换规则。
+若未显式选择提供商，已有 Ollama 配置且没有 DeepSeek Key 时兼容使用 Ollama，否则选择 DeepSeek。AI 模式把当前任务所需的简历、岗位或回答发送给选定模型服务；不在请求失败后静默切换提供商或伪装成规则成功。新面试固定开始时的提供商／模型，旧模型会话保留原 Ollama 语义。
+
+简历模型失败时保留文件、原始文字和基础识别，核对页可“重试智能填充”。重试只补未编辑的空字段／空分区；主动清空、删除、请求期间修改及已有求职条件都受到保护。来源位置与人工编辑标记随确认版本保存，规范分析文本不重新混入已删除的来源事实。
+
+`POST /api/v1/resume-versions/{version_id}/autofill` 需要登录并检查版本归属；无请求体，读取该版本原始文字，返回分区候选、来源位置、依据、求职意向候选和 AI 状态。它不新建确认版本、不覆盖服务器简历、不保存求职期望。普通上传和重新解析自动使用同一抽取逻辑；手动正文确认不触发额外付费抽取。具体响应结构见 FastAPI `/docs` 中的 `AutofillResult`。
+
+AI 错误返回 `detail.code/message`：`not_configured/configuration/authentication/quota/rate_limited/upstream/timeout/empty_output/incomplete_output/invalid_output`，不透传上游错误正文。DeepSeek 每次调用有连接、读取和绝对截止时间；空白内容、非法结构、输出截断均不视为成功。AI 匹配／诊断失败不保存半份报告；反馈失败不推进面试题号，页面保留回答。
 
 服务端检查简历及回答引用是否为连续原文；无效匹配引用降为信息不足。诊断草稿只摘录、重排已确认原文，不自由生成新成果。引用存在不保证模型判断正确，模型效果仍需真实样例人工评审。当前没有完成在线模型效果验收。
 
@@ -147,7 +171,9 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-`build` 包含严格 TypeScript 检查。端到端测试单独启动 8001/5174 服务和测试数据库，不修改正常工作台数据；覆盖注册、上传、确认、岗位要求、分析、诊断、导出、动态追问、刷新恢复、历史记录、手机导航及数据删除。
+`build` 包含严格 TypeScript 检查。端到端测试单独启动 8001/5174 服务、8012 本地 DeepSeek HTTP 替身及测试数据库，使用假 Key 和合成资料，不请求真实 DeepSeek。覆盖注册、上传、确认、智能填充和重试保护、岗位要求、分析、诊断、导出、动态追问、刷新恢复、历史记录、手机导航及数据删除。测试前把项目虚拟环境的 Scripts 目录加入 PATH，确保测试启动的 Python 含后端依赖。
+
+DeepSeek 集成测试通过实际本地 HTTP 请求验证请求格式、鉴权、业务结果、超时、额度、限流及非法响应；这验证的是本项目对上游契约的处理，不代表真实服务、真实 Key 或中文识别效果已验收。当前机器没有 Postman CLI，使用现有 pytest／Playwright 与 HTTP 替身，不宣称运行了 Postman simulation。真实联调需在本机配置 Key 后单独完成。
 
 若使用本机已安装的 Chrome，可在 PowerShell 设置 `$env:PLAYWRIGHT_CHANNEL = 'chrome'` 后运行端到端测试，无需另行下载 Chromium。
 

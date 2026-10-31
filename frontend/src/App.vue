@@ -101,7 +101,7 @@ async function run(task: () => Promise<void>, message = '正在处理，请稍�
 function chooseVersion(id: string) {
   versionId.value = id
   const v = currentVersion(resumes.value, id)
-  resumeDraft.value = { name: v?.name || '', text: v?.text || '', ...(v?.content ? { content: JSON.parse(JSON.stringify(v.content)) } : {}) }
+  resumeDraft.value = { name: v?.name || '', text: v?.text || '', ...(v?.content ? { content: JSON.parse(JSON.stringify(v.content)), sourceSpans: v.source_spans, contentEvidence: v.content_evidence, protectedPaths: v.protected_paths, aiStatus: v.ai_status, suggestedExpectations: v.suggested_expectations } : {}) }
 }
 async function load() {
   if (user.value?.is_admin) {
@@ -159,7 +159,7 @@ function manualResume() {
 }
 function finishUploadedResume() { return run(async () => {
   if (!version.value) throw new Error('请先补充简历内容，再查看岗位推荐。')
-  const confirmed = await api<Version>(`/resume-versions/${version.value.id}`, json('PATCH', resumeDraft.value))
+  const confirmed = await api<Version>(`/resume-versions/${version.value.id}`, json('PATCH', { name: resumeDraft.value.name, content: resumeDraft.value.content, text: resumeDraft.value.text, source_spans: resumeDraft.value.sourceSpans, content_evidence: resumeDraft.value.contentEvidence, protected_paths: resumeDraft.value.protectedPaths }))
   await load(); chooseVersion(confirmed.id)
   rememberResumeDraft()
   resumeScreen.value = 'default'; resumeTrail.value = []

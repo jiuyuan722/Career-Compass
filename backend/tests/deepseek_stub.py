@@ -1,0 +1,73 @@
+"""Local HTTP stand-in for browser tests; no real credentials or external calls."""
+import argparse
+import json
+import time
+import os
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+counts = Counter()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.reply(200, {'status': 'ok'})
+
+    def reply(self, status, body):
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.end_headers()
+        try:
+            self.wfile.write(json.dumps(body, ensure_ascii=False).encode())
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_POST(self):
+        if self.path != '/chat/completions':
+            return self.reply(501, {'error': 'Endpoint not modeled'})
+        request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.headers.get('Authorization') != 'Bearer browser-test-key':
+            return self.reply(401, {'error': 'Test authentication required'})
+        prompt = request['messages'][0]['content']
+        context = json.loads(request['messages'][1]['content'])
+        source = context.get('resume', '')
+        if 'DS_UI_' not in source and '"title": "Feedback"' not in prompt:
+            return self.reply(503, {'error': 'Synthetic test documents only'})
+        if '"title": "Extraction"' in prompt:
+            counts[source] += 1
+            if 'DS_UI_RETRY' in source and counts[source] == 1:
+                return self.reply(503, {'error': 'First extraction intentionally unavailable'})
+            if 'DS_UI_RETRY' in source:
+                time.sleep(.3)
+            project = '项目经历\n项目名称：真实项目\n描述：使用 SQL 清洗数据'
+            value = {'personal': {
+                'name': {'value': '张华', 'quote': '张华'},
+                'email': {'value': 'zhang@example.com', 'quote': 'zhang@example.com'},
+                'phone': {'value': '13800000000', 'quote': '13800000000'},
+            }, 'records': [{'section': 'projects', 'source': project, 'fields': {
+                'title': {'value': '真实项目', 'quote': '项目名称：真实项目'},
+                'description': {'value': '使用 SQL 清洗数据', 'quote': '描述：使用 SQL 清洗数据'},
+            }}], 'expectations': []}
+            if 'DS_UI_RETRY_INTENT' in source:
+                goal = '求职意向：Java工程师，意向城市：郑州，期望月薪：8000元'
+                value['expectations'] = [{'source': goal, 'positions': [{'value': 'Java工程师', 'quote': goal}], 'locations': [{'value': '郑州', 'quote': goal}], 'min_salary': {'value': '8000', 'quote': '期望月薪：8000元'}}]
+        elif '"title": "MatchOutput"' in prompt:
+            value = {'items': [{'index': index, 'status': '满足' if req['label'] == 'SQL' else '信息不足', 'evidence': 'SQL' if req['label'] == 'SQL' else '', 'explanation': '按输入文字判断'} for index, req in enumerate(context['requirements'])]}
+        elif '"title": "DiagnosticOutput"' in prompt:
+            value = {'suggestions': [{'evidence': 'SQL', 'advice': '补充真实项目行动'}], 'rewrite_quotes': ['SQL']}
+        elif '"title": "Questions"' in prompt:
+            value = {'questions': ['项目目标是什么？', '采用了什么方法？', '如何验证结果？']}
+        else:
+            value = {'clarity': 4, 'method': 4, 'result': 4, 'evidence': context['answer'][:10], 'suggestion': '说明你的个人贡献', 'followup': '如何验证结果？'}
+        self.reply(200, {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(value, ensure_ascii=False)}}]})
+
+    def log_message(self, *args):
+        pass
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--port', type=int, default=8012)
+    args = parser.parse_args()
+    print(f'DeepSeek browser-test stub PID {os.getpid()}', flush=True)
+    ThreadingHTTPServer(('127.0.0.1', args.port), Handler).serve_forever()

@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 from .database import Base, DATA_DIR, JobExpectation, JobSyncRun, LoginSession, Resource, SharedJob, User, database, now
-from . import analysis, documents, job_filters, job_roles, materials
+from . import analysis, documents, job_filters, job_roles, materials, llm, smart_resume
 from .sources import zzu
 from .storage import file_store
 from .resume_content import ResumeContent, render as render_resume
@@ -60,12 +60,21 @@ class ResumeConfirmation(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     text: str = Field(default='', max_length=40000)
     content: ResumeContent | None = None
+    source_spans: dict[str, tuple[int, int]] | None = None
+    content_evidence: dict[str, str] | None = None
+    protected_paths: list[str] = Field(default_factory=list, max_length=1000)
     @model_validator(mode='after')
     def current_content(self):
         self.name = self.name.strip()
         self.text = render_resume(self.content) if self.content is not None else self.text.strip()
         if not self.name or not self.text or len(self.text) > 40000:
             raise ValueError('请填写简历名称和实际简历内容，内容不得超过 40,000 字')
+        if self.content_evidence and (len(self.content_evidence) > 2000 or sum(len(key) + len(value) for key, value in self.content_evidence.items()) > 160000):
+            raise ValueError('解析依据过大')
+        if self.source_spans and (len(self.source_spans) > 4000 or any(len(key) > 200 or start < 0 or end <= start for key, (start, end) in self.source_spans.items())):
+            raise ValueError('解析来源位置无效')
+        if any(len(path) > 200 for path in self.protected_paths):
+            raise ValueError('编辑标记无效')
         return self
 class MaterialText(ResumeText):
     category: Literal['certificate', 'agreement', 'other'] = 'other'
@@ -320,7 +329,7 @@ def create_app(database_url=None, storage_path=None):
         return {'status': 'ok', 'service': '职途领航'}
     @app.get('/api/v1/config')
     def config(user=Depends(current_user, scope='function')):
-        return {'model_configured': bool(os.getenv('OLLAMA_MODEL')), 'model': os.getenv('OLLAMA_MODEL', ''), 'default_mode': 'rules', 'shared_jobs_enabled': os.getenv('SHARED_JOBS_ENABLED', 'false').lower() == 'true', 'zzu_publication_enabled': os.getenv('ZZU_PUBLICATION_ENABLED', 'false').lower() == 'true'}
+        return {**llm.public_config(), 'default_mode': 'rules', 'shared_jobs_enabled': os.getenv('SHARED_JOBS_ENABLED', 'false').lower() == 'true', 'zzu_publication_enabled': os.getenv('ZZU_PUBLICATION_ENABLED', 'false').lower() == 'true'}
     @app.post('/api/v1/auth/register', status_code=201)
     def register(payload: Account, response: Response, session=Depends(db, scope='function')):
         if payload.role == 'admin':
@@ -361,12 +370,13 @@ def create_app(database_url=None, storage_path=None):
         suffix = documents.check_upload(file.filename or '', file.content_type or '', raw)
         extracted = await run_in_threadpool(documents.extract_detail, raw, suffix)
         text, error = extracted['text'], extracted['error']
+        structured = await run_in_threadpool(smart_resume.structure, text)
         record = put(session, user, 'resume', {'name': name.strip()[:120] or '新简历'})
         filename = record.id + suffix
         storage.put(filename, raw)
         record.payload = {**record.payload, 'file_key': filename, 'filename': (file.filename or '简历').replace('\\', '/').split('/')[-1]}
         try:
-            put(session, user, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': 1, 'status': 'parse_failed' if error else 'needs_confirmation', 'parse_error': error, 'extraction_pages': extracted['pages'], **documents.structure(text)}, record.id)
+            put(session, user, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': 1, 'status': 'parse_failed' if error else 'needs_confirmation', 'parse_error': error, 'extraction_pages': extracted['pages'], **structured}, record.id)
             session.commit()
         except Exception:
             storage.delete(filename)
@@ -387,11 +397,20 @@ def create_app(database_url=None, storage_path=None):
         text, error = extracted['text'], extracted['error']
         number = len(collection(session, user, 'version', record.id)) + 1
         record.payload = {**record.payload, 'updated_at': now()}
-        return put(session, user, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': number, 'status': 'parse_failed' if error else 'needs_confirmation', 'parse_error': error, 'extraction_pages': extracted['pages'], **documents.structure(text)}, record.id).payload
+        return put(session, user, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': number, 'status': 'parse_failed' if error else 'needs_confirmation', 'parse_error': error, 'extraction_pages': extracted['pages'], **smart_resume.structure(text)}, record.id).payload
     @app.get('/api/v1/resumes/{resume_id}/versions')
     def versions(resume_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         record = resource(session, user, resume_id, 'resume')
         return [v.payload for v in collection(session, user, 'version', record.id)]
+    @app.post('/api/v1/resume-versions/{version_id}/autofill', response_model=smart_resume.AutofillResult, summary='按原始文字智能提取简历候选，不修改已保存内容')
+    def autofill_resume(version_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        version = resource(session, user, version_id, 'version').payload
+        text = version.get('source_text', version['text'])
+        if not text.strip():
+            raise HTTPException(422, '原始识别文字为空，请先补充真实内容。')
+        # Suggestions only: the browser merges against its latest protected draft.
+        result = smart_resume.extract(text)
+        return {key: result[key] for key in ['content', 'content_evidence', 'source_spans', 'source_ignored_spans', 'suggested_expectations', 'ai_status']}
     @app.patch('/api/v1/resume-versions/{version_id}', status_code=201)
     def confirm_resume(version_id: UUID, payload: ResumeConfirmation, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         old = resource(session, user, version_id, 'version')
@@ -400,11 +419,18 @@ def create_app(database_url=None, storage_path=None):
         all_versions = collection(session, user, 'version', old.parent_id)
         current = documents.structure(payload.text)
         if payload.content is not None:
-            current.update(content=payload.content.model_dump(), source_text=old.payload.get('source_text', old.payload['text']), content_evidence=old.payload.get('content_evidence', {}))
+            source = old.payload.get('source_text', old.payload['text'])
+            spans = payload.source_spans if payload.source_spans is not None else old.payload.get('source_spans', {})
+            if any(end > len(source) for start, end in spans.values()):
+                raise HTTPException(422, '解析来源位置超出原文范围')
+            # Keep the same JSON representation in memory and persisted payloads.
+            spans = {key: list(span) for key, span in spans.items()}
+            current.update(content=payload.content.model_dump(), source_text=source, content_evidence=payload.content_evidence if payload.content_evidence is not None else old.payload.get('content_evidence', {}), source_spans=spans, protected_paths=payload.protected_paths)
         expectations = list(session.scalars(select(JobExpectation).where(JobExpectation.owner_id == user.id).order_by(JobExpectation.slot)))
         current['expectation_snapshot'] = [expectation_data(row) for row in expectations]
         for previous in all_versions:
-            if previous.payload.get('based_on') == old.id and previous.payload.get('name') == payload.name and previous.payload.get('text') == payload.text and previous.payload.get('content') == current['content'] and previous.payload.get('expectation_snapshot') == current['expectation_snapshot']:
+            same_protection = payload.content is None or (previous.payload.get('protected_paths', []) == current.get('protected_paths', []) and previous.payload.get('source_spans', {}) == current.get('source_spans', {}))
+            if previous.payload.get('based_on') == old.id and previous.payload.get('name') == payload.name and previous.payload.get('text') == payload.text and previous.payload.get('content') == current['content'] and previous.payload.get('expectation_snapshot') == current['expectation_snapshot'] and same_protection:
                 return previous.payload
         result = put(session, user, 'version', {'resume_id': old.parent_id, 'name': payload.name, 'number': len(all_versions) + 1, 'based_on': old.id, 'status': 'confirmed', 'parse_error': None, 'extraction_pages': old.payload.get('extraction_pages', []), **current}, old.parent_id)
         return result.payload
@@ -742,10 +768,11 @@ def create_app(database_url=None, storage_path=None):
     @app.post('/api/v1/matches', status_code=201)
     def match(payload: MatchInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         version, job = confirmed_inputs(session, user, payload)
-        items = analysis.match_items(version, job, payload.mode)
+        model_config = llm.resolve() if payload.mode == 'model' else None
+        items = analysis.match_items(version, job, payload.mode, model_config)
         score, dimensions, coverage = analysis.scores(items)
-        result = {'resume_version_id': version['id'], 'job_id': job['id'], 'resume_snapshot': version, 'job_snapshot': job, 'score': score, 'dimensions': dimensions, 'coverage': coverage, 'items': items, **analysis.metadata(payload.mode)}
-        result['diagnosis'] = analysis.diagnosis({**result, 'id': ''})
+        result = {'resume_version_id': version['id'], 'job_id': job['id'], 'resume_snapshot': version, 'job_snapshot': job, 'score': score, 'dimensions': dimensions, 'coverage': coverage, 'items': items, **analysis.metadata(payload.mode, model_config)}
+        result['diagnosis'] = analysis.diagnosis({**result, 'id': ''}, model_config)
         record = put(session, user, 'report', result)
         record.payload = {**record.payload, 'diagnosis': {**result['diagnosis'], 'report_id': record.id}}
         return record.payload
@@ -765,7 +792,8 @@ def create_app(database_url=None, storage_path=None):
     @app.post('/api/v1/interviews', status_code=201)
     def start_interview(payload: MatchInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         version, job = confirmed_inputs(session, user, payload)
-        return put(session, user, 'interview', {'resume_version_id': version['id'], 'job_id': job['id'], 'resume_snapshot': version, 'job_snapshot': job, 'status': 'active', 'question_index': 0, 'questions': analysis.questions(job, version, payload.mode), 'turns': [], 'followup_used': False, **analysis.metadata(payload.mode)}).payload
+        model_config = llm.resolve() if payload.mode == 'model' else None
+        return put(session, user, 'interview', {'resume_version_id': version['id'], 'job_id': job['id'], 'resume_snapshot': version, 'job_snapshot': job, 'status': 'active', 'question_index': 0, 'questions': analysis.questions(job, version, payload.mode, model_config), 'turns': [], 'followup_used': False, **analysis.metadata(payload.mode, model_config)}).payload
     @app.get('/api/v1/interviews')
     def list_interviews(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         return [r.payload for r in collection(session, user, 'interview')]
@@ -781,7 +809,8 @@ def create_app(database_url=None, storage_path=None):
         if not payload.answer.strip():
             raise HTTPException(422, '回答不能为空')
         q = current['questions'][current['question_index']]
-        result = analysis.feedback(payload.answer, q, current['engine'])
+        model_config = llm.resolve({'provider': current.get('provider', 'ollama'), 'model': current.get('model')}) if current['engine'] == 'model' else None
+        result = analysis.feedback(payload.answer, q, current['engine'], model_config)
         questions = list(current['questions'])
         followed = current['followup_used']
         # One adaptive clarification at most, bounded to four total questions.

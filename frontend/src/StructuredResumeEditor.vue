@@ -1,18 +1,25 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import type { ResumeDraft, ResumePersonal, ResumeSection, Version } from './api'
-import { clone, emptyContent, newEntry, sectionNames } from './resumeContent'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { api, json } from './api'
+import type { ResumeDraft, ResumePersonal, ResumeSection, Version, ResumeAutofill } from './api'
+import { clone, emptyContent, newEntry, sectionNames, mergeAutofill } from './resumeContent'
 import ResumeExpectations from './ResumeExpectations.vue'
 import ExtractionDetails from './ExtractionDetails.vue'
 
 const props = defineProps<{ version: Version; draft: ResumeDraft; busy: boolean; active: boolean }>()
 const emit = defineEmits<{ 'update:draft': [draft: ResumeDraft]; complete: []; back: []; saved: [id: string] }>()
-const local = ref<ResumeDraft>({ ...clone(props.draft), content: clone(props.draft.content || props.version.content || emptyContent(props.draft.text)) })
+const local = ref<ResumeDraft>({ sourceSpans: clone(props.version.source_spans || {}), contentEvidence: clone(props.version.content_evidence || {}), protectedPaths: clone(props.version.protected_paths || []), aiStatus: props.version.ai_status, suggestedExpectations: props.version.suggested_expectations, ...clone(props.draft), content: clone(props.draft.content || props.version.content || emptyContent(props.draft.text)) })
 const content = computed(() => local.value.content!)
 const hasContent = computed(() => Object.values(content.value.personal).some(value => value.trim()) || !!content.value.advantages.trim() || !!content.value.other.trim() || Object.keys(sectionNames).some(key => content.value[key as ResumeSection].some(entry => Object.entries(entry).some(([field, value]) => field !== 'id' && value.trim()))))
 const editing = ref('')
 const before = ref<unknown>(null)
+const beforeProtected = ref<string[]>([])
 const error = ref('')
+const aiError = ref('')
+const retrying = ref(false)
+let alive = true
+let retrySequence = 0
+let controller: AbortController | undefined
 const expectationsReady = ref(false)
 const personalLabels: Record<keyof ResumePersonal, string> = { name: '姓名', gender: '性别', birth_date: '出生年月', identity: '当前身份', phone: '电话', wechat: '微信号（选填）', email: '邮箱（选填）', birthplace: '出生地' }
 const standardSections: ResumeSection[] = ['work', 'projects', 'education']
@@ -21,12 +28,27 @@ const visibleSections = computed(() => [...standardSections, ...customSections.f
 watch(local, value => emit('update:draft', clone(value)), { deep: true, immediate: true })
 function edit(key: 'personal' | 'advantages' | 'other' | ResumeSection, add = false) {
   if (editing.value) { error.value = '请先完成或取消正在编辑的区块。'; return }
-  error.value = ''; before.value = clone(content.value[key]); editing.value = key
-  if (add && Array.isArray(content.value[key])) content.value[key].push(newEntry())
+  error.value = ''; before.value = clone(content.value[key]); beforeProtected.value = (local.value.protectedPaths || []).filter(path => path === key || path.startsWith(key + '.')); editing.value = key
+  if (add && Array.isArray(content.value[key])) { content.value[key].push(newEntry()); touch(key) }
 }
+function touch(path: string) { local.value.protectedPaths = [...new Set([...(local.value.protectedPaths || []), path])] }
 function cancel() {
+  local.value.protectedPaths = [...(local.value.protectedPaths || []).filter(path => path !== editing.value && !path.startsWith(editing.value + '.')), ...beforeProtected.value]
   Object.assign(content.value, { [editing.value]: clone(before.value) }); editing.value = ''; error.value = ''
 }
+async function retry() {
+  if (retrying.value || props.busy) return
+  const sequence = ++retrySequence
+  controller = new AbortController(); retrying.value = true; aiError.value = ''
+  try {
+    const result = await api<ResumeAutofill>(`/resume-versions/${props.version.id}/autofill`, { ...json('POST'), signal: controller.signal })
+    if (alive && sequence === retrySequence && props.active) mergeAutofill(local.value, result, props.version.source_text || props.version.text)
+  } catch (e) {
+    if (alive && sequence === retrySequence && !(e instanceof DOMException && e.name === 'AbortError')) aiError.value = e instanceof Error ? e.message : '智能填充失败，当前填写已保留。'
+  } finally { if (alive && sequence === retrySequence) retrying.value = false }
+}
+watch(() => props.active, active => { if (!active) { controller?.abort(); retrySequence++; retrying.value = false } })
+onBeforeUnmount(() => { alive = false; controller?.abort() })
 function submit() {
   error.value = ''
   if (!expectationsReady.value) { error.value = '请先等待求职期望加载或同步完成。'; return }
@@ -49,15 +71,16 @@ const fields = (key: ResumeSection) => {
     <header class="editor-heading"><div><h2>核对并补充简历</h2><p>已预填明确识别的信息，按区块核对、修改和补充。</p></div><button class="link" :disabled="busy" @click="emit('back')">返回选择</button></header>
     <p v-if="version.parse_error" class="error-text" role="alert">{{ version.parse_error }} 可在下方手动补充。</p>
     <p v-if="error" class="error-text" role="alert">{{ error }}</p>
+    <section class="note" aria-label="智能填充"><p>{{ local.aiStatus?.message || '基础识别已完成，可核对内容或尝试智能填充。' }}</p><p v-if="aiError" class="error-text" role="alert">{{ aiError }}</p><button type="button" class="secondary" :disabled="busy || retrying || !version.text.trim()" @click="retry">{{ retrying ? '正在智能填充…' : '重试智能填充' }}</button></section>
     <fieldset :disabled="busy">
       <label>简历名称<input v-model="local.name" maxlength="120" required></label>
       <section class="resume-section" aria-label="个人信息">
         <div class="section-heading"><h3>个人信息</h3><button v-if="editing !== 'personal'" class="link" @click="edit('personal')">编辑个人信息</button></div>
         <div v-if="editing === 'personal'" class="field-grid">
           <label v-for="(label, key) in personalLabels" :key="key">{{ label }}
-            <select v-if="key === 'gender'" v-model="content.personal[key]"><option value="">未填写</option><option>男</option><option>女</option><option>不便透露</option></select>
-            <select v-else-if="key === 'identity'" v-model="content.personal[key]"><option value="">未填写</option><option>学生</option><option>应届生</option><option>在职</option><option>其他</option><option v-if="content.personal[key] && !['学生','应届生','在职','其他'].includes(content.personal[key])">{{ content.personal[key] }}</option></select>
-            <input v-else v-model="content.personal[key]" maxlength="500" :placeholder="key === 'birth_date' ? '例如 2004-01' : ''">
+            <select v-if="key === 'gender'" v-model="content.personal[key]" @change="touch('personal.' + key)"><option value="">未填写</option><option>男</option><option>女</option><option>不便透露</option></select>
+            <select v-else-if="key === 'identity'" v-model="content.personal[key]" @change="touch('personal.' + key)"><option value="">未填写</option><option>学生</option><option>应届生</option><option>在职</option><option>其他</option><option v-if="content.personal[key] && !['学生','应届生','在职','其他'].includes(content.personal[key])">{{ content.personal[key] }}</option></select>
+            <input v-else v-model="content.personal[key]" maxlength="500" :placeholder="key === 'birth_date' ? '例如 2004-01' : ''" @input="touch('personal.' + key)">
           </label>
         </div>
         <dl v-else class="personal-summary"><template v-for="(label, key) in personalLabels" :key="key"><div><dt>{{ label }}</dt><dd>{{ content.personal[key] || '未填写' }}</dd></div></template></dl>
@@ -65,28 +88,28 @@ const fields = (key: ResumeSection) => {
       </section>
       <section class="resume-section" aria-label="个人优势">
         <div class="section-heading"><h3>个人优势</h3><button v-if="editing !== 'advantages'" class="link" @click="edit('advantages')">编辑个人优势</button></div>
-        <template v-if="editing === 'advantages'"><label>个人优势<textarea v-model="content.advantages" rows="5" maxlength="10000" /></label><div class="actions"><button class="secondary" @click="cancel">取消</button><button class="primary" @click="editing = ''">完成</button></div></template>
+        <template v-if="editing === 'advantages'"><label>个人优势<textarea v-model="content.advantages" rows="5" maxlength="10000" @input="touch('advantages')" /></label><div class="actions"><button class="secondary" @click="cancel">取消</button><button class="primary" @click="editing = ''">完成</button></div></template>
         <p v-else class="section-text">{{ content.advantages || '补充你的优势与能力。' }}</p>
       </section>
-      <ResumeExpectations :state="local.preferences" :parsed="version.parsed_profile?.fields" :busy="busy" :active="active" @update:state="local.preferences = $event" @saved="emit('saved', $event)" @ready="expectationsReady = $event" />
+      <ResumeExpectations :state="local.preferences" :parsed="version.parsed_profile?.fields" :parsed-groups="local.suggestedExpectations" :busy="busy" :active="active" @update:state="local.preferences = $event" @saved="emit('saved', $event)" @ready="expectationsReady = $event" />
       <section v-for="key in visibleSections" :key="key" class="resume-section" :aria-label="sectionNames[key]">
         <div class="section-heading"><h3>{{ sectionNames[key] }}</h3><button v-if="editing !== key" class="link" @click="edit(key, !content[key].length)">{{ content[key].length ? '编辑' : '添加' }}{{ sectionNames[key] }}</button></div>
         <template v-if="editing === key">
-          <article v-for="(entry, index) in content[key]" :key="entry.id" class="entry-editor" :aria-label="`${sectionNames[key]}第${index + 1}条`">
-            <div class="section-heading"><strong>第 {{ index + 1 }} 条</strong><button class="link" @click="content[key].splice(index, 1)">删除此条</button></div>
+          <article v-for="(entry, index) in content[key]" :key="entry.id" class="entry-editor" :aria-label="`${sectionNames[key]}第${index + 1}条`" @input="touch(key)">
+            <div class="section-heading"><strong>第 {{ index + 1 }} 条</strong><button class="link" @click="content[key].splice(index, 1); touch(key)">删除此条</button></div>
             <div class="field-grid"><label v-for="[field, label] in fields(key)" :key="field">{{ label }}<input v-model="entry[field as keyof typeof entry]" maxlength="4000"></label><label>开始时间<input v-model="entry.start" placeholder="例如 2022-09" maxlength="100"></label><label>结束时间<input v-model="entry.end" placeholder="例如 至今" maxlength="100"></label></div>
             <label>经历描述<textarea v-model="entry.description" rows="4" maxlength="4000" /></label>
           </article>
-          <button class="secondary" :disabled="content[key].length >= 50" @click="content[key].push(newEntry())">再添加一条</button>
+          <button class="secondary" :disabled="content[key].length >= 50" @click="content[key].push(newEntry()); touch(key)">再添加一条</button>
           <div class="actions"><button class="secondary" @click="cancel">取消</button><button class="primary" @click="editing = ''">完成</button></div>
         </template>
         <template v-else><article v-for="entry in content[key]" :key="entry.id" class="entry-summary"><strong>{{ [entry.organization, entry.title, entry.role].filter(Boolean).join(' · ') || '待补充记录' }}</strong><small>{{ [entry.start, entry.end].filter(Boolean).join(' — ') }} {{ entry.degree }} {{ entry.major }}</small><p class="section-text">{{ entry.description }}</p></article><p v-if="!content[key].length" class="muted">尚未填写</p></template>
       </section>
       <section class="resume-section" aria-label="自定义添加"><h3>自定义添加</h3><div class="custom-grid"><button v-for="key in customSections" :key="key" class="custom-option" @click="edit(key, true)"><strong>{{ sectionNames[key] }}</strong><span aria-hidden="true">＋</span></button></div></section>
-      <section class="resume-section" aria-label="其他简历内容"><h3>其他简历内容</h3><p class="muted">未归入上述分区的内容可在这里核对和补充。</p><label>其他简历内容<textarea v-model="content.other" aria-label="简历文本" rows="5" maxlength="40000" /></label></section>
+      <section class="resume-section" aria-label="其他简历内容"><h3>其他简历内容</h3><p class="muted">未归入上述分区的内容可在这里核对和补充。</p><label>其他简历内容<textarea v-model="content.other" aria-label="简历文本" rows="5" maxlength="40000" @input="touch('other')" /></label></section>
       <details v-if="version.source_text || Object.keys(version.content_evidence || {}).length" class="parse-evidence"><summary>查看解析依据</summary><p>以下为原始提取内容，修改后的分析以当前表单为准。</p><pre>{{ version.source_text || version.text }}</pre></details>
       <ExtractionDetails :pages="version.extraction_pages" />
-      <footer class="editor-footer"><small>确认保存会保留历史版本。</small><button class="primary" :disabled="busy || !local.name.trim() || !hasContent || !expectationsReady" @click="submit">{{ busy ? '正在保存…' : '保存并查看岗位推荐' }}</button></footer>
+      <footer class="editor-footer"><small>确认保存会保留历史版本。</small><button class="primary" :disabled="busy || retrying || !local.name.trim() || !hasContent || !expectationsReady" @click="submit">{{ busy ? '正在保存…' : '保存并查看岗位推荐' }}</button></footer>
     </fieldset>
   </section>
 </template>

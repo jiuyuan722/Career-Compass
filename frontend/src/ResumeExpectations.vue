@@ -5,7 +5,7 @@ import type { ExpectationFilters, ExpectationState, FilterOptions, JobExpectatio
 import { clone, emptyFilters } from './resumeContent'
 import SearchMultiSelect from './SearchMultiSelect.vue'
 
-const props = defineProps<{ state?: ExpectationState; parsed?: Partial<ExpectationFilters>; busy: boolean; active: boolean }>()
+const props = defineProps<{ state?: ExpectationState; parsed?: Partial<ExpectationFilters>; parsedGroups?: Partial<ExpectationFilters>[]; busy: boolean; active: boolean }>()
 const emit = defineEmits<{ 'update:state': [state: ExpectationState]; saved: [id: string]; ready: [ready: boolean] }>()
 const local = ref<ExpectationState>(clone(props.state || { base: [], items: [], dirty: false }))
 const options = ref<FilterOptions>({ locations: [], positions: [], industries: [], job_functions: [], majors: [] })
@@ -24,7 +24,22 @@ const categories = ['full_time','internship'].map(value => ({ value, label: jobC
 const cities = computed(() => [...options.value.locations, ...['郑州','北京','上海','广州','深圳','杭州','武汉','成都'].filter(value => !options.value.locations.some(item => item.value === value)).map(value => ({ value }))])
 watch(local, value => emit('update:state', clone(value)), { deep: true })
 function fromSaved(saved: JobExpectation[]): ExpectationState {
-  return { base: saved.map(item => ({ id: item.id, revision: item.revision })), items: saved.map(item => ({ id: item.id, filters: { ...emptyFilters(), ...clone(item.filters) } })), dirty: false }
+  return { base: saved.map(item => ({ id: item.id, revision: item.revision })), items: saved.map(item => ({ id: item.id, filters: { ...emptyFilters(), ...clone(item.filters) } })), dirty: false, edited: local.value.edited || false }
+}
+function offer(groups: Partial<ExpectationFilters>[]) {
+  if (local.value.edited) return
+  for (const group of groups) {
+    const parsed = clone(group)
+    if (parsed.positions) parsed.positions = parsed.positions.map(value => (options.value.roles || options.value.positions).find(option => [option.value, option.label, ...(option.aliases || [])].some(name => name?.toLowerCase() === value.toLowerCase()))?.value || value)
+    const known = Object.entries(parsed).filter(([, value]) => value !== undefined)
+    if (known.length && !local.value.items.some(item => known.every(([key, value]) => JSON.stringify(item.filters[key as keyof ExpectationFilters]) === JSON.stringify(value)))) {
+      local.value.items.push({ id: crypto.randomUUID(), filters: { ...emptyFilters(), ...parsed } }); local.value.dirty = true
+    }
+  }
+}
+function candidates() {
+  const qualifications = { ...(props.parsed?.education ? { education: props.parsed.education } : {}), ...(props.parsed?.majors?.length ? { majors: props.parsed.majors } : {}) }
+  return props.parsedGroups?.length ? props.parsedGroups.map(group => ({ ...qualifications, ...group })) : props.parsed ? [props.parsed] : []
 }
 async function load() {
   loading.value = true; loaded.value = false; error.value = ''
@@ -34,21 +49,14 @@ async function load() {
     const initializeParsed = !props.state
     if (initializeParsed || !local.value.dirty) {
       local.value = fromSaved(saved)
-      if (initializeParsed && props.parsed && Object.keys(props.parsed).length) {
-        const parsed = clone(props.parsed)
-        if (parsed.positions) parsed.positions = parsed.positions.map(value => (choices.roles || choices.positions).find(option => [option.value, option.label, ...(option.aliases || [])].some(name => name?.toLowerCase() === value.toLowerCase()))?.value || value)
-        const known = Object.entries(parsed).filter(([, value]) => value !== undefined)
-        if (!local.value.items.some(item => known.every(([key, value]) => JSON.stringify(item.filters[key as keyof ExpectationFilters]) === JSON.stringify(value)))) {
-          local.value.items.push({ id: crypto.randomUUID(), filters: { ...emptyFilters(), ...parsed } })
-          local.value.dirty = true
-        }
-      }
+      if (initializeParsed) offer(candidates())
     }
     loaded.value = true
   } catch (e) { error.value = e instanceof Error ? e.message : '期望加载失败' }
   finally { loading.value = false }
 }
 onMounted(load)
+watch(() => props.parsedGroups, () => { if (loaded.value) offer(candidates()) }, { deep: true })
 watch(() => props.active, active => {
   if (active && loaded.value && !local.value.dirty && !editing.value) void load()
 })
@@ -68,7 +76,7 @@ function add() {
   if (local.value.items.length >= 5) return
   local.value.items.push({ id: crypto.randomUUID(), filters: emptyFilters() }); changed()
 }
-function changed() { local.value.dirty = true; notice.value = '' }
+function changed() { local.value.dirty = true; local.value.edited = true; notice.value = '' }
 function cancel() {
   if (snapshot.value) local.value = clone(snapshot.value)
   editing.value = false; error.value = ''; conflict.value = false
