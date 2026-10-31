@@ -45,8 +45,8 @@ def deepseek(monkeypatch):
     monkeypatch.setenv('DEEPSEEK_MODEL', 'contract-model-a')
     monkeypatch.setenv('DEEPSEEK_BASE_URL', f'http://127.0.0.1:{server.server_port}')
 
-    def respond(value, status=200, finish='stop', raw=False, delay=0, dribble=False):
-        responses.append((status, {'choices': [{'finish_reason': finish, 'message': {'content': value if raw else json.dumps(value, ensure_ascii=False)}}]} if status == 200 else value, delay, dribble))
+    def respond(value, status=200, finish='stop', raw=False, delay=0, dribble=False, envelope=False):
+        responses.append((status, {'choices': [{'finish_reason': finish, 'message': {'content': value if raw else json.dumps(value, ensure_ascii=False)}}]} if status == 200 and not envelope else value, delay, dribble))
 
     yield respond, calls
     server.shutdown()
@@ -201,6 +201,22 @@ def test_timeout_and_invalid_json_do_not_save_an_ai_report(client, deepseek, mon
     assert client.get('/api/v1/reports').json() == []
 
 
+@pytest.mark.parametrize('envelope', [None, [], {'choices': [None]}, {'choices': {'0': {}}}, {'choices': [{'finish_reason': 'stop', 'message': None}]}])
+def test_malformed_provider_envelope_preserves_uploaded_source(client, deepseek, envelope):
+    respond, _ = deepseek
+    register(client)
+    respond(envelope, envelope=True)
+    source = '姓名：李明\n真实内容'
+    response = client.post('/api/v1/resumes', files={'file': ('fallback.txt', source.encode(), 'text/plain')})
+    assert response.status_code == 201, response.text
+    resume = response.json()
+    draft = resume['versions'][0]
+    assert draft['ai_status']['code'] == 'invalid_output'
+    assert draft['content']['personal']['name'] == '李明'
+    assert draft['source_text'] == source
+    assert client.get('/api/v1/resumes/' + resume['id'] + '/file').content == source.encode()
+
+
 def test_confirmed_resume_retains_source_offsets_and_manual_protection(client, deepseek):
     respond, _ = deepseek
     register(client)
@@ -243,3 +259,66 @@ def test_historical_annual_salary_is_not_relabelled_as_expected_monthly_salary(c
     respond({'expectations': [{'source': source, 'min_salary': {'value': '6万', 'quote': '6万元'}}]})
     draft = client.post('/api/v1/resumes', files={'file': ('salary.txt', source.encode(), 'text/plain')}).json()['versions'][0]
     assert not any('min_salary' in item for item in draft['suggested_expectations'])
+
+
+@pytest.mark.parametrize('birthday', ['2004-99', '2004-02-30'])
+def test_invalid_calendar_birth_dates_are_left_for_review(client, deepseek, birthday):
+    respond, _ = deepseek
+    register(client)
+    source = '出生年月：' + birthday
+    respond({'personal': {'birth_date': {'value': birthday, 'quote': source}}})
+    draft = client.post('/api/v1/resumes', files={'file': ('dates.txt', source.encode(), 'text/plain')}).json()['versions'][0]
+    assert draft['content']['personal']['birth_date'] == ''
+    assert birthday in draft['content']['other']
+
+
+def test_in_progress_degree_cannot_become_attained_education(client, deepseek):
+    respond, _ = deepseek
+    register(client)
+    source = '教育经历\n某大学 硕士在读\n开始时间：2024-99'
+    respond({'records': [{'section': 'education', 'source': source, 'fields': {
+        'organization': {'value': '某大学', 'quote': '某大学 硕士在读'},
+        'degree': {'value': '硕士', 'quote': '某大学 硕士在读'},
+        'start': {'value': '2024-99', 'quote': '开始时间：2024-99'},
+    }}]})
+    draft = client.post('/api/v1/resumes', files={'file': ('education.txt', source.encode(), 'text/plain')}).json()['versions'][0]
+    assert draft['content']['education'][0]['degree'] != '硕士'
+    assert draft['content']['education'][0]['start'] == ''
+    assert '硕士在读' in draft['content']['other']
+    confirmed = client.patch('/api/v1/resume-versions/' + draft['id'], json={'name': '核对', 'content': draft['content']}).json()
+    assert 'education' not in confirmed['parsed_profile']['fields']
+
+
+def test_parenthesized_degree_status_remains_unattained_after_confirmation(client, deepseek):
+    respond, _ = deepseek
+    register(client)
+    source = '教育经历\n学校：某大学\n学历：硕士（在读）'
+    respond({'records': [{'section': 'education', 'source': source, 'fields': {
+        'organization': {'value': '某大学', 'quote': '学校：某大学'},
+        'degree': {'value': '硕士（在读）', 'quote': '学历：硕士（在读）'},
+    }}]})
+    draft = client.post('/api/v1/resumes', files={'file': ('education.txt', source.encode(), 'text/plain')}).json()['versions'][0]
+    assert draft['content']['education'][0]['degree'] == '硕士（在读）'
+    confirmed = client.patch('/api/v1/resume-versions/' + draft['id'], json={'name': '核对', 'content': draft['content']}).json()
+    assert 'education' not in confirmed['parsed_profile']['fields']
+
+
+def test_intent_cannot_consume_city_from_historical_work_context(client, deepseek):
+    respond, _ = deepseek
+    register(client)
+    source = '求职意向：Java工程师\n工作经历：上海某公司'
+    respond({'expectations': [{'source': source, 'positions': [{'value': 'Java工程师', 'quote': '求职意向：Java工程师'}], 'locations': [{'value': '上海', 'quote': '工作经历：上海某公司'}]}]})
+    draft = client.post('/api/v1/resumes', files={'file': ('intent.txt', source.encode(), 'text/plain')}).json()['versions'][0]
+    assert not any(item.get('locations') for item in draft['suggested_expectations'])
+    assert '上海某公司' in draft['content']['other'] or '上海某公司' in str(draft['content']['work'])
+
+
+def test_records_over_the_section_limit_remain_in_unassigned_content(client, deepseek):
+    respond, _ = deepseek
+    register(client)
+    titles = [f'项目事实{i:03d}' for i in range(51)]
+    source = '项目经历\n' + '\n'.join('项目名称：' + title for title in titles)
+    respond({'records': [{'section': 'projects', 'source': '项目名称：' + title, 'fields': {'title': {'value': title, 'quote': '项目名称：' + title}}} for title in titles]})
+    draft = client.post('/api/v1/resumes', files={'file': ('projects.txt', source.encode(), 'text/plain')}).json()['versions'][0]
+    assert len(draft['content']['projects']) == 50
+    assert titles[-1] in draft['content']['other']

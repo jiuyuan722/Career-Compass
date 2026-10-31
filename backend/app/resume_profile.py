@@ -46,8 +46,11 @@ def parse_profile(text):
         value = None
         if key == 'education':
             degree = re.match(r'(博士|硕士|本科|大专|中专|高中)', raw)
-            primary = re.split(r'[（(]', raw, maxsplit=1)[0]
-            value = degree[1] if degree and not any(word in primary for word in ['在读', '未毕业', '肄业']) else None
+            primary, _, annotation = raw.replace('（', '(').partition('(')
+            annotation_degrees = set(re.findall(r'博士|硕士|本科|大专|中专|高中', annotation))
+            # “本科（在读硕士）” still declares an attained bachelor degree.
+            status_context = primary if degree and annotation_degrees and degree[1] not in annotation_degrees else raw
+            value = degree[1] if degree and not any(word in status_context for word in ['在读', '未毕业', '肄业', '攻读', '在校', '预计', '应届']) else None
         elif key == 'categories':
             value = [code for label, code in [('全职', 'full_time'), ('实习', 'internship')] if label in raw]
         elif key == 'min_salary':

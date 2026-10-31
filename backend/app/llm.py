@@ -104,8 +104,13 @@ def generate(schema, task, context, config=None):
             raise ModelError('rate_limited', '模型服务请求过于频繁，请稍后重试。', 429)
         response.raise_for_status()
         envelope = response.json()
+        if not isinstance(envelope, dict):
+            raise ValueError('Invalid response envelope')
         if config.provider == 'deepseek':
-            choice = envelope['choices'][0]
+            choices = envelope['choices']
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                raise ValueError('Invalid response choices')
+            choice = choices[0]
             if choice.get('finish_reason') != 'stop':
                 raise ModelError('incomplete_output', '模型输出未完整结束，本次结果未保存，请重试。')
             content = choice['message']['content']

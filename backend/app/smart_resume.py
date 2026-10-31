@@ -1,6 +1,7 @@
 """Grounded semantic extraction, retaining unassigned source for user review."""
 import re
 from collections import Counter
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -62,13 +63,49 @@ def grounded(fact, text, region=None):
     return (fact.value.strip(), span) if span else None
 
 
+def valid_date(value, month_required=False, ongoing=False):
+    compact = ''.join(value.split())
+    if ongoing and compact in {'至今', '现在'}:
+        return True
+    compact = compact.replace('年', '-').replace('月', '-').replace('日', '').rstrip('-')
+    match = re.fullmatch(r'((?:19|20)\d{2})(?:[./-](\d{1,2}))?(?:[./-](\d{1,2}))?', compact)
+    if not match or (month_required and not match[2]):
+        return False
+    try:
+        date(int(match[1]), int(match[2] or 1), int(match[3] or 1))
+        return True
+    except ValueError:
+        return False
+
+
+def valid_entry_field(key, value, context):
+    if key in {'start', 'end'}:
+        return valid_date(value, ongoing=key == 'end')
+    if key == 'degree':
+        # A substring citation must not strip a qualification's completion status.
+        qualifiers = ['在读', '未毕业', '肄业', '攻读', '在校', '预计', '应届']
+        if any(word in context and word not in value for word in qualifiers):
+            return False
+        return bool(re.fullmatch(r'(?:博士|硕士|本科|学士|大专|专科|中专|高中)(?:研究生)?(?:[（(]?(?:在读|已毕业|肄业)[）)]?)?', ''.join(value.split())))
+    return True
+
+
+def intent_context(text, span, source):
+    """The cited field must follow intent context, not a later history section."""
+    start = text.index(source)
+    prefix = text[start:span[0]]
+    markers = list(re.finditer(r'期望|意向|求职|希望|目标岗位|工作性质', prefix))
+    history = list(re.finditer(r'(?:^|\n)\s*(?:工作/实习经历|工作经历|实习经历|工作经验|项目经历|项目经验|教育经历|教育背景|岗位要求|任职要求|招聘要求)\s*[:：]?', prefix))
+    return bool(markers and (not history or markers[-1].start() >= history[-1].end()))
+
+
 def normalize_personal(key, value, quote):
     if key == 'email' and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', value):
         return ''
     if key == 'phone':
         if not re.fullmatch(r'\+?[\d\s().-]{6,25}', value) or not 6 <= len(re.sub(r'\D', '', value)) <= 15:
             return ''
-    if key == 'birth_date' and not re.search(r'(19|20)\d{2}\s*[年./-]\s*\d{1,2}', value):
+    if key == 'birth_date' and not valid_date(value, month_required=True):
         return ''
     if key == 'birthplace' and not any(label in quote for label in ['出生地', '籍贯']):
         return ''
@@ -96,6 +133,17 @@ def extract(text, base=None, config=None):
     evidence = dict(base.get('content_evidence', {}))
     spans = {}
     rejected = 0
+    for key, value in content['personal'].items():
+        if value and not normalize_personal(key, value, evidence.get('personal.' + key, '')):
+            content['personal'][key] = ''
+            rejected += 1
+    for section in resume_content.SECTION_TITLES:
+        for entry in content[section]:
+            context = evidence.get(section + '.' + entry['id'], '')
+            for key in ['start', 'end', 'degree']:
+                if entry[key] and not valid_entry_field(key, entry[key], context):
+                    entry[key] = ''
+                    rejected += 1
     for key, fact in output.personal.items():
         found = grounded(fact, text)
         value = normalize_personal(key, found[0], fact.quote) if found else ''
@@ -115,14 +163,14 @@ def extract(text, base=None, config=None):
             rejected += 1
     records = {}
     for record in output.records:
-        if record.source not in text or re.search(r'(?m)^\s*(岗位要求|任职要求|招聘要求)\s*[:：]?\s*$', record.source):
+        if len(records.get(record.section, [])) >= 50 or record.source not in text or re.search(r'(?m)^\s*(岗位要求|任职要求|招聘要求)\s*[:：]?', record.source):
             rejected += 1
             continue
         entry = resume_content.Entry().model_dump()
         allowed = {'start', 'end', 'description'} | ({'organization', 'major', 'degree'} if record.section == 'education' else {'title', 'organization', 'role'})
         for key, fact in record.fields.items():
             found = grounded(fact, text, record.source)
-            if key in allowed and found and len(found[0]) <= 4000:
+            if key in allowed and found and len(found[0]) <= 4000 and valid_entry_field(key, found[0], record.source):
                 entry[key] = found[0]
                 path = record.section + '.' + entry['id'] + '.' + key
                 spans[path] = found[1]
@@ -132,7 +180,7 @@ def extract(text, base=None, config=None):
         if any(value for key, value in entry.items() if key != 'id'):
             records.setdefault(record.section, []).append(entry)
     for section, entries in records.items():
-        content[section] = entries[:50]
+        content[section] = entries
     suggestions, intent_spans = [], []
     for intent in output.expectations:
         if intent.source not in text or not any(word in intent.source for word in ['期望', '意向', '求职', '希望', '目标岗位']):
@@ -143,7 +191,7 @@ def extract(text, base=None, config=None):
             values = []
             for fact in getattr(intent, key):
                 found = grounded(fact, text, intent.source)
-                if not found:
+                if not found or not intent_context(text, found[1], intent.source):
                     rejected += 1
                     continue
                 value = found[0]
@@ -165,7 +213,7 @@ def extract(text, base=None, config=None):
             line = text[start:end if end >= 0 else len(text)]
             period = intent.min_salary.quote if any(word in intent.min_salary.quote for word in ['月薪', '/月', '每月', '元/月']) else line
             monthly = any(word in period for word in ['月薪', '/月', '每月', '元/月']) and not any(word in period for word in ['年薪', '/年', '每年', '历史', '日薪', '时薪', '/天', '/日', '/小时', '每周'])
-            if found and monthly:
+            if found and monthly and intent_context(text, found[1], intent.source):
                 salary = parse_profile('期望月薪：' + found[0])['fields'].get('min_salary')
                 if salary:
                     filters['min_salary'] = salary
