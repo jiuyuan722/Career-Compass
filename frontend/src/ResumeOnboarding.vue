@@ -6,7 +6,8 @@ import SearchMultiSelect from './SearchMultiSelect.vue'
 import StructuredResumeEditor from './StructuredResumeEditor.vue'
 
 const props = defineProps<{ busy: boolean; hasUpload: boolean; resumeDraft: ResumeDraft; active: boolean; expectationConflictRevision?: number }>()
-const emit = defineEmits<{ upload: [file: File]; resumeUpload: []; writtenForm: []; manual: []; saved: [id: string]; complete: []; back: []; 'update:resumeDraft': [draft: ResumeDraft] }>()
+const emit = defineEmits<{ upload: [file: File]; resumeUpload: []; writtenForm: []; manual: []; saved: [id: string]; complete: [sourceVersionId: string]; back: []; 'update:resumeDraft': [draft: ResumeDraft, sourceVersionId: string] }>()
+function updateUploaded(draft: ResumeDraft, sourceVersionId: string) { emit('update:resumeDraft', draft, sourceVersionId) }
 const uploaded = ref<Version | null>(null)
 type FormSnapshot = { draft: ExpectationFilters; existing: JobExpectation | null; uploaded: Version | null }
 const writtenForm = ref<FormSnapshot | null>(null)
@@ -112,7 +113,7 @@ async function proceed() {
       </article>
     </div>
   </section>
-  <StructuredResumeEditor v-else-if="uploaded" :key="uploaded.id" :expectation-conflict-revision="expectationConflictRevision" :version="uploaded" :draft="resumeDraft" :busy="busy" :active="active" @update:draft="emit('update:resumeDraft', $event)" @back="emit('back')" @complete="emit('complete')" @saved="emit('saved', $event)" />
+  <StructuredResumeEditor v-else-if="uploaded" :key="uploaded.id" :expectation-conflict-revision="expectationConflictRevision" :version="uploaded" :draft="resumeDraft" :busy="busy" :active="active" @update:draft="updateUploaded" @back="emit('back')" @complete="emit('complete', $event)" @saved="emit('saved', $event)" />
   <section v-else ref="form" class="card resume-profile" tabindex="-1" aria-label="填写求职期望">
     <div class="resume-profile-heading"><div><h2>填写求职期望</h2><p>按需选择，未选择的项目均为不限。</p></div><button type="button" class="link" :disabled="saving || loading || busy" @click="emit('back')">返回选择</button></div>
     <p v-if="loading" role="status">正在加载选项…</p>

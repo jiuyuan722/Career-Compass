@@ -156,3 +156,38 @@ test('history previews are immutable and editing an older version preserves the 
   await nav.getByRole('button', { name: '我的简历', exact: true }).click()
   await expect(page.getByRole('region', { name: '选择简历创建方式' })).toBeVisible()
 })
+
+test('late upload preference responses cannot overwrite a manual historical editor', async ({ page }) => {
+  expect((await page.request.post('/api/v1/auth/register', { data: { username: `mixed-history-${Date.now()}`, password: 'workflow-test-123' } })).ok()).toBe(true)
+  const text = '手动版本自己的 SQL 正文'
+  const manual = await (await page.request.post('/api/v1/resumes/text', { data: { name: '手动历史', text } })).json()
+  await page.request.patch(`/api/v1/resume-versions/${manual.versions[0].id}`, { data: { name: '手动历史', text } })
+  await page.goto('/')
+  await page.getByRole('button', { name: '上传新简历', exact: true }).click()
+  await page.getByLabel('上传已有简历').setInputFiles({ name: 'upload-A.txt', mimeType: 'text/plain', buffer: Buffer.from('姓名：上传甲\n个人优势\n上传文件独有的正文') })
+  await expect(page.getByRole('region', { name: '核对并补充简历' }).getByRole('button', { name: '立即查看' })).toBeEnabled()
+  let release!: () => void
+  let entered!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const requested = new Promise<void>(resolve => { entered = resolve })
+  await page.route('**/api/v1/job-expectations', async route => {
+    if (route.request().method() === 'GET') { entered(); await pending }
+    await route.continue()
+  })
+  const nav = page.getByRole('navigation', { name: '主导航' })
+  await nav.getByRole('button', { name: '历史记录', exact: true }).click()
+  await nav.getByRole('button', { name: '我的简历', exact: true }).click()
+  await requested
+  await nav.getByRole('button', { name: '历史记录', exact: true }).click()
+  await page.getByRole('button', { name: '查看 手动历史 第 2 版', exact: true }).click()
+  await page.getByRole('dialog', { name: '历史简历预览' }).getByRole('button', { name: '编辑此版本', exact: true }).click()
+  const response = page.waitForResponse(value => value.url().endsWith('/api/v1/job-expectations') && value.request().method() === 'GET')
+  release()
+  await (await response).finished()
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+  await expect(page.getByLabel('简历文本')).toHaveValue(text)
+  await page.getByRole('button', { name: '确认并保存新版本', exact: true }).click()
+  await expect(page.locator('.banner.success')).toContainText('已保存新的确认版本')
+  const saved = (await (await page.request.get('/api/v1/resumes')).json()).find((item: { id: string }) => item.id === manual.id)
+  expect(saved.versions[0].text).toBe(text)
+})

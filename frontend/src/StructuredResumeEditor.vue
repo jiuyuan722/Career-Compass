@@ -6,7 +6,8 @@ import ResumeExpectations from './ResumeExpectations.vue'
 import ExtractionDetails from './ExtractionDetails.vue'
 
 const props = defineProps<{ version: Version; draft: ResumeDraft; busy: boolean; active: boolean; expectationConflictRevision?: number }>()
-const emit = defineEmits<{ 'update:draft': [draft: ResumeDraft]; complete: []; back: []; saved: [id: string] }>()
+const emit = defineEmits<{ 'update:draft': [draft: ResumeDraft, sourceVersionId: string]; complete: [sourceVersionId: string]; back: []; saved: [id: string] }>()
+const sourceVersionId = props.version.id
 const local = ref<ResumeDraft>({ sourceSpans: clone(props.version.source_spans || {}), contentEvidence: clone(props.version.content_evidence || {}), protectedPaths: clone(props.version.protected_paths || []), aiStatus: props.version.ai_status, suggestedExpectations: props.version.suggested_expectations, ...clone(props.draft), content: clone(props.draft.content || props.version.content || emptyContent(props.draft.text)) })
 const content = computed(() => local.value.content!)
 content.value.other = ''
@@ -21,7 +22,7 @@ const personalLabels: Record<keyof ResumePersonal, string> = { name: '姓名', g
 const standardSections: ResumeSection[] = ['work', 'projects', 'education']
 const customSections: ResumeSection[] = ['certificates', 'organizations', 'volunteering', 'skills']
 const visibleSections = computed(() => [...standardSections, ...customSections.filter(key => content.value[key].length || editing.value === key)])
-watch(local, value => emit('update:draft', clone(value)), { deep: true, immediate: true })
+watch(local, value => emit('update:draft', clone(value), sourceVersionId), { deep: true, immediate: true })
 function edit(key: 'advantages' | ResumeSection, add = false) {
   if (editing.value) { error.value = '请先完成或取消正在编辑的区块。'; return }
   error.value = ''; before.value = clone(content.value[key]); beforeProtected.value = (local.value.protectedPaths || []).filter(path => path === key || path.startsWith(key + '.')); editing.value = key
@@ -36,8 +37,8 @@ async function submit() {
   error.value = ''
   if (!expectationsReady.value) { error.value = '请先等待求职期望加载或同步完成。'; return }
   await nextTick()
-  emit('update:draft', clone(local.value))
-  emit('complete')
+  emit('update:draft', clone(local.value), sourceVersionId)
+  emit('complete', sourceVersionId)
 }
 const birthMonth = computed({ get: () => { const value = content.value.personal.birth_date.match(/((?:19|20)\d{2})[年./-](\d{1,2})/); return value ? `${value[1]}-${value[2]!.padStart(2, '0')}` : '' }, set: value => { content.value.personal.birth_date = value; touch('personal.birth_date') } })
 const fields = (key: ResumeSection) => {

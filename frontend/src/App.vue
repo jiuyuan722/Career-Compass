@@ -60,6 +60,9 @@ function rememberResumeDraft() {
   else if (resumeScreen.value === 'manual' || resumeScreen.value === 'edit') writtenDraft.value = snapshot
 }
 function updateResumeDraft(draft: ResumeDraft) { resumeDraft.value = draft; rememberResumeDraft() }
+function updateUploadedDraft(draft: ResumeDraft, sourceVersionId: string) {
+  if (sourceVersionId === editorVersionId.value && resumeScreen.value === 'supplement') updateResumeDraft(draft)
+}
 type ResumeScreen = 'default' | 'entry' | 'preferences' | 'manual' | 'edit' | 'supplement'
 const resumeScreen = ref<ResumeScreen>('default')
 const resumeTrail = ref<ResumeScreen[]>([])
@@ -200,7 +203,9 @@ function manualResume() {
   resumeDraft.value = cached ? { ...cached.draft } : { name: '我的简历', text: '' }
   showResume('manual'); section.value = 'resume'
 }
-function finishUploadedResume() { return run(async () => {
+function finishUploadedResume(sourceVersionId: string) {
+  if (sourceVersionId !== editorVersionId.value || resumeScreen.value !== 'supplement' || section.value !== 'resume') return
+  return run(async () => {
   if (!editorVersion.value) throw new Error('请先补充简历内容，再查看岗位推荐。')
   const targetId = editorVersion.value.id
   const current = clone(resumeDraft.value)
@@ -366,7 +371,7 @@ onMounted(async () => {
     <main class="main">
       <div v-if="!user.is_admin" v-show="section === 'resume'">
         <div class="resume-workspace">
-          <ResumeOnboarding ref="onboarding" :expectation-conflict-revision="expectationConflictRevision" v-show="resumeScreen === 'entry' || resumeScreen === 'preferences' || resumeScreen === 'supplement' || (resumeScreen === 'default' && !resumes.length)" :active="section === 'resume'" :busy="busy" :has-upload="hasUploadedResume" :resume-draft="resumeDraft" @update:resume-draft="updateResumeDraft" @upload="uploadFile" @resume-upload="continueUploadedResume" @written-form="openWrittenPreferences" @manual="manualResume" @saved="expectationSaved" @back="backResume" @complete="finishUploadedResume" />
+          <ResumeOnboarding ref="onboarding" :expectation-conflict-revision="expectationConflictRevision" v-show="resumeScreen === 'entry' || resumeScreen === 'preferences' || resumeScreen === 'supplement' || (resumeScreen === 'default' && !resumes.length)" :active="section === 'resume' && resumeScreen === 'supplement'" :busy="busy" :has-upload="hasUploadedResume" :resume-draft="resumeDraft" @update:resume-draft="updateUploadedDraft" @upload="uploadFile" @resume-upload="continueUploadedResume" @written-form="openWrittenPreferences" @manual="manualResume" @saved="expectationSaved" @back="backResume" @complete="finishUploadedResume" />
           <ResumeDocument v-if="resumeScreen === 'manual' || resumeScreen === 'edit' || (resumeScreen === 'default' && resumes.length)"
             :editing="resumeScreen === 'manual' || resumeScreen === 'edit'" :manual="resumeScreen === 'manual'" :busy="busy" :version="editorVersion" :draft="resumeDraft"
             @update:draft="updateResumeDraft" @back="backResume" @new="newResume" @save="saveResume" />
