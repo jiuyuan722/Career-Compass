@@ -123,11 +123,82 @@ def normalized_role(value):
     return next(iter(matches)) if len(matches) == 1 else value
 
 
+PROJECT_BOUNDARIES = {*resume_content.SECTIONS, '个人信息', '基本信息', '求职意向', '荣誉奖励', '获奖经历'}
+
+
+def restore_project_descriptions(entries, base, text, evidence, spans):
+    """Keep a literal baseline description only when its project title is unambiguous."""
+    if any(not entry['title'] for entry in entries):
+        return
+    baseline_spans = base.get('source_spans', {})
+    for source_entry in base['content']['projects']:
+        source_prefix = 'projects.' + source_entry['id'] + '.'
+        title_span = baseline_spans.get(source_prefix + 'title')
+        description_span = baseline_spans.get(source_prefix + 'description')
+        if not title_span or not description_span or description_span[1] - description_span[0] > 4000:
+            continue
+        matches = []
+        for entry in entries:
+            model_title = spans.get('projects.' + entry['id'] + '.title')
+            if model_title and title_span[0] <= model_title[0] < model_title[1] <= title_span[1]:
+                matches.append(entry)
+        if len(matches) != 1 or matches[0]['description']:
+            continue
+        description = text[description_span[0]:description_span[1]]
+        if any(line.strip().rstrip(':：') in PROJECT_BOUNDARIES for line in description.splitlines()):
+            continue
+        other_titles = [spans.get('projects.' + row['id'] + '.title') for row in entries if row is not matches[0]]
+        if any(span and description_span[0] <= span[0] < description_span[1] for span in other_titles):
+            continue
+        entry = matches[0]
+        path = 'projects.' + entry['id'] + '.description'
+        entry['description'] = description
+        spans[path] = description_span
+        evidence[path] = description
+
+
+def group_project_fragments(entries, sources, text, evidence, spans):
+    """Attach adjacent description-only fragments using their literal source positions."""
+    def field_spans(entry):
+        prefix = 'projects.' + entry['id'] + '.'
+        return [span for path, span in spans.items() if path.startswith(prefix)]
+
+    grouped = []
+    current = None
+    for entry in sorted(entries, key=lambda row: min(span[0] for span in field_spans(row))):
+        prefix = 'projects.' + entry['id'] + '.'
+        fragment = spans.get(prefix + 'description')
+        description_only = fragment and not any(value for key, value in entry.items() if key not in {'id', 'description'})
+        if current and description_only:
+            source_start, source_end = sources[entry['id']]
+            unique_source = text.count(text[source_start:source_end]) == 1
+            current_prefix = 'projects.' + current['id'] + '.'
+            previous_end = max(span[1] for span in field_spans(current))
+            gap = text[previous_end:fragment[0]]
+            boundary = resume_content.DATE_RANGE.search(gap) or any(line.strip().rstrip(':：') in PROJECT_BOUNDARIES for line in gap.splitlines())
+            adjacent = not gap.strip(' \t\r\n•●■▪◦·-–—\uf0b7')
+            old_span = spans.get(current_prefix + 'description', fragment)
+            merged_span = (min(old_span[0], fragment[0]), max(old_span[1], fragment[1]))
+            if unique_source and not boundary and adjacent and merged_span[1] - merged_span[0] <= 4000:
+                current['description'] = text[merged_span[0]:merged_span[1]]
+                spans[current_prefix + 'description'] = merged_span
+                evidence[current_prefix + 'description'] = current['description']
+                for mapping in (spans, evidence):
+                    for path in list(mapping):
+                        if path.startswith(prefix):
+                            del mapping[path]
+                continue
+        grouped.append(entry)
+        current = entry if entry['title'] else None
+    return grouped
+
+
 def extract(text, base=None, config=None):
     base = base or documents.structure(text)
     config = config or llm.resolve()
     output = llm.generate(Extraction, '任务：简历字段抽取。每个value必须来自quote原文（只允许清理空白），quote必须连续原文。'
                           '经历按原文对应分组，source为该条完整连续来源，不混合不同经历。缺失字段省略；不推算年龄、身份、意愿，不编造个人优势。'
+                          '每个项目只返回一条projects记录，项目下的多段描述和项目符号合并到同一description，不把每个描述段落拆成独立记录。'
                           '求职意向仅提取明确期望，不用历史工作地或历史职位代替。只提取原始薪资表述，不换算金额。', {'resume': text}, config)
     content = resume_content.ResumeContent.model_validate(base['content']).model_dump()
     evidence = dict(base.get('content_evidence', {}))
@@ -161,7 +232,7 @@ def extract(text, base=None, config=None):
             spans['advantages'] = found[1]
         else:
             rejected += 1
-    records = {}
+    records, project_sources = {}, {}
     for record in output.records:
         if len(records.get(record.section, [])) >= 50 or record.source not in text or re.search(r'(?m)^\s*(岗位要求|任职要求|招聘要求)\s*[:：]?', record.source):
             rejected += 1
@@ -179,7 +250,13 @@ def extract(text, base=None, config=None):
                 rejected += 1
         if any(value for key, value in entry.items() if key != 'id'):
             records.setdefault(record.section, []).append(entry)
+            if record.section == 'projects':
+                start = text.index(record.source)
+                project_sources[entry['id']] = (start, start + len(record.source))
     for section, entries in records.items():
+        if section == 'projects':
+            entries = group_project_fragments(entries, project_sources, text, evidence, spans)
+            restore_project_descriptions(entries, base, text, evidence, spans)
         content[section] = entries
     suggestions, intent_spans = [], []
     for intent in output.expectations:
