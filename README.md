@@ -109,7 +109,7 @@ $env:DOC_CONVERSION_TIMEOUT_SECONDS = '45'
 
 也会自动查找 PATH、标准安装路径和项目 `.scratch/libreoffice/runtime/LibreOffice/program/soffice.com`。本机任务中准备的运行文件位于被忽略的 `.scratch/libreoffice/`，新机器需自行安装或配置转换器。Dockerfile 安装 LibreOffice Writer 与中文字体，容器不需要 Microsoft Word。
 
-每次转换使用独立临时目录与禁止宏的用户配置；有总超时和输出大小限制，结束后清理自有进程及临时文件。原始 DOC 仍保留供下载。转换器缺失、加密、损坏或超时时明确报错，其他格式可继续使用。DOCX 沿用正文／表格提取，未增加其内嵌图片 OCR。就业材料的接受格式保持原状。
+每次转换使用独立临时目录与禁止宏的用户配置；有总超时和输出大小限制，结束后清理自有进程及临时文件。原始 DOC 仍保留供下载。转换器缺失、加密、损坏或超时时明确报错，其他格式可继续使用。DOCX 支持正文、表格及现代／旧式文本框，兼容分支只读取一份，保留段落与换行；未增加其内嵌图片 OCR。就业材料的接受格式保持原状。
 
 `POST /api/v1/resume-versions/{version_id}/complete` 是上传分区页的统一保存接口：提交 `request_id`、`resume`（现有确认字段）和 `expectations`（现有集合草稿结构），返回 `version` 与 `expectations`。同一账号的相同请求标识及内容可重放；不同内容复用标识、期望并发更新均返回 409。整个操作使用单一数据库事务，不调用 OCR 或模型；新版本只采用可见结构化字段。
 
