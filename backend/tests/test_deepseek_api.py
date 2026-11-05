@@ -199,6 +199,112 @@ def test_empty_model_extraction_reports_failure_but_keeps_basic_fields(client, d
     assert '重试' not in draft['ai_status']['message']
 
 
+def test_project_description_fragments_stay_with_their_source_project(client, deepseek):
+    respond, _ = deepseek
+    register(client)
+    first = '图像分类项目'
+    second = '目标检测项目'
+    paragraphs = ['清洗训练数据。', '引入注意力机制。', '验证分类结果。', '训练检测模型。', '整理检测数据集。', '完成模型评估。']
+    first_header = '2025.06—2025.09\n' + first
+    second_header = '2025.10—2026.05\n' + second
+    source = '项目经历\n' + first_header + '\n' + '\n'.join(paragraphs[:3]) + '\n' + second_header + '\n' + '\n'.join(paragraphs[3:])
+    def header(title, start, end, quote):
+        return {'section': 'projects', 'source': quote, 'fields': {
+            key: {'value': value, 'quote': quote} for key, value in {'title': title, 'start': start, 'end': end}.items()
+        }}
+    def fragment(value):
+        return {'section': 'projects', 'source': value, 'fields': {'description': {'value': value, 'quote': value}}}
+    respond({'records': [header(first, '2025.06', '2025.09', first_header),
+                         *map(fragment, paragraphs[:3]), header(second, '2025.10', '2026.05', second_header),
+                         *map(fragment, paragraphs[3:])]})
+    response = client.post('/api/v1/resumes', files={'file': ('projects.txt', source.encode(), 'text/plain')})
+    assert response.status_code == 201, response.text
+    draft = response.json()['versions'][0]
+    projects = draft['content']['projects']
+    assert [entry['title'] for entry in projects] == [first, second]
+    assert [entry['description'] for entry in projects] == ['\n'.join(paragraphs[:3]), '\n'.join(paragraphs[3:])]
+    for entry in projects:
+        path = 'projects.' + entry['id'] + '.description'
+        start, end = draft['source_spans'][path]
+        assert source[start:end] == entry['description']
+    assert draft['ai_status']['status'] == 'success'
+
+
+@pytest.mark.parametrize('boundary', ['教育经历', '2024.01—2024.12\n另一项目', '无法归属的新标题'])
+def test_project_fragments_do_not_cross_unrelated_source_blocks(client, deepseek, boundary):
+    respond, _ = deepseek
+    register(client)
+    source = '项目经历\n项目名称：系统项目\n首段描述\n' + boundary + '\n其他说明'
+    respond({'records': [
+        {'section': 'projects', 'source': '项目名称：系统项目', 'fields': {'title': {'value': '系统项目', 'quote': '项目名称：系统项目'}}},
+        *[{'section': 'projects', 'source': value, 'fields': {'description': {'value': value, 'quote': value}}} for value in ['首段描述', '其他说明']],
+    ]})
+    response = client.post('/api/v1/resumes', files={'file': ('boundary.txt', source.encode(), 'text/plain')})
+    assert response.status_code == 201, response.text
+    projects = response.json()['versions'][0]['content']['projects']
+    assert len(projects) == 2
+    assert projects[0]['description'] == '首段描述'
+    assert projects[1]['description'] == '其他说明'
+
+
+def test_ambiguous_repeated_project_fragments_are_not_assigned_to_the_first_project(client, deepseek):
+    respond, _ = deepseek
+    register(client)
+    source = '项目经历\n项目名称：第一项目\n负责测试\n项目名称：第二项目\n负责测试'
+    records = []
+    for title in ['第一项目', '第二项目']:
+        quote = '项目名称：' + title
+        records.extend([
+            {'section': 'projects', 'source': quote, 'fields': {'title': {'value': title, 'quote': quote}}},
+            {'section': 'projects', 'source': '负责测试', 'fields': {'description': {'value': '负责测试', 'quote': '负责测试'}}},
+        ])
+    respond({'records': records})
+    response = client.post('/api/v1/resumes', files={'file': ('ambiguous.txt', source.encode(), 'text/plain')})
+    assert response.status_code == 201, response.text
+    projects = response.json()['versions'][0]['content']['projects']
+    assert len(projects) == 4
+    assert all(not row['description'] for row in projects if row['title'])
+
+
+@pytest.mark.parametrize('kind', ['txt', 'docx'])
+def test_project_headers_keep_source_descriptions_when_model_quotes_drop_bullets(client, deepseek, kind):
+    import io
+    from docx import Document
+    respond, _ = deepseek
+    register(client)
+    blocks = [
+        '2025.06—2025.09\n图像分类项目\n▪ 数据清洗。\n▪ 模型训练。',
+        '2025.10—2026.05\n目标检测项目\n▪ 图像标注。\n▪ 模型评估。',
+    ]
+    source = '项目经历\n' + '\n'.join(blocks)
+    records = []
+    for block, title in zip(blocks, ['图像分类项目', '目标检测项目']):
+        description = '\n'.join(block.splitlines()[2:])
+        invalid_quote = description.replace('▪ ', '')
+        records.append({'section': 'projects', 'source': block, 'fields': {
+            'title': {'value': title, 'quote': title},
+            'description': {'value': invalid_quote, 'quote': invalid_quote},
+        }})
+    respond({'records': records})
+    data, mime = source.encode(), 'text/plain'
+    if kind == 'docx':
+        document = Document()
+        for line in source.splitlines():
+            document.add_paragraph(line)
+        stream = io.BytesIO(); document.save(stream)
+        data, mime = stream.getvalue(), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    response = client.post('/api/v1/resumes', files={'file': ('source.' + kind, data, mime)})
+    assert response.status_code == 201, response.text
+    draft = response.json()['versions'][0]
+    assert [row['description'] for row in draft['content']['projects']] == [
+        '▪ 数据清洗。\n▪ 模型训练。', '▪ 图像标注。\n▪ 模型评估。',
+    ]
+    for row in draft['content']['projects']:
+        a, b = draft['source_spans']['projects.' + row['id'] + '.description']
+        assert draft['source_text'][a:b] == row['description']
+    assert draft['ai_status']['status'] == 'partial'
+
+
 def test_retry_extracts_owned_source_without_persisting_a_version_or_preferences(client, deepseek):
     respond, calls = deepseek
     register(client)

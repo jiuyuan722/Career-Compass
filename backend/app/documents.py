@@ -41,6 +41,38 @@ def check_upload(filename, mime, data, allow_doc=False):
             raise HTTPException(415, '文件内容与 DOCX 格式不一致')
     return suffix
 
+
+def docx_text(data):
+    word = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+    compatibility = '{http://schemas.openxmlformats.org/markup-compatibility/2006}'
+
+    def read(node):
+        if node.tag in {word + 'pPr', word + 'rPr'}:
+            return ''
+        if node.tag == compatibility + 'AlternateContent':
+            # Modern shapes and their VML fallback represent the same content.
+            branches = node.findall(compatibility + 'Choice') + node.findall(compatibility + 'Fallback')
+            for branch in branches:
+                text = read(branch)
+                if text.strip():
+                    return text
+            return ''
+        if node.tag == word + 't':
+            return node.text or ''
+        if node.tag == word + 'tab':
+            return '\t'
+        if node.tag in {word + 'br', word + 'cr'}:
+            return '\n'
+        text = ''.join(read(child) for child in node)
+        if node.tag == word + 'p':
+            return text + '\n'
+        if node.tag == word + 'txbxContent':
+            return '\n' + text
+        return text
+
+    return read(Document(io.BytesIO(data)).element.body).strip()
+
+
 def extract_detail(data, suffix):
     pages = []
     def failed(message):
@@ -78,8 +110,7 @@ def extract_detail(data, suffix):
             text = result['text']
             pages.append({'page': 1, 'method': 'ocr', 'lines': result['lines']})
         elif suffix == '.docx':
-            doc = Document(io.BytesIO(data))
-            text = '\n'.join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for r in t.rows for c in r.cells])
+            text = docx_text(data)
         else:
             text = data.decode('utf-8-sig')
         if not text.strip():
