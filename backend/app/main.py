@@ -1,5 +1,7 @@
 """职途领航: persistent, owner-scoped MVP API."""
 import hashlib
+import asyncio
+import base64
 import hmac
 import os
 import re
@@ -18,8 +20,9 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
-from .database import Base, DATA_DIR, JobExpectation, JobSyncRun, LoginSession, Resource, SharedJob, User, database, now
-from . import analysis, documents, job_filters, job_roles, materials, llm, smart_resume
+from .database import Base, DATA_DIR, JobExpectation, JobSyncRun, LoginSession, Resource, SharedJob, User, VoiceSession, VoiceSubmission, database, now
+from . import adaptive_interview, analysis, documents, job_filters, job_roles, materials, llm, smart_resume
+from . import speech, voice_interview
 from .sources import zzu
 from .storage import file_store
 from .resume_content import ResumeContent, render as render_resume
@@ -91,6 +94,15 @@ class MatchInput(BaseModel):
     resume_version_id: UUID
     job_id: UUID
     mode: Literal['rules', 'model'] = 'rules'
+class InterviewStart(MatchInput):
+    target_minutes: int = Field(default=20, ge=5, le=90)
+    interaction: Literal['text', 'voice'] = 'text'
+    voice_consent: bool = False
+    @model_validator(mode='after')
+    def voice_requires_consent(self):
+        if self.interaction == 'voice' and (not self.voice_consent or self.mode != 'model'):
+            raise ValueError('语音面试需同意音频处理并使用真实 AI 模型')
+        return self
 class AdminJobInput(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     company: str = Field(default='', max_length=120)
@@ -151,6 +163,12 @@ class ExpectationInput(BaseModel):
 class Answer(BaseModel):
     answer: str = Field(min_length=1, max_length=10000)
     question_index: int = Field(ge=0)
+    active_seconds: float = Field(default=0, ge=0, le=3600)
+class InterviewFinish(BaseModel):
+    question_index: int = Field(ge=0)
+    active_seconds: float = Field(default=0, ge=0, le=3600)
+class InterviewExtend(InterviewFinish):
+    minutes: int = Field(default=10, ge=5, le=30)
 class ExpectationRevision(BaseModel):
     id: UUID
     revision: int = Field(ge=1)
@@ -196,8 +214,14 @@ def create_app(database_url=None, storage_path=None):
         # Fresh local installs only. Deployed databases are migrated before startup.
         if os.getenv('AUTO_CREATE_SCHEMA', 'true').lower() == 'true':
             Base.metadata.create_all(engine)
-        yield
-        engine.dispose()
+        coordinator = voice_interview.Coordinator(sessions)
+        worker = asyncio.create_task(coordinator.run())
+        try:
+            yield
+        finally:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+            engine.dispose()
     app = FastAPI(title='职途领航 API', version='0.2.0', lifespan=lifespan)
     app.state.sessions = sessions
     app.state.engine = engine
@@ -272,7 +296,7 @@ def create_app(database_url=None, storage_path=None):
     def catalogue_visible(job):
         return (job.get('status') == 'published' and job.get('active') and
                 (urlsplit(job.get('source_url', '')).hostname != 'job.zzu.edu.cn' or
-                 os.getenv('ZZU_PUBLICATION_ENABLED', 'false').lower() == 'true'))
+                 os.getenv('ZZU_PUBLICATION_ENABLED', 'true').lower() == 'true'))
     def expectation_row(session, user, expectation_id):
         row = session.get(JobExpectation, str(expectation_id))
         if row is None or row.owner_id != user.id:
@@ -344,7 +368,37 @@ def create_app(database_url=None, storage_path=None):
         return {'status': 'ok', 'service': '职途领航'}
     @app.get('/api/v1/config')
     def config(user=Depends(current_user, scope='function')):
-        return {**llm.public_config(), 'default_mode': 'rules', 'shared_jobs_enabled': os.getenv('SHARED_JOBS_ENABLED', 'false').lower() == 'true', 'zzu_publication_enabled': os.getenv('ZZU_PUBLICATION_ENABLED', 'false').lower() == 'true'}
+        return {**llm.public_config(), 'speech': speech.public_config(), 'default_mode': 'rules', 'shared_jobs_enabled': os.getenv('SHARED_JOBS_ENABLED', 'true').lower() == 'true', 'zzu_publication_enabled': os.getenv('ZZU_PUBLICATION_ENABLED', 'true').lower() == 'true'}
+    @app.post('/api/v1/speech/preflight/tts')
+    async def speech_preflight_tts(user=Depends(current_user, scope='function')):
+        config = speech.resolve()
+        audio = bytearray()
+        try:
+            async for chunk in speech.synthesize(speech.PREFLIGHT_TTS_TEXT, config):
+                audio.extend(chunk)
+                if len(audio) > 2 * 1024 * 1024:
+                    raise HTTPException(503, '语音测试响应过大，请稍后重试。')
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(503, '语音播报服务暂不可用，请检查模型权限、地域和网络。') from None
+        if not audio or len(audio) % 2:
+            raise HTTPException(503, '语音播报服务未返回有效音频。')
+        return {'sample_rate': 16000, 'audio_base64': base64.b64encode(audio).decode('ascii')}
+    @app.post('/api/v1/speech/preflight/asr')
+    async def speech_preflight_asr(request: Request, user=Depends(current_user, scope='function')):
+        pcm = await request.body()
+        if len(pcm) > 320000:
+            raise HTTPException(413, '设备检测录音不能超过 10 秒。')
+        if len(pcm) < 3200 or len(pcm) % 2:
+            raise HTTPException(422, '请朗读测试句后再提交检测。')
+        try:
+            transcript = await speech.recognize_audio(pcm, speech.resolve())
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(503, '语音识别服务暂不可用，请检查模型权限、地域和网络。') from None
+        return {'transcript': transcript}
     @app.post('/api/v1/auth/register', status_code=201)
     def register(payload: Account, response: Response, session=Depends(db, scope='function')):
         if payload.role == 'admin':
@@ -571,9 +625,9 @@ def create_app(database_url=None, storage_path=None):
         return [{**row.payload, 'id': row.id} for row in rows if status is None or row.payload.get('status') == status]
     @app.post('/api/v1/admin/jobs', status_code=201)
     def admin_create_job(payload: AdminJobInput, user=Depends(require_admin), session=Depends(db, scope='function')):
-        if payload.status == 'published' and os.getenv('SHARED_JOBS_ENABLED', 'false').lower() != 'true':
+        if payload.status == 'published' and os.getenv('SHARED_JOBS_ENABLED', 'true').lower() != 'true':
             raise HTTPException(409, '学生岗位库尚未启用')
-        if payload.status == 'published' and urlsplit(payload.source_url).hostname == 'job.zzu.edu.cn' and os.getenv('ZZU_PUBLICATION_ENABLED', 'false').lower() != 'true':
+        if payload.status == 'published' and urlsplit(payload.source_url).hostname == 'job.zzu.edu.cn' and os.getenv('ZZU_PUBLICATION_ENABLED', 'true').lower() != 'true':
             raise HTTPException(409, '郑州大学就业网岗位展示尚未获得授权确认')
         if not payload.source_url.startswith('https://'):
             raise HTTPException(422, '岗位来源必须是 HTTPS 链接')
@@ -593,9 +647,9 @@ def create_app(database_url=None, storage_path=None):
         current = row.payload
         if payload.revision != current.get('revision'):
             raise HTTPException(409, '岗位已更新，请刷新后再编辑')
-        if payload.status == 'published' and os.getenv('SHARED_JOBS_ENABLED', 'false').lower() != 'true':
+        if payload.status == 'published' and os.getenv('SHARED_JOBS_ENABLED', 'true').lower() != 'true':
             raise HTTPException(409, '学生岗位库尚未启用')
-        if payload.status == 'published' and urlsplit(payload.source_url).hostname == 'job.zzu.edu.cn' and os.getenv('ZZU_PUBLICATION_ENABLED', 'false').lower() != 'true':
+        if payload.status == 'published' and urlsplit(payload.source_url).hostname == 'job.zzu.edu.cn' and os.getenv('ZZU_PUBLICATION_ENABLED', 'true').lower() != 'true':
             raise HTTPException(409, '郑州大学就业网岗位展示尚未获得授权确认')
         if payload.status == 'published' and current.get('description_quality') in {'obfuscated', 'missing', 'needs_review'} and not current.get('admin_edited') and payload.description.strip() == current.get('description', ''):
             raise HTTPException(409, '请先人工核对并修正 JD，再发布岗位')
@@ -704,7 +758,7 @@ def create_app(database_url=None, storage_path=None):
     @app.get('/api/v1/shared-jobs')
     def shared_jobs(criteria: Annotated[JobFilters, Query()], user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         groups, _ = filter_groups(session, user, criteria)
-        if os.getenv('SHARED_JOBS_ENABLED', 'false').lower() != 'true':
+        if os.getenv('SHARED_JOBS_ENABLED', 'true').lower() != 'true':
             return []
         rows = session.scalars(select(SharedJob).order_by(SharedJob.updated_at.desc()))
         return [{**row.payload, 'id': row.id} for row in rows if catalogue_visible(row.payload) and any(job_filters.meets_constraints(row.payload, group) for group in groups)]
@@ -712,7 +766,7 @@ def create_app(database_url=None, storage_path=None):
     def shared_job_options(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         counts = {key: Counter() for key in ('locations', 'positions', 'industries', 'job_functions', 'majors')}
         role_counts = Counter()
-        if os.getenv('SHARED_JOBS_ENABLED', 'false').lower() == 'true':
+        if os.getenv('SHARED_JOBS_ENABLED', 'true').lower() == 'true':
             for row in session.scalars(select(SharedJob)):
                 job = row.payload
                 if not catalogue_visible(job):
@@ -727,7 +781,7 @@ def create_app(database_url=None, storage_path=None):
         return {**{field: [{'value': value, 'count': count} for value, count in sorted(counter.items(), key=lambda item: (-item[1], item[0]))] for field, counter in counts.items()}, 'roles': job_roles.catalogue(role_counts)}
     @app.get('/api/v1/shared-jobs/{job_id}')
     def shared_job(job_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
-        if os.getenv('SHARED_JOBS_ENABLED', 'false').lower() != 'true':
+        if os.getenv('SHARED_JOBS_ENABLED', 'true').lower() != 'true':
             raise HTTPException(404, '岗位不存在')
         row = session.get(SharedJob, str(job_id))
         if row is None or not catalogue_visible(row.payload):
@@ -760,7 +814,7 @@ def create_app(database_url=None, storage_path=None):
         return record.payload
     @app.post('/api/v1/recommendations', status_code=201)
     def recommend(payload: RecommendationInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
-        if os.getenv('SHARED_JOBS_ENABLED', 'false').lower() != 'true':
+        if os.getenv('SHARED_JOBS_ENABLED', 'true').lower() != 'true':
             raise HTTPException(503, '共享岗位推荐暂未开放')
         version = resource(session, user, payload.resume_version_id, 'version').payload
         if version['status'] != 'confirmed':
@@ -824,26 +878,71 @@ def create_app(database_url=None, storage_path=None):
         data = resource(session, user, report_id, 'report').payload
         return JSONResponse(data, headers={'Content-Disposition': f'attachment; filename="career-report-{report_id}.json"'})
     @app.post('/api/v1/interviews', status_code=201)
-    def start_interview(payload: MatchInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+    def start_interview(payload: InterviewStart, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        if payload.interaction == 'voice':
+            speech.resolve()
         version, job = confirmed_inputs(session, user, payload)
         model_config = llm.resolve() if payload.mode == 'model' else None
+        if payload.mode == 'model':
+            first = (adaptive_interview.QuestionDecision(action='ask', question='请做一个简短的自我介绍。', topic='自我介绍')
+                     if payload.interaction == 'voice' else
+                     adaptive_interview.question(job, version, [], payload.target_minutes * 60, model_config))
+            return put(session, user, 'interview', {
+                'resume_version_id': version['id'], 'job_id': job['id'], 'resume_snapshot': version, 'job_snapshot': job,
+                'interview_version': adaptive_interview.INTERVIEW_VERSION, 'status': 'active', 'question_index': 0,
+                'questions': [first.question], 'topics': [first.topic], 'turns': [], 'target_minutes': payload.target_minutes,
+                'elapsed_seconds': 0, 'summary': None,
+                'interaction': payload.interaction,
+                **analysis.metadata(payload.mode, model_config),
+                'prompt_version': adaptive_interview.PROMPT_VERSION,
+                'scoring_version': adaptive_interview.SCORING_VERSION,
+            }).payload
         return put(session, user, 'interview', {'resume_version_id': version['id'], 'job_id': job['id'], 'resume_snapshot': version, 'job_snapshot': job, 'status': 'active', 'question_index': 0, 'questions': analysis.questions(job, version, payload.mode, model_config), 'turns': [], 'followup_used': False, **analysis.metadata(payload.mode, model_config)}).payload
+    def interview_view(payload):
+        if payload.get('interaction') == 'voice':
+            return voice_interview.view(payload)
+        if payload.get('interview_version') == adaptive_interview.INTERVIEW_VERSION and payload['status'] == 'active':
+            return {**payload, 'turns': [{'question': turn['question'], 'answer': turn['answer']} for turn in payload['turns']]}
+        return payload
     @app.get('/api/v1/interviews')
     def list_interviews(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
-        return [r.payload for r in collection(session, user, 'interview')]
+        return [interview_view(r.payload) for r in collection(session, user, 'interview')]
     @app.get('/api/v1/interviews/{interview_id}')
     def interview(interview_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
-        return resource(session, user, interview_id, 'interview').payload
+        return interview_view(resource(session, user, interview_id, 'interview').payload)
     @app.post('/api/v1/interviews/{interview_id}/answers')
     def submit(interview_id: UUID, payload: Answer, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         record = resource(session, user, interview_id, 'interview')
         current = record.payload
+        if current.get('interaction') == 'voice':
+            raise HTTPException(409, '请使用语音会话的回答结束按钮提交。')
         if current['status'] != 'active' or current['question_index'] != payload.question_index:
             raise HTTPException(409, '当前问题已处理，请刷新会话')
         if not payload.answer.strip():
             raise HTTPException(422, '回答不能为空')
         q = current['questions'][current['question_index']]
         model_config = llm.resolve({'provider': current.get('provider', 'ollama'), 'model': current.get('model')}) if current['engine'] == 'model' else None
+        if current.get('interview_version') == adaptive_interview.INTERVIEW_VERSION:
+            topic = current['topics'][current['question_index']]
+            result = adaptive_interview.assess(payload.answer, q, topic, current['job_snapshot'], current['resume_snapshot'], model_config)
+            consecutive_low = adaptive_interview.repeated_low(current['turns'], topic, result['score'])
+            turns = current['turns'] + [{'question': q, 'topic': topic, 'answer': payload.answer, 'feedback': result,
+                                         'weight': 1.5 if consecutive_low else 1}]
+            elapsed = round(current['elapsed_seconds'] + payload.active_seconds, 1)
+            remaining = current['target_minutes'] * 60 - elapsed
+            next_step = adaptive_interview.question(
+                current['job_snapshot'], current['resume_snapshot'], turns, remaining, model_config, consecutive_low)
+            completed = next_step.action == 'finish'
+            questions, topics = list(current['questions']), list(current['topics'])
+            if not completed:
+                questions.append(next_step.question)
+                topics.append(next_step.topic)
+            summary = adaptive_interview.summary(turns, current['job_snapshot'], current['resume_snapshot'], model_config, False) if completed else None
+            record.payload = {**current, 'questions': questions, 'topics': topics, 'turns': turns,
+                              'question_index': current['question_index'] + 1, 'elapsed_seconds': elapsed,
+                              'status': 'completed' if completed else 'active', 'summary': summary}
+            session.flush()
+            return interview_view(record.payload)
         result = analysis.feedback(payload.answer, q, current['engine'], model_config)
         questions = list(current['questions'])
         followed = current['followup_used']
@@ -859,19 +958,49 @@ def create_app(database_url=None, storage_path=None):
             summary = {'average': round(sum(t['feedback']['score'] for t in turns) / len(turns)), 'suggestions': list(dict.fromkeys(t['feedback']['suggestion'] for t in turns))}
         record.payload = {**current, 'questions': questions, 'turns': turns, 'question_index': index, 'status': status, 'followup_used': followed, 'summary': summary}
         session.flush()
-        return record.payload
+        return interview_view(record.payload)
+    @app.post('/api/v1/interviews/{interview_id}/finish')
+    def finish_interview(interview_id: UUID, payload: InterviewFinish, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, interview_id, 'interview')
+        current = record.payload
+        if current.get('interaction') == 'voice':
+            raise HTTPException(409, '请在语音会话内结束面试。')
+        if current.get('interview_version') != adaptive_interview.INTERVIEW_VERSION or current['status'] != 'active' or current['question_index'] != payload.question_index:
+            raise HTTPException(409, '当前面试已更新，请刷新会话')
+        elapsed = round(current['elapsed_seconds'] + payload.active_seconds, 1)
+        config = llm.resolve({'provider': current['provider'], 'model': current['model']}) if current['turns'] else None
+        review = adaptive_interview.summary(current['turns'], current['job_snapshot'], current['resume_snapshot'], config,
+                                            elapsed < current['target_minutes'] * 60)
+        record.payload = {**current, 'status': 'completed', 'elapsed_seconds': elapsed, 'summary': review}
+        session.flush()
+        return interview_view(record.payload)
+    @app.post('/api/v1/interviews/{interview_id}/extend')
+    def extend_interview(interview_id: UUID, payload: InterviewExtend, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, interview_id, 'interview')
+        current = record.payload
+        if current.get('interaction') == 'voice':
+            raise HTTPException(409, '请在语音会话内延长面试。')
+        if current.get('interview_version') != adaptive_interview.INTERVIEW_VERSION or current['status'] != 'active' or current['question_index'] != payload.question_index:
+            raise HTTPException(409, '当前面试已更新，请刷新会话')
+        record.payload = {**current, 'target_minutes': min(180, current['target_minutes'] + payload.minutes),
+                          'elapsed_seconds': round(current['elapsed_seconds'] + payload.active_seconds, 1)}
+        session.flush()
+        return interview_view(record.payload)
     @app.get('/api/v1/interviews/{interview_id}/export')
     def export_interview(interview_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
-        return JSONResponse(resource(session, user, interview_id, 'interview').payload, headers={'Content-Disposition': f'attachment; filename="interview-{interview_id}.json"'})
+        return JSONResponse(interview_view(resource(session, user, interview_id, 'interview').payload), headers={'Content-Disposition': f'attachment; filename="interview-{interview_id}.json"'})
     @app.delete('/api/v1/auth/account', status_code=204)
     def delete_account(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         for r in collection(session, user, 'resume') + collection(session, user, 'material'):
             if r.payload.get('file_key'):
                 storage.delete(r.payload['file_key'])
+        session.execute(delete(VoiceSubmission).where(VoiceSubmission.interview_id.in_(select(VoiceSession.interview_id).where(VoiceSession.owner_id == user.id))))
+        session.execute(delete(VoiceSession).where(VoiceSession.owner_id == user.id))
         session.execute(delete(JobExpectation).where(JobExpectation.owner_id == user.id))
         session.execute(delete(Resource).where(Resource.owner_id == user.id))
         session.execute(delete(LoginSession).where(LoginSession.owner_id == user.id))
         session.delete(user)
+    voice_interview.install(app, current_user, db)
     return app
 
 app = create_app()

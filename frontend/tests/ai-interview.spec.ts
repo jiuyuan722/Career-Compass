@@ -1,0 +1,152 @@
+import { test, expect } from '@playwright/test'
+
+test.use({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } })
+
+test('pending target can be confirmed from interview setup', async ({ page }) => {
+  await page.request.post('/api/v1/auth/register', {
+    data: { username: `interview-pending-${Date.now()}`, password: 'workflow-test-123' },
+  })
+  const resume = await (await page.request.post('/api/v1/resumes/text', {
+    data: { name: '开发简历', text: '我使用 Java 和 SQL 完成课程项目。' },
+  })).json()
+  await page.request.patch(`/api/v1/resume-versions/${resume.versions[0].id}`, {
+    data: { name: '开发简历', text: '我使用 Java 和 SQL 完成课程项目。' },
+  })
+  const target = await (await page.request.post('/api/v1/jobs', {
+    data: { title: 'Java 工程师', company: '测试企业', description: '负责 Java 开发；使用 SQL 分析数据。' },
+  })).json()
+
+  await page.goto('/')
+  const nav = page.getByRole('navigation', { name: '主导航' })
+  await nav.getByRole('button', { name: '模拟面试' }).click()
+  await expect(page.getByText('当前岗位尚未确认。')).toBeVisible()
+  await expect(page.getByRole('button', { name: '开始面试' })).toBeDisabled()
+  await page.getByRole('button', { name: '去确认岗位' }).click()
+  const details = page.getByRole('dialog', { name: 'Java 工程师' })
+  await expect(details).toBeVisible()
+  await expect(details).toContainText('负责 Java 开发')
+  await details.getByRole('button', { name: '确认用于面试' }).click()
+  await expect(page.getByRole('status')).toContainText('岗位已确认')
+  await expect(details).not.toBeVisible()
+  expect((await (await page.request.get('/api/v1/jobs')).json()).find((job: { id: string }) => job.id === target.id).status).toBe('confirmed')
+  await nav.getByRole('button', { name: '模拟面试' }).click()
+  await expect(page.getByRole('button', { name: '开始面试' })).toBeEnabled()
+})
+
+test('voice interview checks devices before creating a session and begins with self introduction', async ({ page, context }) => {
+  await context.grantPermissions(['microphone', 'camera'])
+  const marker = Date.now()
+  expect((await page.request.post('/api/v1/auth/register', {
+    data: { username: `ai-interview-${marker}`, password: 'workflow-test-123' },
+  })).ok()).toBe(true)
+  const resume = await (await page.request.post('/api/v1/resumes/text', {
+    data: { name: '项目简历', text: 'SQL 项目：分析真实数据并验证结果。' },
+  })).json()
+  expect((await page.request.patch(`/api/v1/resume-versions/${resume.versions[0].id}`, {
+    data: { name: '已确认简历', text: 'SQL 项目：分析真实数据并验证结果。' },
+  })).ok()).toBe(true)
+  expect((await page.request.post('/api/v1/jobs', {
+    data: { title: '数据分析师', company: '测试企业', description: 'SQL 数据分析与项目复盘', confirmed: true },
+  })).ok()).toBe(true)
+
+  await page.route('**/api/v1/config', async route => {
+    const response = await route.fetch()
+    await route.fulfill({ json: { ...await response.json(), speech: { configured: true } } })
+  })
+  await page.route('**/api/v1/speech/preflight/tts', route => route.fulfill({ json: { sample_rate: 16000, audio_base64: Buffer.alloc(3200).toString('base64') } }))
+  await page.route('**/api/v1/speech/preflight/asr', route => route.fulfill({ json: { transcript: '我已准备好参加模拟面试。' } }))
+  const jobs = await (await page.request.get('/api/v1/jobs')).json()
+  const job = jobs.find((item: { title: string }) => item.title === '数据分析师')
+  let created = false
+  let createdInterview: Record<string, any> | undefined
+  const played: string[] = []
+  await page.route('**/api/v1/interviews', async route => {
+    if (route.request().method() !== 'POST') { await route.continue(); return }
+    created = true
+    const resumes = await (await page.request.get('/api/v1/resumes')).json()
+    const resumeVersion = resumes.flatMap((item: { versions: any[] }) => item.versions).find((item: { status: string }) => item.status === 'confirmed')
+    createdInterview = {
+      id: 'preflight-session', job_id: job.id, job_snapshot: job, resume_snapshot: resumeVersion,
+      engine: 'model', status: 'active', question_index: 0, questions: ['请做一个简短的自我介绍。'],
+      topics: ['自我介绍'], turns: [], target_minutes: 20, elapsed_seconds: 0, interaction: 'voice',
+      interview_version: 'adaptive-v1', summary: null, pending_question: false,
+    }
+    await route.fulfill({ status: 201, json: createdInterview })
+  })
+  await page.route('**/api/v1/interviews/preflight-session/voice-state', route => route.fulfill({ json: {
+    transcript: '', elapsed_seconds: 0, played_index: -1, interview: createdInterview,
+  } }))
+  await page.route('**/api/v1/interviews/preflight-session/voice-session', route => route.fulfill({ json: {
+    url: '/api/v1/interviews/preflight-session/voice', protocols: ['career-voice', 'test-ticket'],
+  } }))
+  await page.route('**/api/v1/interviews/preflight-session/exit', route => route.fulfill({ json: {
+    ...createdInterview, status: 'active', resumable: true,
+  } }))
+  await page.routeWebSocket('**/api/v1/interviews/preflight-session/voice', ws => {
+    setTimeout(() => ws.send(JSON.stringify({ type: 'ready', transcript: '', interview: createdInterview })), 0)
+    ws.onMessage(message => {
+      if (typeof message !== 'string') return
+      const event = JSON.parse(message)
+      if (event.type === 'play') {
+        const purpose = played.length ? 'question' : 'opening'
+        played.push(purpose)
+        ws.send(JSON.stringify({ type: 'audio_start', purpose, text: purpose === 'opening' ? '欢迎参加模拟面试。' : '' }))
+        ws.send(Buffer.alloc(3200))
+        ws.send(JSON.stringify({ type: 'audio_end', purpose }))
+      } else if (event.type === 'playback_finished' && played.length === 1) {
+        ws.send(JSON.stringify({ type: 'audio_start', purpose: 'question' }))
+        played.push('question')
+        ws.send(Buffer.alloc(3200))
+        ws.send(JSON.stringify({ type: 'audio_end', purpose: 'question' }))
+      } else if (event.type === 'playback_finished') {
+        ws.send(JSON.stringify({ type: 'listening', transcript: '' }))
+      }
+    })
+  })
+
+  await page.goto('/')
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '模拟面试' }).click()
+  await page.getByRole('button', { name: '开始面试' }).click()
+  await expect(page.getByRole('heading', { name: '设备与网络检测' })).toBeVisible()
+  expect((await (await page.request.get('/api/v1/interviews')).json()).length).toBe(0)
+  expect(created).toBe(false)
+  await page.getByLabel('我同意百炼处理本次语音测试与面试音频；系统只保存文字，不保存原始录音。').check()
+  await page.getByRole('button', { name: '检查麦克风与网络' }).click()
+  await expect(page.getByText('网络与语音服务').locator('..')).toContainText('可用')
+  await page.getByRole('button', { name: '播放测试语音' }).click()
+  await page.getByRole('button', { name: '听到了' }).click()
+  await page.getByRole('button', { name: '录制测试语音' }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('button', { name: '完成识别' }).click()
+  await expect(page.getByLabel('识别结果')).toHaveValue('我已准备好参加模拟面试。')
+  await page.getByRole('button', { name: '识别基本正确' }).click()
+  await page.getByRole('button', { name: '进入面试' }).click()
+  await expect(page.getByRole('heading', { name: '请做一个简短的自我介绍。' })).toBeVisible()
+  await expect.poll(() => played).toEqual(['opening', 'question'])
+  await expect(page.getByRole('button', { name: '回答结束' })).toBeVisible()
+  expect(created).toBe(true)
+  expect(await page.locator('.camera-preview video').count()).toBe(1)
+  const camera = page.locator('.camera-preview')
+  const beforeDrag = await camera.boundingBox()
+  expect(beforeDrag).not.toBeNull()
+  expect(Math.abs(beforeDrag!.x + beforeDrag!.width / 2 - await page.evaluate(() => Math.min(innerWidth - 110, innerWidth / 2 + 280)))).toBeLessThan(4)
+  const dragHandle = page.getByRole('button', { name: '拖动摄像头预览' })
+  const handle = await dragHandle.boundingBox()
+  expect(handle).not.toBeNull()
+  await page.mouse.move(handle!.x + handle!.width / 2, handle!.y + handle!.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(handle!.x + handle!.width / 2 - 50, handle!.y + handle!.height / 2 + 20, { steps: 5 })
+  await page.mouse.up()
+  const afterDrag = await camera.boundingBox()
+  expect(afterDrag!.x).toBeLessThan(beforeDrag!.x)
+  const stage = page.locator('.interviewer-stage')
+  await expect(stage).not.toContainText('简历：')
+  await expect(stage).not.toContainText('数据分析师')
+  await page.getByRole('button', { name: '结束面试' }).first().click()
+  const exitDialog = page.getByRole('dialog', { name: '结束面试' })
+  await expect(exitDialog.getByRole('button', { name: '完成并查看复盘' })).toBeVisible()
+  await expect(exitDialog.getByRole('button', { name: '保存未完成记录并退出' })).toBeVisible()
+  await expect(exitDialog.getByRole('button', { name: '放弃并删除记录' })).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})

@@ -31,7 +31,8 @@ class Handler(BaseHTTPRequestHandler):
         prompt = request['messages'][0]['content']
         context = json.loads(request['messages'][1]['content'])
         source = context.get('resume', '')
-        if 'DS_UI_' not in source and 'zhang@example.com' not in source and '"title": "Feedback"' not in prompt:
+        interview_schema = any(f'"title": "{title}"' in prompt for title in ('QuestionDecision', 'Assessment', 'CoachReview'))
+        if 'DS_UI_' not in source and 'zhang@example.com' not in source and '"title": "Feedback"' not in prompt and not interview_schema:
             return self.reply(503, {'error': 'Synthetic test documents only'})
         if '"title": "Extraction"' in prompt:
             if 'DS_UI_EMPTY' in source:
@@ -59,6 +60,17 @@ class Handler(BaseHTTPRequestHandler):
             value = {'suggestions': [{'evidence': 'SQL', 'advice': '补充真实项目行动'}], 'rewrite_quotes': ['SQL']}
         elif '"title": "Questions"' in prompt:
             value = {'questions': ['项目目标是什么？', '采用了什么方法？', '如何验证结果？']}
+        elif '"title": "QuestionDecision"' in prompt:
+            turns = context['recent_turns']
+            value = ({'action': 'ask', 'question': '请介绍一个与岗位相关的项目。', 'topic': '项目经历'} if not turns else
+                     {'action': 'ask', 'question': '你如何验证项目成果？', 'topic': '项目成果'} if len(turns) == 1 else
+                     {'action': 'finish', 'question': '', 'topic': ''})
+        elif '"title": "Assessment"' in prompt:
+            value = {'clarity': 3, 'method': 2, 'result': 2, 'evidence': context['answer'][:10],
+                     'suggestion': '补充可验证的项目结果', 'resume_gap_note': ''}
+        elif '"title": "CoachReview"' in prompt:
+            value = {'strengths': ['说明了个人行动'], 'improvements': ['补充结果证据'],
+                     'suggestions': ['用真实数据复盘项目']}
         else:
             value = {'clarity': 4, 'method': 4, 'result': 4, 'evidence': context['answer'][:10], 'suggestion': '说明你的个人贡献', 'followup': '如何验证结果？'}
         self.reply(200, {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(value, ensure_ascii=False)}}]})

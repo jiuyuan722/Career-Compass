@@ -40,6 +40,8 @@ def resolve(selection=None, required=True):
     model = (selection or {}).get('model') or os.getenv(prefix + '_MODEL', 'deepseek-flash' if provider == 'deepseek' else '')
     base = os.getenv('DEEPSEEK_BASE_URL', 'https://api.deepseek.com') if provider == 'deepseek' else os.getenv('OLLAMA_URL', 'http://127.0.0.1:11434')
     key = os.getenv('DEEPSEEK_API_KEY', '').strip() if provider == 'deepseek' else ''
+    if provider == 'deepseek' and key.startswith('lsv2_'):
+        raise ModelError('configuration', 'DeepSeek 密钥配置为其他服务的令牌，请检查后端环境变量。', 503)
     try:
         timeout = float(os.getenv('AI_TIMEOUT_SECONDS', '60'))
         if not .05 <= timeout <= 120:

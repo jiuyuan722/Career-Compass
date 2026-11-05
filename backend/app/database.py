@@ -66,6 +66,24 @@ class JobExpectation(Base):
     revision: Mapped[int] = mapped_column(default=1)
     __mapper_args__ = {'version_id_col': revision}
 
+class VoiceSession(Base):
+    __tablename__ = 'voice_sessions'
+    interview_id: Mapped[str] = mapped_column(ForeignKey('resources.id'), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    ticket_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ticket_expires: Mapped[float]
+    payload: Mapped[dict] = mapped_column(JSON)
+    revision: Mapped[int] = mapped_column(default=1)
+    __mapper_args__ = {'version_id_col': revision}
+
+class VoiceSubmission(Base):
+    __tablename__ = 'voice_submissions'
+    __table_args__ = (UniqueConstraint('interview_id', 'question_index', name='uq_voice_answer_question'),)
+    interview_id: Mapped[str] = mapped_column(ForeignKey('resources.id'), primary_key=True)
+    submission_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    question_index: Mapped[int]
+    turn_id: Mapped[str] = mapped_column(String(36))
+
 def database(url=None):
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     url = url or os.getenv('DATABASE_URL', f"sqlite:///{(DATA_DIR / 'career.db').as_posix()}")

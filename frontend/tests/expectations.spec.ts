@@ -95,6 +95,35 @@ test('expectations and browse form two sections, saved filters combine with sear
   await expect(page.locator('.expectation-chip')).toHaveCount(5)
 })
 
+test('each expectation card applies its own filters without leaving the page', async ({ page }) => {
+  const username = `apply-expectations-${Date.now()}`
+  await page.request.post('/api/v1/auth/register', { data: { username, password: 'workflow-test-123' } })
+  const first = await (await page.request.post('/api/v1/job-expectations', {
+    data: { filters: { positions: ['Java 工程师'], locations: ['郑州'] } },
+  })).json()
+  const second = await (await page.request.post('/api/v1/job-expectations', {
+    data: { filters: { positions: ['产品经理'], locations: ['北京'] } },
+  })).json()
+  await page.route('**/api/v1/shared-jobs?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    const id = params.get('expectation_id') || params.getAll('expectation_ids')[0]
+    return route.fulfill({ json: [{ id: id === first.id ? 'zhengzhou-job' : 'beijing-job', title: id === first.id ? '郑州 Java 工程师' : '北京产品经理', company: '测试企业', location: id === first.id ? '郑州' : '北京', category: 'full_time', description: '岗位描述' }] })
+  })
+  await page.goto('/')
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '岗位推荐', exact: true }).click()
+  const firstCard = page.locator('.expectation-chip').filter({ hasText: 'Java 工程师' })
+  const secondCard = page.locator('.expectation-chip').filter({ hasText: '产品经理' })
+  await expect(page.locator('.job-catalog-card')).toContainText('郑州 Java 工程师')
+  await secondCard.getByRole('button', { name: '应用求职期望：产品经理' }).click()
+  await expect(secondCard).toHaveAttribute('aria-current', 'true')
+  await expect(page.locator('.job-catalog-card')).toContainText('北京产品经理')
+  await expect(page.locator('.job-catalog-card')).not.toContainText('郑州 Java 工程师')
+  await firstCard.getByRole('button', { name: '应用求职期望：Java 工程师' }).click()
+  await expect(firstCard).toHaveAttribute('aria-current', 'true')
+  await expect(page.locator('.job-catalog-card')).toContainText('郑州 Java 工程师')
+  await expect(page.getByRole('heading', { name: '求职期望', exact: true })).toBeVisible()
+})
+
 test('grouped standard roles and full row summaries support editing, legacy filters and mobile', async ({ page }) => {
   await page.request.post('/api/v1/auth/register', { data: { username: `role-cards-${Date.now()}`, password: 'workflow-test-123' } })
   await page.route('**/api/v1/shared-jobs/options', route => route.fulfill({ json: {

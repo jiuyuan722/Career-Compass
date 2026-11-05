@@ -4,10 +4,28 @@ import threading
 import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
 from test_main import app, client, register, inputs
+
+
+def test_example_env_never_contains_a_live_deepseek_key():
+    example = (Path(__file__).resolve().parents[2] / '.env.example').read_text(encoding='utf-8')
+    assert 'DEEPSEEK_API_KEY=' in example.splitlines()
+
+
+def test_other_service_token_is_rejected_before_a_deepseek_request(monkeypatch):
+    from app import llm
+
+    monkeypatch.setenv('AI_PROVIDER', 'deepseek')
+    monkeypatch.setenv('DEEPSEEK_API_KEY', 'lsv2_pt_example-only')
+    with pytest.raises(llm.ModelError) as error:
+        llm.resolve()
+    assert error.value.code == 'configuration'
+    assert 'lsv2_pt_example-only' not in str(error.value.detail)
+    assert llm.public_config()['model_configured'] is False
 
 
 @pytest.fixture
@@ -103,7 +121,7 @@ def test_interview_keeps_its_model_and_failed_feedback_does_not_advance(client, 
     respond, calls = deepseek
     register(client)
     _, version, job = inputs(client)
-    respond({'questions': ['项目目标是什么？', '采用了什么方法？', '如何验证结果？']})
+    respond({'action': 'ask', 'question': '项目目标是什么？', 'topic': '项目经历'})
     started = client.post('/api/v1/interviews', json={'resume_version_id': version['id'], 'job_id': job['id'], 'mode': 'model'})
     assert started.status_code == 201, started.text
     interview = started.json()
@@ -116,10 +134,12 @@ def test_interview_keeps_its_model_and_failed_feedback_does_not_advance(client, 
     assert 'test-only-deepseek-key' not in failed.text
     unchanged = client.get('/api/v1/interviews/' + interview['id']).json()
     assert unchanged['question_index'] == 0 and unchanged['turns'] == []
-    respond({'clarity': 4, 'method': 4, 'result': 4, 'evidence': '通过SQL分析', 'suggestion': '继续说明验证过程', 'followup': '如何验证？'})
+    respond({'clarity': 4, 'method': 4, 'result': 4, 'evidence': '通过SQL分析', 'suggestion': '继续说明验证过程'})
+    respond({'action': 'ask', 'question': '如何验证结果？', 'topic': '项目成果'})
     saved = client.post(endpoint, json=answer)
     assert saved.status_code == 200, saved.text
     assert saved.json()['question_index'] == 1
+    assert saved.json()['turns'] == [{'question': '项目目标是什么？', 'answer': answer['answer']}]
     assert {call['body']['model'] for call in calls} == {'contract-model-a'}
 
 

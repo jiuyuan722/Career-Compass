@@ -1,0 +1,7 @@
+# Downloaded references and local diagnostics; retain the authored spec.
+aliyun-*.html
+aliyun-*.txt
+libreoffice-index.html
+browser-failure.jpeg
+qwen-*.html
+qwen-*.txt
