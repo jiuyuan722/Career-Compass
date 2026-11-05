@@ -1,0 +1,320 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { api, canAnalyze, currentVersion, json } from './api'
+import type { Interview, Job, Resume } from './api'
+import InterviewDeviceCheck, { type InterviewDevices } from './InterviewDeviceCheck.vue'
+import VoiceInterviewPanel from './VoiceInterviewPanel.vue'
+
+const props = defineProps<{
+  session: Interview | null
+  interviews?: Interview[]
+  resumes: Resume[]
+  jobs: Job[]
+  versionId: string
+  jobId: string
+  modelConfigured: boolean
+}>()
+const emit = defineEmits<{
+  updated: [session: Interview]
+  clear: []
+  history: []
+  removed: [id: string]
+  chooseVersion: [id: string]
+  chooseJob: [id: string]
+  reviewResume: []
+  reviewJob: [job: Job | undefined]
+}>()
+
+type Screen = 'setup' | 'preflight' | 'interview'
+const screen = ref<Screen>(props.session?.interaction === 'voice' && props.session.status === 'active' ? 'preflight' : props.session ? 'interview' : 'setup')
+const targetMinutes = ref(20)
+const busy = ref(false)
+const error = ref('')
+const exitDialog = ref(false)
+const devices = ref<InterviewDevices>({ microphoneId: '', cameraId: '', speakerId: '', cameraStream: null, textOnly: false })
+const video = ref<HTMLVideoElement | null>(null)
+const cameraElement = ref<HTMLElement | null>(null)
+const cameraPosition = ref<{ left: number | null; top: number }>({ left: null, top: 90 })
+const cameraDefaultLeft = 'clamp(110px, calc(50% + 280px), calc(100vw - 110px))'
+const cameraStyle = computed(() => cameraPosition.value.left === null
+  ? { top: `${cameraPosition.value.top}px`, left: cameraDefaultLeft, right: 'auto', transform: 'translateX(-50%)' }
+  : { top: `${cameraPosition.value.top}px`, left: `${cameraPosition.value.left}px`, right: 'auto', transform: 'none' })
+const interviewerAnnouncement = ref('')
+const voiceAutoConnect = ref(false)
+const selectedVersion = computed(() => currentVersion(props.resumes, props.versionId))
+const selectedJob = computed(() => props.jobs.find(job => job.id === props.jobId))
+const ready = computed(() => canAnalyze(selectedVersion.value, selectedJob.value))
+const pendingSessions = computed(() => (props.interviews || []).filter(item => item.interaction === 'voice' && item.status === 'active'))
+const targetLabel = computed(() => `${targetMinutes.value} 分钟（仅用于安排提问节奏）`)
+let activeSeconds = 0
+let lastTick = 0
+let timer: ReturnType<typeof setInterval> | undefined
+let createdSessionId = ''
+let cameraDragOffset = { x: 0, y: 0 }
+
+watch(() => props.session?.id, (_id, oldId) => {
+  if (_id === oldId) return
+  interviewerAnnouncement.value = ''
+  if (!_id) voiceAutoConnect.value = false
+  if (_id && _id === createdSessionId) { createdSessionId = ''; screen.value = 'interview'; return }
+  screen.value = props.session?.interaction === 'voice' && props.session.status === 'active' ? 'preflight' : props.session ? 'interview' : 'setup'
+})
+watch(() => props.session?.status, status => {
+  if (status === 'reviewing' || status === 'completed') releaseCamera()
+})
+watch(video, element => { if (element) element.srcObject = devices.value.cameraStream })
+watch(() => devices.value.cameraStream, stream => { if (video.value) video.value.srcObject = stream })
+function releaseCamera() {
+  devices.value.cameraStream?.getTracks().forEach(track => track.stop())
+  devices.value = { ...devices.value, cameraStream: null }
+}
+function disableCamera() { releaseCamera() }
+function startCameraDrag(event: PointerEvent) {
+  const rect = cameraElement.value?.getBoundingClientRect()
+  if (!rect) return
+  cameraPosition.value = { left: rect.left, top: rect.top }
+  cameraDragOffset = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+  window.addEventListener('pointermove', moveCamera)
+  window.addEventListener('pointerup', stopCameraDrag, { once: true })
+}
+function moveCamera(event: PointerEvent) {
+  if (cameraPosition.value.left === null) return
+  const rect = cameraElement.value?.getBoundingClientRect()
+  if (!rect) return
+  cameraPosition.value = {
+    left: Math.max(0, Math.min(window.innerWidth - rect.width, event.clientX - cameraDragOffset.x)),
+    top: Math.max(0, Math.min(window.innerHeight - rect.height, event.clientY - cameraDragOffset.y)),
+  }
+}
+function stopCameraDrag() { window.removeEventListener('pointermove', moveCamera) }
+async function enableCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: devices.value.cameraId ? { deviceId: { exact: devices.value.cameraId } } : true })
+    devices.value = { ...devices.value, cameraStream: stream, cameraId: stream.getVideoTracks()[0]?.getSettings().deviceId || devices.value.cameraId }
+  } catch { error.value = '摄像头无法开启；面试可以继续。' }
+}
+function backFromPreflight() {
+  if (props.session) {
+    void saveAndLeave()
+    return
+  }
+  screen.value = 'setup'
+}
+async function deviceCheckPassed(selection: InterviewDevices) {
+  devices.value = selection
+  if (props.session) { voiceAutoConnect.value = true; screen.value = 'interview'; return }
+  if (!ready.value || !props.modelConfigured || busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    const next = await api<Interview>('/interviews', json('POST', {
+      resume_version_id: props.versionId, job_id: props.jobId, mode: 'model',
+      target_minutes: targetMinutes.value, interaction: 'voice', voice_consent: true,
+    }))
+    createdSessionId = next.id
+    voiceAutoConnect.value = true
+    emit('updated', next)
+    screen.value = 'interview'
+  } catch (cause) { error.value = cause instanceof Error ? cause.message : '创建面试失败，请重试。' }
+  finally { busy.value = false }
+}
+function tick() {
+  const now = performance.now()
+  if (lastTick && props.session?.interaction === 'text' && props.session.status === 'active' && document.visibilityState === 'visible' && !busy.value) {
+    activeSeconds += Math.min(Math.max((now - lastTick) / 1000, 0), 5)
+  }
+  lastTick = now
+}
+function formatTime(seconds: number) {
+  const value = Math.max(0, Math.floor(seconds))
+  return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`
+}
+const elapsedSeconds = computed(() => props.session?.elapsed_seconds || 0)
+function onVoiceElapsed(seconds: number) { activeSeconds = seconds }
+async function exitSession(action: 'complete' | 'save' | 'discard') {
+  if (!props.session || busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    const response = await api<Interview | { action: string; id: string }>(`/interviews/${props.session.id}/exit`, json('POST', { action }))
+    if (action === 'discard') {
+      emit('removed', props.session.id)
+      emit('history')
+    } else if (action === 'save') {
+      emit('updated', response as Interview)
+      releaseCamera()
+      emit('history')
+    } else {
+      emit('updated', response as Interview)
+      exitDialog.value = false
+    }
+  } catch (cause) { error.value = cause instanceof Error ? cause.message : '结束面试失败，请重试。' }
+  finally { busy.value = false }
+}
+async function saveAndLeave() { await exitSession('save') }
+function download() { return busyAction(async () => {
+  if (!props.session) return
+  const content = await api<unknown>(`/interviews/${props.session.id}/export`)
+  const url = URL.createObjectURL(new Blob([JSON.stringify(content, null, 2)], { type: 'application/json' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = '职途领航-面试复盘.json'
+  link.click()
+  URL.revokeObjectURL(url)
+}) }
+async function busyAction(task: () => Promise<void>) {
+  if (busy.value) return
+  busy.value = true
+  try { await task() } catch (cause) { error.value = cause instanceof Error ? cause.message : '操作失败，请重试。' }
+  finally { busy.value = false }
+}
+watch(() => props.session?.id, () => { activeSeconds = 0; lastTick = performance.now() }, { immediate: true })
+timer = setInterval(tick, 1000)
+onBeforeUnmount(() => { if (timer) clearInterval(timer); stopCameraDrag(); releaseCamera() })
+</script>
+
+<template>
+  <div class="ai-workspace">
+    <div class="heading">
+      <div><h1>AI 模拟面试</h1><p>围绕目标岗位和已确认简历进行实时语音练习。</p></div>
+      <button v-if="screen !== 'setup'" class="secondary" type="button" @click="screen === 'preflight' ? backFromPreflight() : exitDialog = true">{{ screen === 'preflight' ? '退出检测' : '结束面试' }}</button>
+    </div>
+    <div v-if="error" class="banner error" role="alert">{{ error }}</div>
+
+    <section v-if="screen === 'setup'" class="card setup">
+      <h2>面试准备</h2>
+      <div class="setup-fields">
+        <label>简历版本<select :value="versionId" @change="emit('chooseVersion', ($event.target as HTMLSelectElement).value)">
+          <option value="">请选择</option><optgroup v-for="resume in resumes" :key="resume.id" :label="resume.name">
+            <option v-for="version in resume.versions" :key="version.id" :value="version.id">v{{ version.number }} · {{ version.name }} · {{ version.status === 'confirmed' ? '已确认' : '待确认' }}</option>
+          </optgroup>
+        </select></label>
+        <label>目标岗位<select :value="jobId" @change="emit('chooseJob', ($event.target as HTMLSelectElement).value)">
+          <option value="">请选择</option><option v-for="job in jobs" :key="job.id" :value="job.id">{{ job.title }} · {{ job.company }}</option>
+        </select></label>
+        <label>预计练习时长<select v-model.number="targetMinutes"><option :value="15">15 分钟</option><option :value="20">20 分钟</option><option :value="30">30 分钟</option><option :value="45">45 分钟</option></select></label>
+      </div>
+      <div v-if="!ready" class="setup-guidance">
+        <p v-if="!selectedVersion">请选择简历版本。</p>
+        <p v-else-if="selectedVersion.status !== 'confirmed'">当前简历尚未确认。<button type="button" class="link" @click="emit('reviewResume')">去确认简历</button></p>
+        <p v-if="!selectedJob">请选择目标岗位。</p>
+        <p v-else-if="selectedJob.status !== 'confirmed'">当前岗位尚未确认。<button type="button" class="link" @click="emit('reviewJob', selectedJob)">去确认岗位</button></p>
+      </div>
+      <p v-if="!modelConfigured" class="note">AI 模型尚未在当前后端配置，请联系管理员。</p>
+      <button class="primary" type="button" :disabled="!ready || !modelConfigured" @click="screen = 'preflight'">开始面试</button>
+      <div v-if="pendingSessions.length" class="saved-sessions">
+        <h3>未完成的面试</h3>
+        <button v-for="saved in pendingSessions" :key="saved.id" class="saved-session" type="button" @click="emit('updated', saved)">
+          <span><strong>{{ saved.job_snapshot.title }}</strong><small>{{ saved.turns.length }} 道已提交问题 · {{ saved.resumable ? '可继续' : '进行中' }}</small></span><span>恢复</span>
+        </button>
+      </div>
+    </section>
+
+    <InterviewDeviceCheck v-else-if="screen === 'preflight' && !props.session" @ready="deviceCheckPassed" @back="backFromPreflight" />
+    <div v-else-if="screen === 'preflight' && props.session" class="resume-check">
+      <p>恢复面试：{{ props.session.job_snapshot.title }} · {{ props.session.turns.length }} 道已提交问题</p>
+      <p class="muted">简历与岗位沿用原场次快照；未提交的上一题转写不保留。</p>
+      <InterviewDeviceCheck @ready="deviceCheckPassed" @back="backFromPreflight" />
+    </div>
+
+    <template v-else-if="session">
+      <div v-if="session.status === 'active'" class="time-row"><span>有效面试时间 <strong>{{ formatTime(elapsedSeconds) }}</strong></span><span>{{ targetLabel }}</span></div>
+      <div class="interview-columns" :class="{ review: session.status === 'completed' || session.status === 'reviewing' }">
+        <section class="card interviewer-stage">
+          <span v-if="session.status !== 'active'" class="pill">{{ session.status === 'reviewing' ? '正在生成复盘' : session.completion_reason === 'user' ? '用户主动结束' : '面试已完成' }}</span>
+          <div class="interviewer-avatar" aria-label="AI 虚拟面试官"><span class="avatar-face">职</span><strong>职途面试官</strong><small>AI 面试官</small></div>
+          <p v-if="interviewerAnnouncement && session.status === 'active'" class="opening-announcement">{{ interviewerAnnouncement }}</p>
+          <h2 v-if="session.status === 'active' && !interviewerAnnouncement && session.questions[session.question_index]" class="current-question">{{ session.questions[session.question_index] }}</h2>
+          <template v-else-if="session.status !== 'active'">
+            <h2>{{ session.job_snapshot.title }}</h2>
+            <p class="muted">简历：{{ session.resume_snapshot.name }} · 已回答 {{ session.turns.length }} 题</p>
+            <p class="eyebrow">面试复盘</p>
+          </template>
+          <p v-if="devices.textOnly && session.status === 'active'" class="note">扬声器检测未通过；面试官提示以文字显示。</p>
+          <p v-if="session.status === 'reviewing'" class="muted">正在整理已提交回答，请稍候。</p>
+          <div v-if="session.status === 'completed'" class="review-summary">
+            <h3>面试复盘</h3><p v-if="session.summary?.average != null" class="review-score">{{ session.summary.average }} <small>/ 100 · {{ session.summary.grade }}</small></p>
+            <p v-else>暂无可评价的回答。</p><p class="muted">{{ session.summary?.professional_note }}</p>
+            <h4 v-if="session.summary?.strengths?.length">表现较好的方面</h4><p v-for="item in session.summary?.strengths" :key="item">{{ item }}</p>
+            <h4 v-if="session.summary?.improvements?.length">需要改进的方面</h4><p v-for="item in session.summary?.improvements" :key="item">{{ item }}</p>
+            <h4 v-if="session.summary?.suggestions?.length">下次练习建议</h4><p v-for="item in session.summary?.suggestions" :key="item">{{ item }}</p>
+            <div class="actions"><button class="secondary" type="button" :disabled="busy" @click="download">导出复盘</button><button class="primary" type="button" @click="emit('clear')">开始新面试</button></div>
+          </div>
+        </section>
+        <section v-if="session.status === 'active'" class="card response-stage">
+          <VoiceInterviewPanel :key="session.id" :session="session" :auto-connect="voiceAutoConnect" :microphone-device-id="devices.microphoneId" :speaker-device-id="devices.speakerId" :text-only="devices.textOnly" @updated="emit('updated', $event)" @elapsed="onVoiceElapsed" @exit-request="exitDialog = true" @announcement="interviewerAnnouncement = $event" />
+        </section>
+        <aside v-else class="card transcript-history">
+          <h2>回答与复盘</h2>
+          <article v-for="(turn, index) in session.turns" :key="turn.id || index" class="turn">
+            <h3>{{ index + 1 }}. {{ turn.question }}</h3><p class="answer-text">{{ turn.answer }}</p>
+            <template v-if="session.status === 'completed' && turn.feedback">
+              <strong>表达线索 {{ turn.feedback.score }} / 100<span v-if="turn.weight === 1.5"> · 权重 1.5</span></strong>
+              <p>结构 {{ turn.feedback.clarity }}/4 · 方法 {{ turn.feedback.method }}/4 · 结果 {{ turn.feedback.result }}/4</p>
+              <blockquote>回答依据：{{ turn.feedback.evidence }}</blockquote><p>{{ turn.feedback.suggestion }}</p>
+            </template>
+          </article>
+        </aside>
+      </div>
+      <div v-if="session.status === 'active' && devices.cameraStream" ref="cameraElement" class="camera-preview" :style="cameraStyle"><div class="camera-drag-bar" @pointerdown.prevent="startCameraDrag"><span>本地预览</span><button type="button" aria-label="拖动摄像头预览" title="拖动摄像头预览">移动</button></div><video ref="video" autoplay muted playsinline aria-label="本地摄像头预览" /><button class="camera-toggle" type="button" title="关闭摄像头" aria-label="关闭摄像头" @click="disableCamera">×</button></div>
+      <button v-else-if="session.status === 'active'" class="camera-off" type="button" @click="enableCamera">开启摄像头</button>
+    </template>
+
+    <div v-if="exitDialog" class="dialog-backdrop" @click.self="exitDialog = false">
+      <section class="dialog card" role="dialog" aria-modal="true" aria-labelledby="exit-title">
+        <h2 id="exit-title">结束面试</h2><p>当前题尚未提交的转写会丢弃，只保留之前已提交的回答。</p>
+        <div class="exit-actions">
+          <button class="primary" type="button" :disabled="busy" @click="exitSession('complete')">完成并查看复盘</button>
+          <button class="secondary" type="button" :disabled="busy" @click="exitSession('save')">保存未完成记录并退出</button>
+          <button class="danger" type="button" :disabled="busy" @click="exitSession('discard')">放弃并删除记录</button>
+        </div>
+        <button class="link" type="button" :disabled="busy" @click="exitDialog = false">返回面试</button>
+      </section>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.ai-workspace { position:relative; display:grid; gap:18px; padding-top:4px; }
+.setup { max-width:820px; }
+.setup-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:18px 0; }
+.setup-fields label:last-child { grid-column:1/-1; max-width:360px; }
+.setup-guidance { color:#667085; }
+.saved-sessions { margin-top:28px; border-top:1px solid #e7ebf0; padding-top:16px; }
+.saved-session { display:flex; justify-content:space-between; align-items:center; width:100%; text-align:left; border:1px solid #dfe4ea; background:#fff; border-radius:6px; padding:12px; margin-top:8px; }
+.saved-session span:first-child { display:grid; gap:4px; }
+.saved-session small { color:#687386; }
+.interview-columns { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; align-items:stretch; padding-right:176px; }
+.interviewer-stage,.response-stage,.transcript-history { min-width:0; min-height:500px; }
+.interviewer-stage { display:flex; flex-direction:column; }
+.interviewer-avatar { display:grid; justify-items:center; gap:5px; margin:24px auto 18px; color:#39465a; }
+.avatar-face { display:grid; place-items:center; width:86px; aspect-ratio:1; border-radius:50%; border:1px solid #d5dce5; background:#f0f3f7; color:#415068; font-size:30px; font-weight:700; }
+.interviewer-avatar small { color:#778194; }
+.interviewer-stage h2 { margin-bottom:4px; }
+.current-question { font-size:20px; line-height:1.5; margin:8px 0 20px; overflow-wrap:anywhere; }
+.eyebrow { color:#526075; font-size:13px; font-weight:650; margin:18px 0 0; }
+.time-row { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; border-block:1px solid #edf0f6; padding:10px 0; }
+.response-stage { display:flex; flex-direction:column; }
+.camera-preview,.camera-off { position:fixed; z-index:5; width:190px; overflow:hidden; border-radius:6px; background:#252d3a; color:#f5f7fa; box-shadow:0 2px 12px #0002; }
+.camera-preview video { display:block; width:100%; aspect-ratio:4/3; object-fit:cover; transform:scaleX(-1); }
+.camera-drag-bar { display:flex; align-items:center; justify-content:space-between; height:28px; padding:0 6px 0 9px; color:#f5f7fa; font-size:11px; cursor:move; touch-action:none; }
+.camera-drag-bar button { padding:2px 7px; border:1px solid #ffffff66; border-radius:3px; background:#ffffff1a; color:inherit; font-size:11px; cursor:move; touch-action:none; }
+.camera-toggle { position:absolute; top:34px; right:5px; width:28px; height:28px; border:0; border-radius:50%; background:#111b; color:white; cursor:pointer; }
+.camera-off { display:grid; place-items:center; background:#eef1f5; color:#667085; box-shadow:none; }
+.opening-announcement { margin:0 0 12px; color:#526075; line-height:1.6; }
+.review { align-items:stretch; }
+.review-summary { margin-top:20px; }
+.review-score { font-size:32px; font-weight:700; margin:6px 0; }
+.review-score small { font-size:14px; font-weight:500; }
+.actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:14px; }
+.turn { border-top:1px solid #edf0f6; padding-top:14px; margin-top:14px; }
+.turn h3 { font-size:15px; line-height:1.5; }
+.turn blockquote { margin-inline:0; border-left:3px solid #c8def5; padding-left:10px; }
+.answer-text { white-space:pre-wrap; overflow-wrap:anywhere; }
+.dialog-backdrop { position:fixed; inset:0; z-index:20; display:grid; place-items:center; padding:20px; background:#17202e80; }
+.dialog { width:min(440px,100%); box-shadow:0 16px 48px #17202e33; }
+.exit-actions { display:grid; gap:9px; margin:18px 0 12px; }
+.resume-check { max-width:1080px; }
+@media(max-width:920px) { .interview-columns { padding-right:0; } .camera-off { position:relative; inset:auto; width:132px; margin-left:auto; grid-row:1; } }
+@media(max-width:700px) { .setup-fields { grid-template-columns:1fr; } .setup-fields label:last-child { grid-column:auto; max-width:none; } .interview-columns { grid-template-columns:1fr; } .interviewer-stage,.response-stage,.transcript-history { min-height:0; } .camera-preview { width:132px; } .camera-off { position:fixed; top:auto; right:10px; bottom:12px; width:108px; } }
+</style>

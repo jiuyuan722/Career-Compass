@@ -5,7 +5,7 @@ import pymupdf
 from docx import Document
 from fastapi.testclient import TestClient
 from app.main import create_app
-from app import analysis
+from app import adaptive_interview, analysis, llm
 from app.database import User
 
 @pytest.fixture()
@@ -156,6 +156,122 @@ def test_interview_dynamic_followup_completion_and_restore(signed):
     assert signed.post(f'/api/v1/interviews/{iid}/answers', json={'answer': '补充内容', 'question_index': 4}).status_code == 409
     assert signed.get(f'/api/v1/interviews/{iid}/export').json() == session
 
+
+def test_ai_interview_adapts_hides_feedback_and_restores(signed, monkeypatch):
+    _, version, job = inputs(signed)
+    config = llm.ModelConfig('deepseek', 'test-model', 'http://127.0.0.1:1', 'test-key')
+    monkeypatch.setattr(llm, 'resolve', lambda selection=None, required=True: config)
+    decisions = []
+
+    def fake_generate(schema, task, context, model_config=None):
+        if schema is adaptive_interview.QuestionDecision:
+            decisions.append(context)
+            if not context['recent_turns']:
+                return schema(action='ask', question='请介绍 SQL 项目。', topic='SQL 项目')
+            if context['remaining_seconds'] == 0:
+                return schema(action='finish')
+            return schema(action='ask', question='请介绍另一个项目。' if context['must_switch_topic'] else '你如何验证 SQL 效果？',
+                          topic='其他项目' if context['must_switch_topic'] else 'SQL 项目')
+        if schema is adaptive_interview.Assessment:
+            score = 0 if context['answer'] == '不知道' else 4
+            return schema(clarity=score, method=score, result=score, evidence=context['answer'], suggestion='补充真实经历')
+        if schema is adaptive_interview.CoachReview:
+            return schema(strengths=['项目回答较具体'], improvements=['补充验证过程'], suggestions=['用真实数据复盘'])
+        raise AssertionError(schema)
+
+    monkeypatch.setattr(llm, 'generate', fake_generate)
+    started = signed.post('/api/v1/interviews', json={'resume_version_id': version['id'], 'job_id': job['id'], 'mode': 'model', 'target_minutes': 5})
+    assert started.status_code == 201, started.text
+    state = started.json()
+    iid = state['id']
+    assert state['interview_version'] == 'adaptive-v1'
+    assert state['questions'] == ['请介绍 SQL 项目。']
+    assert state['target_minutes'] == 5
+    for index, (answer, seconds) in enumerate([('不知道', 60), ('不知道', 60), ('我使用 SQL 验证结果', 180)]):
+        response = signed.post(f'/api/v1/interviews/{iid}/answers', json={'question_index': index, 'answer': answer, 'active_seconds': seconds})
+        assert response.status_code == 200, response.text
+        state = response.json()
+        if index < 2:
+            assert state['status'] == 'active'
+            assert all('feedback' not in turn and 'weight' not in turn for turn in state['turns'])
+            assert signed.get(f'/api/v1/interviews/{iid}').json() == state
+            assert signed.get(f'/api/v1/interviews/{iid}/export').json() == state
+    assert decisions[2]['must_switch_topic'] is True
+    assert decisions[3]['remaining_seconds'] == 0
+    assert state['status'] == 'completed'
+    assert state['topics'] == ['SQL 项目', 'SQL 项目', '其他项目']
+    assert state['turns'][1]['weight'] == 1.5
+    assert state['elapsed_seconds'] == 300
+    assert state['summary']['average'] == 29
+    assert state['summary']['grade'] == '建议重点练习'
+    assert state['summary']['early_end'] is False
+    assert signed.post(f'/api/v1/interviews/{iid}/answers', json={'question_index': 3, 'answer': '再答一次'}).status_code == 409
+    assert signed.get(f'/api/v1/interviews/{iid}').json() == state
+
+
+def test_ai_interview_can_extend_and_finish_early_without_unanswered_scores(signed, monkeypatch):
+    _, version, job = inputs(signed)
+    config = llm.ModelConfig('deepseek', 'test-model', 'http://127.0.0.1:1', 'test-key')
+    monkeypatch.setattr(llm, 'resolve', lambda selection=None, required=True: config)
+
+    def fake_generate(schema, task, context, model_config=None):
+        if schema is adaptive_interview.QuestionDecision:
+            return schema(action='ask', question='请介绍你的项目。', topic='项目经历')
+        if schema is adaptive_interview.Assessment:
+            return schema(clarity=3, method=2, result=2, evidence=context['answer'], suggestion='补充结果', resume_gap_note='简历未找到该经历，请确认')
+        if schema is adaptive_interview.CoachReview:
+            assert len(context['turns']) == 1
+            return schema(strengths=[], improvements=['需要细节'], suggestions=['补充真实结果'])
+        raise AssertionError(schema)
+
+    monkeypatch.setattr(llm, 'generate', fake_generate)
+    state = signed.post('/api/v1/interviews', json={'resume_version_id': version['id'], 'job_id': job['id'], 'mode': 'model', 'target_minutes': 15}).json()
+    iid = state['id']
+    extension = signed.post(f'/api/v1/interviews/{iid}/extend', json={'question_index': 0, 'minutes': 10, 'active_seconds': 30})
+    assert extension.status_code == 200
+    assert extension.json()['target_minutes'] == 25
+    assert extension.json()['elapsed_seconds'] == 30
+    answered = signed.post(f'/api/v1/interviews/{iid}/answers', json={'question_index': 0, 'answer': '我做过真实项目', 'active_seconds': 40}).json()
+    assert answered['status'] == 'active'
+    assert 'resume_gap_note' not in answered['turns'][0]
+    ended = signed.post(f'/api/v1/interviews/{iid}/finish', json={'question_index': 1, 'active_seconds': 5})
+    assert ended.status_code == 200
+    result = ended.json()
+    assert result['status'] == 'completed'
+    assert result['summary']['early_end'] is True
+    assert len(result['turns']) == 1
+    assert result['turns'][0]['feedback']['resume_gap_note']
+    assert signed.post(f'/api/v1/interviews/{iid}/finish', json={'question_index': 1}).status_code == 409
+
+
+def test_ai_interview_target_time_does_not_force_completion(signed, monkeypatch):
+    _, version, job = inputs(signed)
+    monkeypatch.setattr(llm, 'resolve', lambda selection=None, required=True:
+                        llm.ModelConfig('deepseek', 'test-model', 'http://127.0.0.1:1', 'test-key'))
+    decisions = []
+
+    def fake_generate(schema, task, context, model_config=None):
+        if schema is adaptive_interview.QuestionDecision:
+            decisions.append(context)
+            return schema(action='ask', question='请进一步说明项目成果。', topic='项目成果')
+        if schema is adaptive_interview.Assessment:
+            return schema(clarity=3, method=2, result=2, evidence=context['answer'], suggestion='补充结果')
+        if schema is adaptive_interview.CoachReview:
+            return schema(strengths=[], improvements=[], suggestions=[])
+        raise AssertionError(schema)
+
+    monkeypatch.setattr(llm, 'generate', fake_generate)
+    started = signed.post('/api/v1/interviews', json={
+        'resume_version_id': version['id'], 'job_id': job['id'], 'mode': 'model', 'target_minutes': 5,
+    }).json()
+    response = signed.post(f"/api/v1/interviews/{started['id']}/answers", json={
+        'question_index': 0, 'answer': '完成了项目分析', 'active_seconds': 300,
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()['status'] == 'active'
+    assert response.json()['question_index'] == 1
+    assert decisions[-1]['remaining_seconds'] == 0
+
 def test_database_and_login_survive_restart(tmp_path):
     url = f"sqlite:///{(tmp_path / 'persistent.db').as_posix()}"
     storage = tmp_path / 'files'
@@ -224,21 +340,27 @@ def test_admin_routes_are_forbidden_for_regular_students(signed):
     assert signed.get('/api/v1/admin/jobs').status_code == 403
     assert signed.post('/api/v1/admin/zzu/sync').status_code == 403
 
-def test_zzu_jobs_cannot_be_published_until_explicitly_enabled(client, monkeypatch):
+def test_zzu_jobs_are_visible_by_default_and_can_be_disabled(client, monkeypatch):
     monkeypatch.setenv('SHARED_JOBS_ENABLED', 'true')
     monkeypatch.delenv('ZZU_PUBLICATION_ENABLED', raising=False)
     register(client)
     make_admin(client)
     created = client.post('/api/v1/admin/jobs', json={'title': '开发实习生', 'company': '郑大测试公司', 'location': '郑州', 'salary': '', 'category': 'internship', 'description': 'Python', 'education': '', 'major': '', 'source_url': 'https://job.zzu.edu.cn/job/view/id/1', 'status': 'needs_review'}).json()
     response = client.patch('/api/v1/admin/jobs/' + created['id'], json={**created, 'status': 'published'})
-    assert response.status_code == 409
+    assert response.status_code == 200
     client.post('/api/v1/auth/logout')
     register(client, 'catalog-viewer')
+    assert [job['id'] for job in client.get('/api/v1/shared-jobs').json()] == [created['id']]
+    monkeypatch.setenv('ZZU_PUBLICATION_ENABLED', 'false')
     assert client.get('/api/v1/shared-jobs').json() == []
 
-def test_student_recommendations_are_disabled_by_default(signed):
+def test_student_recommendations_are_enabled_by_default(signed):
+    assert signed.get('/api/v1/config').json()['shared_jobs_enabled'] is True
     assert signed.get('/api/v1/shared-jobs').json() == []
-    assert signed.post('/api/v1/recommendations', json={'resume_version_id': '00000000-0000-0000-0000-000000000000'}).status_code == 503
+    resume = signed.post('/api/v1/resumes/text', json={'name': '求职简历', 'text': 'Python 项目经历'}).json()
+    version = signed.patch(f"/api/v1/resume-versions/{resume['versions'][0]['id']}", json={'name': '已确认简历', 'text': 'Python 项目经历'}).json()
+    response = signed.post('/api/v1/recommendations', json={'resume_version_id': version['id']})
+    assert response.status_code == 201 and response.json()['jobs'] == []
 
 def test_zzu_sync_is_bounded_deduplicated_and_keeps_obfuscated_description(client, monkeypatch):
     register(client)
@@ -323,7 +445,7 @@ def test_initial_migration_matches_models_and_supports_app(tmp_path, monkeypatch
     config = Config(str(backend / 'alembic.ini'))
     command.upgrade(config, 'head')
     engine = create_engine(url)
-    assert set(inspect(engine).get_table_names()) == {'users', 'login_sessions', 'resources', 'shared_jobs', 'job_sync_runs', 'job_expectations', 'alembic_version'}
+    assert set(inspect(engine).get_table_names()) == {'users', 'login_sessions', 'resources', 'shared_jobs', 'job_sync_runs', 'job_expectations', 'voice_sessions', 'voice_submissions', 'alembic_version'}
     assert 'is_admin' in {column['name'] for column in inspect(engine).get_columns('users')}
     with TestClient(create_app(url, tmp_path / 'migration-files')) as client:
         register(client)

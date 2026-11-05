@@ -30,7 +30,7 @@ test('target jobs show cards without a side form and preserve review and deletio
   await expect(card).toContainText('简历匹配度：暂未计算')
   const matchingRequests: string[] = []
   page.on('request', request => { if (request.method() === 'POST' && /\/api\/v1\/(matches|recommendations)$/.test(new URL(request.url()).pathname)) matchingRequests.push(request.url()) })
-  await card.getByRole('button', { name: '查看匹配度', exact: true }).click()
+  await card.getByRole('button', { name: '查看匹配', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('匹配度功能开发中')
   expect(matchingRequests).toEqual([])
   await expect(card).toContainText('薪资未提供')
@@ -43,18 +43,10 @@ test('target jobs show cards without a side form and preserve review and deletio
   await expect(details).toContainText('岗位描述 JD')
   await expect(details).toContainText('Java；SQL')
   await expect(page.getByLabel('岗位描述 JD', { exact: true })).toHaveCount(0)
+  await expect(details.getByRole('button', { name: '核对岗位要求', exact: true })).toHaveCount(0)
+  await expect(details.getByRole('button', { name: '确认用于面试' })).toBeVisible()
   await page.screenshot({ path: 'test-results/target-job-detail-desktop.png', fullPage: true })
-  await details.getByRole('button', { name: '核对岗位要求', exact: true }).click()
-  await expect(page.getByLabel('岗位描述 JD', { exact: true })).toHaveValue('Java；SQL')
-  await page.getByRole('button', { name: '确认岗位要求', exact: true }).click()
-  await page.getByRole('button', { name: '返回目标岗位', exact: true }).click()
-  await expect(card).not.toContainText('已确认')
-  await card.getByRole('button', { name: '查看详细信息', exact: true }).click()
-  await details.getByRole('button', { name: '核对岗位要求', exact: true }).click()
-  await page.getByLabel('岗位名称', { exact: true }).fill('尚未保存的标题')
-  await page.getByRole('button', { name: '返回目标岗位', exact: true }).click()
-  await expect(card).toContainText('Java 开发工程师')
-  await expect(card).not.toContainText('尚未保存的标题')
+  await details.getByRole('button', { name: '关闭岗位详情', exact: true }).click()
   await page.reload()
   await nav.getByRole('button', { name: '目标岗位', exact: true }).click()
   await expect(card).toContainText('Java 开发工程师')
@@ -106,4 +98,28 @@ test('add target opens the union of current expectations and retries loading fai
   await page.getByRole('button', { name: '重试加载', exact: true }).click()
   await expect(active.filter({ hasText: 'Java' })).toContainText('上海')
   await expect(page.getByRole('button', { name: '查找岗位', exact: true })).toBeEnabled()
+})
+
+test('target card actions align across cards with different company details', async ({ page }) => {
+  await page.request.post('/api/v1/auth/register', { data: { username: `target-alignment-${Date.now()}`, password: 'workflow-test-123' } })
+  for (const [title, company] of [
+    ['Java 工程师', '短公司名'],
+    ['数据分析师', '这是一家名称很长的企业，需要换行显示完整单位名称和相关信息'],
+  ]) {
+    const response = await page.request.post('/api/v1/jobs', { data: { title, company, description: '负责数据分析；使用 SQL。' } })
+    expect(response.ok()).toBe(true)
+  }
+  await page.goto('/')
+  const nav = page.getByRole('navigation', { name: '主导航' })
+  await expect(nav.getByRole('button', { name: '匹配分析', exact: true })).toHaveCount(0)
+  await nav.getByRole('button', { name: '目标岗位', exact: true }).click()
+  const cards = page.locator('.target-job-card')
+  await expect(cards).toHaveCount(2)
+  for (const action of ['查看匹配', '查看详细信息']) {
+    const first = await cards.nth(0).getByRole('button', { name: action, exact: true }).boundingBox()
+    const second = await cards.nth(1).getByRole('button', { name: action, exact: true }).boundingBox()
+    expect(first).not.toBeNull()
+    expect(second).not.toBeNull()
+    expect(Math.abs(first!.y - second!.y)).toBeLessThan(1)
+  }
 })

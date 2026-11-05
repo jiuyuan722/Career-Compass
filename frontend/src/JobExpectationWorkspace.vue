@@ -295,6 +295,11 @@ async function searchJobs() {
     if (current === requestId && alive) searching.value = false;
   }
 }
+function applyExpectation(item: JobExpectation) {
+  editing.value = false;
+  activeId.value = item.id;
+  void searchJobs();
+}
 async function saveExpectation() {
   if (saving.value) return;
   saving.value = true;
@@ -549,9 +554,17 @@ function closeDetails() { selected.value = null; }
             <div class="expectation-title">
               <strong>{{ label(item) }}</strong
               ><span class="expectation-actions"
-                ><span v-if="activeId === item.id || activeId === 'all'" class="expectation-state"
+                ><span v-if="activeId === item.id" class="expectation-state"
                   >已应用</span
                 ><button
+                  type="button"
+                  class="detail-button"
+                  :aria-label="`应用求职期望：${label(item)}`"
+                  :disabled="searching || activeId === item.id"
+                  @click.stop="applyExpectation(item)"
+                >
+                  应用
+                </button><button
                   type="button"
                   class="detail-button"
                   @click.stop="openEditor(item)"

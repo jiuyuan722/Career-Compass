@@ -3,6 +3,12 @@ from app.job_roles import role_ids
 from test_main import app, client, register, catalog_admin, inputs
 
 
+def test_shared_job_library_is_open_by_default(client, monkeypatch):
+    monkeypatch.delenv('SHARED_JOBS_ENABLED', raising=False)
+    register(client)
+    assert client.get('/api/v1/config').json()['shared_jobs_enabled'] is True
+
+
 @pytest.mark.parametrize('title,expected', [
     ('Java工程师', True), ('JAVA 开发工程师（校招）', True),
     ('初级Java研发工程师', True), ('JavaScript前端工程师', False),
