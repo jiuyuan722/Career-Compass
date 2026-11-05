@@ -396,7 +396,7 @@ onMounted(async () => {
       <h2>{{ loginRole === 'admin' ? '管理员登录' : authMode === 'register' ? '创建你的工作台' : '用户登录' }}</h2>
       <p>{{ loginRole === 'admin' ? '请使用管理员账号登录。' : '使用账号和密码，无需填写邮箱。' }}</p>
       <label v-if="authMode === 'register'">姓名<input v-model="account.name" autocomplete="name" required maxlength="80"></label>
-      <label>账号<input v-model="account.username" type="text" autocomplete="username" required minlength="3" maxlength="254" placeholder="请输入账号"></label>
+      <label>账号<input v-model="account.username" type="text" autocomplete="username" required minlength="3" maxlength="254"></label>
       <label>密码<input v-model="account.password" type="password" :autocomplete="authMode === 'register' ? 'new-password' : 'current-password'" minlength="10" maxlength="128" required></label>
       <small>密码至少 10 位。</small>
       <button class="primary full" :disabled="busy">{{ authMode === 'register' ? '注册并进入' : '登录' }}</button>
