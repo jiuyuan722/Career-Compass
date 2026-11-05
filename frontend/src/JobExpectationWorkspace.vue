@@ -11,7 +11,7 @@ import type {
   SharedJob,
 } from "./api";
 import SearchMultiSelect from "./SearchMultiSelect.vue";
-import JobDetailDialog from "./JobDetailDialog.vue";
+import JobDetailPage from "./JobDetailPage.vue";
 
 const props = defineProps<{
   initialExpectationId?: string;
@@ -397,7 +397,13 @@ function closeDetails() { selected.value = null; }
       </button>
     </div>
     <p v-if="notice" class="note" role="status">{{ notice }}</p>
-    <template v-if="editing">
+    <JobDetailPage v-if="selected" :job="selected.job" @back="closeDetails">
+      <template #actions>
+        <button type="button" :class="targets.has(selected.job.id) ? 'secondary' : 'primary'" :disabled="targets.has(selected.job.id) || adding.includes(selected.job.id)" @click="addTarget(selected.job)">{{ targets.has(selected.job.id) ? '已添加' : adding.includes(selected.job.id) ? '添加中…' : '添加为目标' }}</button>
+        <button v-if="targets.has(selected.job.id)" type="button" class="link" @click="viewTarget(selected.job)">查看目标</button>
+      </template>
+    </JobDetailPage>
+    <template v-else-if="editing">
       <div class="heading">
         <div>
           <h1>{{ editId ? "编辑求职期望" : "添加求职期望" }}</h1>
@@ -588,7 +594,6 @@ function closeDetails() { selected.value = null; }
           已保存五个期望；需要新增时，请先删除一个。
         </p>
       </section>
-      <button v-if="expectations.length > 1 && activeId !== 'all'" type="button" class="secondary" @click="activeId = 'all'; searchJobs()">应用全部期望（并集）</button>
       <section
         class="job-browser"
         aria-labelledby="browse-heading"
@@ -759,12 +764,6 @@ function closeDetails() { selected.value = null; }
         </div>
       </section>
     </template>
-    <JobDetailDialog :job="selected?.job || null" :match="selected?.match" @close="closeDetails">
-      <template v-if="selected" #actions>
-        <button type="button" class="secondary" :disabled="targets.has(selected.job.id) || adding.includes(selected.job.id)" @click="addTarget(selected.job)">{{ targets.has(selected.job.id) ? '已添加' : adding.includes(selected.job.id) ? '添加中…' : '添加为目标' }}</button>
-        <button v-if="targets.has(selected.job.id)" type="button" class="link" @click="viewTarget(selected.job)">查看目标</button>
-      </template>
-    </JobDetailDialog>
   </div>
 </template>
 

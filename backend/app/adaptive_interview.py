@@ -58,7 +58,7 @@ def context(job, resume):
 
 def question(job, resume, turns, remaining_seconds, config, must_switch=False):
     history = [{'topic': turn['topic'], 'question': turn['question'], 'answer': turn['answer'][:1000], 'score': turn.get('feedback', {}).get('score')} for turn in turns[-6:]]
-    task = ('你是模拟面试官，只与学生讨论目标岗位。根据岗位 JD、已确认简历和历史回答提出一道具体中文问题，或在接近目标时长、缺少有意义的新考察点时结束。'
+    task = ('你是模拟面试官，只与学生讨论目标岗位。根据岗位 JD、所选简历和历史回答提出一道具体中文问题，或在接近目标时长、缺少有意义的新考察点时结束。'
             '覆盖与岗位最相关的实习、项目、比赛或奖项；简历未提及的经历不能假设存在。'
             '上一回答若值得深入且时间充足可继续，否则换考察点；不要机械地按低分追问。'
             '不同考察点用不同 topic；必须切换时不可继续上一 topic。首题必须 action=ask。'

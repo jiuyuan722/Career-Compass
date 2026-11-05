@@ -132,15 +132,15 @@ cd backend
 ..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-直接启动后端读取的是进程环境变量，不会仅因根目录存在 `.env` 就自动加载；Docker Compose 会读取 `.env` 并传入相关配置。密钥不使用任何 `VITE_` 变量，前端配置接口只返回是否配置、提供商与模型名，不返回 Key。“已配置”不代表已经真实联调通过。
+正常启动后端会自动读取项目根目录的 `.env` 中的模型和语音配置，无需每次手动配置 Key；显式设置的进程环境变量优先。数据库连接在应用创建时确定，非容器部署仍需在启动前设置 `DATABASE_URL`；Docker Compose 会将 `.env` 传入容器。密钥不使用任何 `VITE_` 变量，前端配置接口只返回是否配置、提供商与模型名，不返回 Key。“已配置”不代表已经真实联调通过。
 
-若已将密钥保存在项目根目录的 `.env`，从 `backend` 目录启动时显式加载该文件：
+也可以从 `backend` 目录显式指定配置文件：
 
 ```powershell
 ..\.venv\Scripts\python.exe -m uvicorn app.main:app --env-file ../.env --host 127.0.0.1 --port 8000
 ```
 
-`.env.example` 仅供填写示例，不保存真实密钥；`.env` 已被 Git 忽略。
+`.env.example` 仅供填写示例，不保存真实密钥；`.env` 已被 Git 忽略。修改 `.env` 后重启后端以加载新配置。
 
 后端依赖中的 `httpx[socks]` 包含 SOCKS 代理支持，兼容配置了 `HTTP_PROXY`、`HTTPS_PROXY` 和 `ALL_PROXY` 的环境。更新依赖后重启后端工作进程；仅重启自动重载器的父进程可能仍留下旧进程的依赖缓存。
 
@@ -175,7 +175,7 @@ docker compose up --build
 
 Compose 自动执行 Alembic 迁移、创建私有存储桶，并使用独立数据卷。前端代理指向 API 容器，Node 使用 24。默认端口与本地服务相同，请先关闭本项目已启动的服务。数据库与对象存储集成的实际运行仍需 Docker 服务可用。
 
-`.env.example` 列出了可选配置。Compose 自动读取项目根目录 `.env`；直接启动后端时设置环境变量，或使用 `uvicorn --env-file ../.env`。不要提交真实 `.env`。共享部署前更换 Compose 开发口令，配置 HTTPS、`COOKIE_SECURE=true` 和 `ALLOWED_ORIGINS`。
+`.env.example` 列出了可选配置。Compose 会传入项目根目录 `.env`；直接启动的后端会自动读取其中的运行时配置，也可通过进程环境变量覆盖。非容器部署的 `DATABASE_URL` 需在启动前设置。不要提交真实 `.env`。共享部署前更换 Compose 开发口令，配置 HTTPS、`COOKIE_SECURE=true` 和 `ALLOWED_ORIGINS`。
 
 非容器 PostgreSQL 配置使用 `DATABASE_URL=postgresql+psycopg://...`；然后在 backend 目录执行：
 

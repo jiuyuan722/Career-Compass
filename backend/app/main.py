@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 from .database import Base, DATA_DIR, JobExpectation, JobSyncRun, LoginSession, Resource, SharedJob, User, VoiceSession, VoiceSubmission, database, now
-from . import adaptive_interview, analysis, documents, job_filters, job_roles, materials, llm, smart_resume
+from . import adaptive_interview, analysis, documents, job_filters, job_roles, local_env, materials, llm, smart_resume
 from . import speech, voice_interview
 from .sources import zzu
 from .storage import file_store
@@ -211,6 +211,8 @@ def create_app(database_url=None, storage_path=None):
     storage = file_store(storage_path or DATA_DIR / 'files')
     @asynccontextmanager
     async def lifespan(app):
+        if database_url is None and storage_path is None:
+            local_env.load_project_env()
         # Fresh local installs only. Deployed databases are migrated before startup.
         if os.getenv('AUTO_CREATE_SCHEMA', 'true').lower() == 'true':
             Base.metadata.create_all(engine)
@@ -289,6 +291,12 @@ def create_app(database_url=None, storage_path=None):
         if version['status'] != 'confirmed' or job['status'] != 'confirmed':
             raise HTTPException(409, '请先确认简历版本和岗位要求')
         analysis.metadata(payload.mode)
+        return version, job
+    def interview_inputs(session, user, payload):
+        version = resource(session, user, payload.resume_version_id, 'version').payload
+        job = resource(session, user, payload.job_id, 'job').payload
+        if not version.get('text', '').strip() or not job.get('description', '').strip():
+            raise HTTPException(409, '简历或岗位缺少可用内容')
         return version, job
     def public_user(user):
         # Keep the legacy storage key/API field so existing accounts and databases remain usable.
@@ -881,7 +889,7 @@ def create_app(database_url=None, storage_path=None):
     def start_interview(payload: InterviewStart, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         if payload.interaction == 'voice':
             speech.resolve()
-        version, job = confirmed_inputs(session, user, payload)
+        version, job = interview_inputs(session, user, payload)
         model_config = llm.resolve() if payload.mode == 'model' else None
         if payload.mode == 'model':
             first = (adaptive_interview.QuestionDecision(action='ask', question='请做一个简短的自我介绍。', topic='自我介绍')
@@ -910,6 +918,30 @@ def create_app(database_url=None, storage_path=None):
     @app.get('/api/v1/interviews/{interview_id}')
     def interview(interview_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         return interview_view(resource(session, user, interview_id, 'interview').payload)
+    @app.get('/api/v1/interviews/{interview_id}/review')
+    def review_interview(interview_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        current = resource(session, user, interview_id, 'interview').payload
+        turns = [{**turn} for turn in current['turns']]
+        for turn in turns:
+            if turn.get('assessment_status') not in (None, 'done'):
+                turn.pop('feedback', None)
+        result = {**current, 'turns': turns}
+        if current['status'] != 'completed':
+            assessed = [turn for turn in turns if turn.get('feedback')]
+            weight = sum(turn.get('weight', 1) for turn in assessed)
+            score = round(sum(turn['feedback']['score'] * turn.get('weight', 1) for turn in assessed) / weight) if weight else None
+            result['summary'] = {
+                'average': score, 'grade': adaptive_interview.grade(score) if score is not None else '未评价',
+                'suggestions': list(dict.fromkeys(turn['feedback']['suggestion'] for turn in assessed if turn['feedback'].get('suggestion'))),
+                'scoring_note': '阶段性评分仅汇总已提交且已评估的回答，未考察内容不计分。',
+            }
+        return result
+    @app.delete('/api/v1/interviews/{interview_id}', status_code=204)
+    def delete_interview(interview_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, interview_id, 'interview')
+        session.execute(delete(VoiceSubmission).where(VoiceSubmission.interview_id == str(interview_id)))
+        session.execute(delete(VoiceSession).where(VoiceSession.interview_id == str(interview_id)))
+        session.delete(record)
     @app.post('/api/v1/interviews/{interview_id}/answers')
     def submit(interview_id: UUID, payload: Answer, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         record = resource(session, user, interview_id, 'interview')

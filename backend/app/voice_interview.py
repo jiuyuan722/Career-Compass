@@ -27,7 +27,7 @@ def opening_message(resume_snapshot, job_snapshot):
     personal = resume_snapshot.get('content', {}).get('personal', {})
     candidate = personal.get('name') or '同学'
     position = job_snapshot.get('title') or '目标岗位'
-    return f'欢迎 {candidate} 参加职途领航模拟面试。本次面试将围绕 {position} 和你已确认的简历展开。面试现在开始。'
+    return f'欢迎 {candidate} 参加职途领航模拟面试。本次面试将围绕 {position} 和你选择的简历展开。面试现在开始。'
 
 
 class Consent(BaseModel):

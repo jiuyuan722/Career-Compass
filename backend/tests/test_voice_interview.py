@@ -141,6 +141,34 @@ def test_voice_requires_consent_and_missing_configuration_is_explicit(client, mo
     assert '语音' in response.text
 
 
+def test_interview_accepts_unconfirmed_inputs_with_text_and_keeps_snapshots(client, monkeypatch):
+    register(client)
+    resume = client.post('/api/v1/resumes/text', json={'name': '项目简历', 'text': '我使用 Java 完成课程项目。'}).json()
+    version = resume['versions'][0]
+    job = client.post('/api/v1/jobs', json={'title': 'Java 开发', 'description': '负责 Java 服务开发。'}).json()
+    assert version['status'] == 'needs_confirmation'
+    assert job['status'] == 'needs_confirmation'
+    monkeypatch.setenv('DASHSCOPE_API_KEY', 'voice-test-secret')
+    monkeypatch.setenv('DEEPSEEK_API_KEY', 'model-test-secret')
+    monkeypatch.setenv('AI_PROVIDER', 'deepseek')
+    payload = {'resume_version_id': version['id'], 'job_id': job['id'], 'mode': 'model',
+               'interaction': 'voice', 'voice_consent': True}
+    response = client.post('/api/v1/interviews', json=payload)
+    assert response.status_code == 201, response.text
+    interview = response.json()
+    assert interview['resume_snapshot']['status'] == 'needs_confirmation'
+    assert interview['job_snapshot']['status'] == 'needs_confirmation'
+    assert interview['resume_snapshot']['text'] == version['text']
+    assert interview['job_snapshot']['description'] == job['description']
+    text_interview = client.post('/api/v1/interviews', json={
+        'resume_version_id': version['id'], 'job_id': job['id'], 'mode': 'rules',
+    })
+    assert text_interview.status_code == 201, text_interview.text
+    assert client.post('/api/v1/matches', json=payload).status_code == 409
+    assert client.get('/api/v1/resumes').json()[0]['versions'][0]['status'] == 'needs_confirmation'
+    assert client.get('/api/v1/jobs').json()[0]['status'] == 'needs_confirmation'
+
+
 def test_voice_only_submits_after_answer_end_and_rejects_interruption(client, voice):
     root, connection = connect(client, voice)
     assert 'voice-test-secret' not in json.dumps(connection)

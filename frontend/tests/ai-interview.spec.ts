@@ -2,16 +2,87 @@ import { test, expect } from '@playwright/test'
 
 test.use({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } })
 
-test('pending target can be confirmed from interview setup', async ({ page }) => {
+test('history is a separate page with partial reviews, continuation and deletion', async ({ page }) => {
+  await page.request.post('/api/v1/auth/register', { data: { username: `interview-history-${Date.now()}`, password: 'workflow-test-123' } })
+  const resume = await (await page.request.post('/api/v1/resumes/text', { data: { name: '历史简历', text: 'SQL 数据分析项目' } })).json()
+  await page.request.patch(`/api/v1/resume-versions/${resume.versions[0].id}`, { data: { name: '历史简历', text: 'SQL 数据分析项目' } })
+  const job = await (await page.request.post('/api/v1/jobs', { data: { title: '数据工程师', company: '测试企业', description: 'SQL 数据分析', confirmed: true } })).json()
+  const base = { job_id: job.id, job_snapshot: job, resume_snapshot: resume.versions[0], engine: 'model', question_index: 0, questions: ['请做自我介绍。'], turns: [], interaction: 'voice', interview_version: 'adaptive-v1', target_minutes: 20, elapsed_seconds: 0 }
+  let records = [
+    { ...base, id: 'saved-session', status: 'active', summary: null },
+    { ...base, id: 'completed-session', status: 'completed', summary: { average: 80, suggestions: ['补充结果证据'] } },
+  ]
+  await page.route('**/api/v1/interviews', route => route.fulfill({ json: records }))
+  await page.route('**/api/v1/interviews/*/review', route => {
+    const id = route.request().url().split('/').at(-2)
+    const saved = records.find(item => item.id === id)!
+    return route.fulfill({ json: { ...saved, summary: saved.summary || { average: null, suggestions: [] } } })
+  })
+  let failDelete = true
+  await page.route('**/api/v1/interviews/*', route => {
+    if (route.request().method() !== 'DELETE') return route.continue()
+    if (failDelete) { failDelete = false; return route.fulfill({ status: 503, json: { detail: '删除失败，请重试' } }) }
+    records = records.filter(item => !route.request().url().endsWith(item.id))
+    return route.fulfill({ status: 204 })
+  })
+  let exitRequests = 0
+  await page.route('**/api/v1/interviews/*/exit', route => { exitRequests++; return route.fulfill({ json: records[0] }) })
+  let downloads = 0
+  page.on('download', () => downloads++)
+  await page.goto('/')
+  const nav = page.getByRole('navigation', { name: '主导航' })
+  await expect(nav.getByRole('button', { name: '历史记录', exact: true })).toHaveCount(0)
+  await nav.getByRole('button', { name: '模拟面试', exact: true }).click()
+  const history = page.getByRole('region', { name: '面试历史记录' })
+  await expect(history).toHaveCount(0)
+  await page.getByRole('button', { name: '历史记录', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '面试准备' })).toHaveCount(0)
+  await expect(history.locator('.saved-session')).toHaveCount(2)
+  const pending = history.locator('.saved-session').filter({ hasText: '未完成' })
+  await pending.getByRole('button', { name: '查看复盘' }).click()
+  await expect(page.getByRole('heading', { name: '面试复盘', exact: true })).toBeVisible()
+  await expect(page.getByText('未完成 · 阶段复盘')).toBeVisible()
+  await expect(page.getByText('尚未提交回答。')).toBeVisible()
+  expect(records[0].status).toBe('active')
+  await page.getByRole('button', { name: '返回历史记录' }).click()
+  await pending.getByRole('button', { name: '继续面试' }).click()
+  await expect(page.getByRole('heading', { name: '设备与网络检测' })).toBeVisible()
+  await page.getByRole('button', { name: '退出检测', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '面试准备' })).toBeVisible()
+  expect(exitRequests).toBe(0)
+  await page.getByRole('button', { name: '历史记录', exact: true }).click()
+  await history.locator('.saved-session').filter({ hasText: '已完成' }).getByRole('button', { name: '查看复盘' }).click()
+  await expect(page.locator('.review-score')).toContainText('80')
+  await page.getByRole('button', { name: '返回历史记录' }).click()
+  expect(downloads).toBe(0)
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await pending.getByRole('button', { name: '删除', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '删除面试记录' })
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(history.locator('.saved-session')).toHaveCount(2)
+  await pending.getByRole('button', { name: '删除', exact: true }).click()
+  await dialog.getByRole('button', { name: '确认删除' }).click()
+  await expect(page.getByRole('alert')).toContainText('删除失败')
+  await expect(history.locator('.saved-session')).toHaveCount(2)
+  await dialog.getByRole('button', { name: '确认删除' }).click()
+  await expect(history.locator('.saved-session')).toHaveCount(1)
+  await history.getByRole('button', { name: '删除', exact: true }).click()
+  await dialog.getByRole('button', { name: '确认删除' }).click()
+  await expect(history).toContainText('暂无面试记录')
+  await page.reload()
+  await nav.getByRole('button', { name: '模拟面试', exact: true }).click()
+  await page.getByRole('button', { name: '历史记录', exact: true }).click()
+  await expect(history).toContainText('暂无面试记录')
+})
+
+test('unconfirmed resume and target can enter interview device check directly', async ({ page }) => {
   await page.request.post('/api/v1/auth/register', {
     data: { username: `interview-pending-${Date.now()}`, password: 'workflow-test-123' },
   })
   const resume = await (await page.request.post('/api/v1/resumes/text', {
     data: { name: '开发简历', text: '我使用 Java 和 SQL 完成课程项目。' },
   })).json()
-  await page.request.patch(`/api/v1/resume-versions/${resume.versions[0].id}`, {
-    data: { name: '开发简历', text: '我使用 Java 和 SQL 完成课程项目。' },
-  })
   const target = await (await page.request.post('/api/v1/jobs', {
     data: { title: 'Java 工程师', company: '测试企业', description: '负责 Java 开发；使用 SQL 分析数据。' },
   })).json()
@@ -19,18 +90,15 @@ test('pending target can be confirmed from interview setup', async ({ page }) =>
   await page.goto('/')
   const nav = page.getByRole('navigation', { name: '主导航' })
   await nav.getByRole('button', { name: '模拟面试' }).click()
-  await expect(page.getByText('当前岗位尚未确认。')).toBeVisible()
-  await expect(page.getByRole('button', { name: '开始面试' })).toBeDisabled()
-  await page.getByRole('button', { name: '去确认岗位' }).click()
-  const details = page.getByRole('dialog', { name: 'Java 工程师' })
-  await expect(details).toBeVisible()
-  await expect(details).toContainText('负责 Java 开发')
-  await details.getByRole('button', { name: '确认用于面试' }).click()
-  await expect(page.getByRole('status')).toContainText('岗位已确认')
-  await expect(details).not.toBeVisible()
-  expect((await (await page.request.get('/api/v1/jobs')).json()).find((job: { id: string }) => job.id === target.id).status).toBe('confirmed')
-  await nav.getByRole('button', { name: '模拟面试' }).click()
   await expect(page.getByRole('button', { name: '开始面试' })).toBeEnabled()
+  await expect(page.getByText('去确认简历')).toHaveCount(0)
+  await expect(page.getByText('去确认岗位')).toHaveCount(0)
+  await page.getByRole('button', { name: '开始面试' }).click()
+  await expect(page.getByRole('button', { name: '退出检测' })).toBeVisible()
+  expect((await (await page.request.get('/api/v1/jobs')).json()).find((job: { id: string }) => job.id === target.id).status).toBe('needs_confirmation')
+  expect((await (await page.request.get('/api/v1/resumes')).json()).flatMap((item: { versions: { id: string; status: string }[] }) => item.versions).find((version: { id: string }) => version.id === resume.versions[0].id).status).toBe('needs_confirmation')
+  await page.getByRole('button', { name: '退出检测' }).click()
+  await expect(page.getByRole('heading', { name: '面试准备' })).toBeVisible()
 })
 
 test('voice interview checks devices before creating a session and begins with self introduction', async ({ page, context }) => {
@@ -147,6 +215,11 @@ test('voice interview checks devices before creating a session and begins with s
   await expect(exitDialog.getByRole('button', { name: '完成并查看复盘' })).toBeVisible()
   await expect(exitDialog.getByRole('button', { name: '保存未完成记录并退出' })).toBeVisible()
   await expect(exitDialog.getByRole('button', { name: '放弃并删除记录' })).toBeVisible()
+  await exitDialog.getByRole('button', { name: '保存未完成记录并退出' }).click()
+  await expect(page.getByRole('heading', { name: '面试准备' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: '结束面试' })).not.toBeVisible()
+  await page.getByRole('button', { name: '历史记录', exact: true }).click()
+  await expect(page.getByRole('region', { name: '面试历史记录' }).getByRole('button', { name: '继续面试' })).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
