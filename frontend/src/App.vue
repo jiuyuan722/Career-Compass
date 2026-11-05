@@ -15,7 +15,9 @@ import JobDetailDialog from './JobDetailDialog.vue'
 const user = ref<User | null>(null)
 const authMode = ref<'login' | 'register'>('login')
 const loginRole = ref<'student' | 'admin'>('student')
-const account = ref({ username: '', password: '', name: '' })
+const loginAccount = ref({ username: '', password: '', name: '' })
+const registrationAccount = ref({ username: '', password: '', name: '' })
+const account = computed(() => authMode.value === 'register' ? registrationAccount.value : loginAccount.value)
 const section = ref('resume')
 const busy = ref(false)
 const initializing = ref(true)
@@ -175,6 +177,21 @@ function reset() {
   uploadedDraft.value = null; writtenDraft.value = null
   savedExpectationId.value = ''
   jobDraft.value = { title: '', company: '', location: '', description: '', requirements: [] }
+}
+function switchAuthMode(next: 'login' | 'register') {
+  if (busy.value || initializing.value || next === authMode.value) return
+  loginAccount.value.password = ''
+  registrationAccount.value = { username: '', password: '', name: '' }
+  authMode.value = next
+  error.value = ''; notice.value = ''
+}
+function switchLoginRole(role: 'student' | 'admin') {
+  if (busy.value || initializing.value) return
+  if (role === loginRole.value) { switchAuthMode('login'); return }
+  loginAccount.value = { username: '', password: '', name: '' }
+  registrationAccount.value = { username: '', password: '', name: '' }
+  loginRole.value = role; authMode.value = 'login'
+  error.value = ''; notice.value = ''
 }
 function authenticate() { return run(async () => {
   user.value = await api<User>(`/auth/${authMode.value}`, json('POST', { ...account.value, role: loginRole.value, name: account.value.name || '同学' }))
@@ -374,8 +391,8 @@ onMounted(async () => {
   <main v-if="initializing" class="main"><p class="muted" role="status">正在加载工作台…</p></main>
   <main v-else-if="!user" class="auth-shell">
     <div class="auth-intro"><span class="pill">求职准备工作台</span><h1>从你的经历出发，<br>找到前进的方向。</h1><p>整理简历、核对岗位要求、查看证据匹配，<br>再通过模拟面试检验自己的表达。</p><ol><li>上传并确认简历</li><li>保存目标岗位</li><li>分析、修改与练习</li></ol></div>
-    <form class="card auth-card" @submit.prevent="authenticate">
-      <div class="actions" role="group" aria-label="登录身份"><button type="button" :class="loginRole === 'student' ? 'primary' : 'secondary'" :aria-pressed="loginRole === 'student'" @click="loginRole='student'; authMode='login'; error=''">用户登录</button><button type="button" :class="loginRole === 'admin' ? 'primary' : 'secondary'" :aria-pressed="loginRole === 'admin'" @click="loginRole='admin'; authMode='login'; error=''">管理员登录</button></div>
+    <form :key="`${loginRole}-${authMode}`" class="card auth-card" @submit.prevent="authenticate">
+      <div class="actions" role="group" aria-label="登录身份"><button type="button" :class="loginRole === 'student' ? 'primary' : 'secondary'" :aria-pressed="loginRole === 'student'" :disabled="busy" @click="switchLoginRole('student')">用户登录</button><button type="button" :class="loginRole === 'admin' ? 'primary' : 'secondary'" :aria-pressed="loginRole === 'admin'" :disabled="busy" @click="switchLoginRole('admin')">管理员登录</button></div>
       <h2>{{ loginRole === 'admin' ? '管理员登录' : authMode === 'register' ? '创建你的工作台' : '用户登录' }}</h2>
       <p>{{ loginRole === 'admin' ? '请使用管理员账号登录。' : '使用账号和密码，无需填写邮箱。' }}</p>
       <label v-if="authMode === 'register'">姓名<input v-model="account.name" autocomplete="name" required maxlength="80"></label>
@@ -383,7 +400,7 @@ onMounted(async () => {
       <label>密码<input v-model="account.password" type="password" :autocomplete="authMode === 'register' ? 'new-password' : 'current-password'" minlength="10" maxlength="128" required></label>
       <small>密码至少 10 位。</small>
       <button class="primary full" :disabled="busy">{{ authMode === 'register' ? '注册并进入' : '登录' }}</button>
-      <button v-if="loginRole === 'student'" type="button" class="link full" :disabled="busy" @click="authMode = authMode === 'register' ? 'login' : 'register'">{{ authMode === 'register' ? '已有账号，去登录' : '没有账号，去注册' }}</button>
+      <button v-if="loginRole === 'student'" type="button" class="link full" :disabled="busy" @click="switchAuthMode(authMode === 'register' ? 'login' : 'register')">{{ authMode === 'register' ? '已有账号，去登录' : '没有账号，去注册' }}</button>
     </form>
   </main>
   <div v-else class="layout">
