@@ -47,6 +47,28 @@ const selectedJob = computed(() => props.jobs.find(job => job.id === props.jobId
 const ready = computed(() => !!selectedVersion.value?.text?.trim() && !!selectedJob.value?.description?.trim())
 const historySessions = computed(() => props.interviews || [])
 const targetLabel = computed(() => `${targetMinutes.value} 分钟（仅用于安排提问节奏）`)
+const currentModule = computed(() => {
+  const session = props.session
+  return session?.modules?.[session.question_index] || '未分类'
+})
+const coveredModuleCount = computed(() => {
+  const session = props.session
+  if (!session) return 0
+  const modules = session.turns.map(turn => turn.module).filter(Boolean)
+  if (session.question_index < session.questions.length && session.modules?.[session.question_index]) {
+    modules.push(session.modules[session.question_index])
+  }
+  return new Set(modules).size
+})
+const inlineReviewGroups = computed(() => {
+  const grouped = new Map<string, { module: string; turns: { turn: Interview['turns'][number]; index: number }[] }>()
+  props.session?.turns.forEach((turn, index) => {
+    const module = turn.module || '未分类'
+    if (!grouped.has(module)) grouped.set(module, { module, turns: [] })
+    grouped.get(module)!.turns.push({ turn, index })
+  })
+  return [...grouped.values()]
+})
 let activeSeconds = 0
 let lastTick = 0
 let timer: ReturnType<typeof setInterval> | undefined
@@ -249,6 +271,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); stopCameraDrag(); relea
           <span v-if="session.status !== 'active'" class="pill">{{ session.status === 'reviewing' ? '正在生成复盘' : session.completion_reason === 'user' ? '用户主动结束' : '面试已完成' }}</span>
           <div class="interviewer-avatar" aria-label="AI 虚拟面试官"><span class="avatar-face">职</span><strong>职途面试官</strong><small>AI 面试官</small></div>
           <p v-if="interviewerAnnouncement && session.status === 'active'" class="opening-announcement">{{ interviewerAnnouncement }}</p>
+          <p v-if="session.status === 'active' && session.question_index < session.questions.length" class="module-progress">{{ currentModule }} · 已覆盖 {{ coveredModuleCount }} 个模块</p>
           <h2 v-if="session.status === 'active' && !interviewerAnnouncement && session.questions[session.question_index]" class="current-question">{{ session.questions[session.question_index] }}</h2>
           <template v-else-if="session.status !== 'active'">
             <h2>{{ session.job_snapshot.title }}</h2>
@@ -271,14 +294,17 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); stopCameraDrag(); relea
         </section>
         <aside v-else class="card transcript-history">
           <h2>回答与复盘</h2>
-          <article v-for="(turn, index) in session.turns" :key="turn.id || index" class="turn">
-            <h3>{{ index + 1 }}. {{ turn.question }}</h3><p class="answer-text">{{ turn.answer }}</p>
-            <template v-if="session.status === 'completed' && turn.feedback">
-              <strong>表达线索 {{ turn.feedback.score }} / 100<span v-if="turn.weight === 1.5"> · 权重 1.5</span></strong>
-              <p>结构 {{ turn.feedback.clarity }}/4 · 方法 {{ turn.feedback.method }}/4 · 结果 {{ turn.feedback.result }}/4</p>
-              <blockquote>回答依据：{{ turn.feedback.evidence }}</blockquote><p>{{ turn.feedback.suggestion }}</p>
-            </template>
-          </article>
+          <section v-for="group in inlineReviewGroups" :key="group.module" class="review-module">
+            <h3>{{ group.module }}</h3>
+            <article v-for="item in group.turns" :key="item.turn.id || item.index" class="turn">
+              <h4>{{ item.index + 1 }}. {{ item.turn.question }}</h4><p class="answer-text">{{ item.turn.answer }}</p>
+              <template v-if="session.status === 'completed' && item.turn.feedback">
+                <strong>表达线索 {{ item.turn.feedback.score }} / 100<span v-if="item.turn.weight === 1.5"> · 权重 1.5</span></strong>
+                <p>结构 {{ item.turn.feedback.clarity }}/4 · 方法 {{ item.turn.feedback.method }}/4 · 结果 {{ item.turn.feedback.result }}/4</p>
+                <blockquote>回答依据：{{ item.turn.feedback.evidence }}</blockquote><p>{{ item.turn.feedback.suggestion }}</p>
+              </template>
+            </article>
+          </section>
         </aside>
       </div>
       <div v-if="session.status === 'active' && devices.cameraStream" ref="cameraElement" class="camera-preview" :style="cameraStyle"><div class="camera-drag-bar" @pointerdown.prevent="startCameraDrag"><span>本地预览</span><button type="button" aria-label="拖动摄像头预览" title="拖动摄像头预览">移动</button></div><video ref="video" autoplay muted playsinline aria-label="本地摄像头预览" /><button class="camera-toggle" type="button" title="关闭摄像头" aria-label="关闭摄像头" @click="disableCamera">×</button></div>
@@ -325,8 +351,11 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); stopCameraDrag(); relea
 .avatar-face { display:grid; place-items:center; width:86px; aspect-ratio:1; border-radius:50%; border:1px solid #d5dce5; background:#f0f3f7; color:#415068; font-size:30px; font-weight:700; }
 .interviewer-avatar small { color:#778194; }
 .interviewer-stage h2 { margin-bottom:4px; }
+.module-progress { color:#526075; font-size:14px; font-weight:650; margin:18px 0 0; }
 .current-question { font-size:20px; line-height:1.5; margin:8px 0 20px; overflow-wrap:anywhere; }
 .eyebrow { color:#526075; font-size:13px; font-weight:650; margin:18px 0 0; }
+.review-module + .review-module { border-top:1px solid #e7ebf0; margin-top:18px; padding-top:12px; }
+.review-module > h3 { margin:0; }
 .time-row { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; border-block:1px solid #edf0f6; padding:10px 0; }
 .response-stage { display:flex; flex-direction:column; }
 .camera-preview,.camera-off { position:fixed; z-index:5; width:190px; overflow:hidden; border-radius:6px; background:#252d3a; color:#f5f7fa; box-shadow:0 2px 12px #0002; }

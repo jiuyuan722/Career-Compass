@@ -10,7 +10,7 @@ test('history is a separate page with partial reviews, continuation and deletion
   const base = { job_id: job.id, job_snapshot: job, resume_snapshot: resume.versions[0], engine: 'model', question_index: 0, questions: ['请做自我介绍。'], turns: [], interaction: 'voice', interview_version: 'adaptive-v1', target_minutes: 20, elapsed_seconds: 0 }
   let records = [
     { ...base, id: 'saved-session', status: 'active', summary: null },
-    { ...base, id: 'completed-session', status: 'completed', summary: { average: 80, suggestions: ['补充结果证据'] } },
+    { ...base, id: 'completed-session', status: 'completed', turns: [{ question: '你如何验证项目成果？', answer: '我用数据对比验证。', module: '简历经历深挖', feedback: { score: 80, clarity: 3, method: 3, result: 3, evidence: '我用数据对比验证。', suggestion: '补充结果证据' } }], summary: { average: 80, suggestions: ['补充结果证据'] } },
   ]
   await page.route('**/api/v1/interviews', route => route.fulfill({ json: records }))
   await page.route('**/api/v1/interviews/*/review', route => {
@@ -53,6 +53,8 @@ test('history is a separate page with partial reviews, continuation and deletion
   await page.getByRole('button', { name: '历史记录', exact: true }).click()
   await history.locator('.saved-session').filter({ hasText: '已完成' }).getByRole('button', { name: '查看复盘' }).click()
   await expect(page.locator('.review-score')).toContainText('80')
+  await expect(page.locator('.review-module')).toContainText('简历经历深挖')
+  await expect(page.getByRole('heading', { name: '1. 你如何验证项目成果？' })).toBeVisible()
   await page.getByRole('button', { name: '返回历史记录' }).click()
   expect(downloads).toBe(0)
   await page.setViewportSize({ width: 390, height: 844 })
@@ -136,7 +138,7 @@ test('voice interview checks devices before creating a session and begins with s
     createdInterview = {
       id: 'preflight-session', job_id: job.id, job_snapshot: job, resume_snapshot: resumeVersion,
       engine: 'model', status: 'active', question_index: 0, questions: ['请做一个简短的自我介绍。'],
-      topics: ['自我介绍'], turns: [], target_minutes: 20, elapsed_seconds: 0, interaction: 'voice',
+      topics: ['自我介绍'], modules: ['自我介绍与求职动机'], turns: [], target_minutes: 20, elapsed_seconds: 0, interaction: 'voice',
       interview_version: 'adaptive-v1', summary: null, pending_question: false,
     }
     await route.fulfill({ status: 201, json: createdInterview })
@@ -190,6 +192,7 @@ test('voice interview checks devices before creating a session and begins with s
   await page.getByRole('button', { name: '识别基本正确' }).click()
   await page.getByRole('button', { name: '进入面试' }).click()
   await expect(page.getByRole('heading', { name: '请做一个简短的自我介绍。' })).toBeVisible()
+  await expect(page.locator('.module-progress')).toContainText('自我介绍与求职动机')
   await expect.poll(() => played).toEqual(['opening', 'question'])
   await expect(page.getByRole('button', { name: '回答结束' })).toBeVisible()
   expect(created).toBe(true)

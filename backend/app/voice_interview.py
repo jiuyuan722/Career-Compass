@@ -151,6 +151,7 @@ class Coordinator:
                             else:
                                 latest['questions'].append(result.question)
                                 latest['topics'].append(result.topic)
+                                latest.setdefault('modules', []).append(result.module)
                                 if latest.get('switch_topic') and result.topic != latest['switch_topic']:
                                     latest.pop('switch_topic', None)
                         else:
@@ -566,6 +567,7 @@ def install(app, current_user, db):
                     updated = deepcopy(record.payload)
                     index = updated['question_index']
                     updated['turns'].append({'id': str(uuid4()), 'question': updated['questions'][index],
+                        'module': (updated.get('modules') or ['未分类'] * len(updated['questions']))[index],
                         'topic': updated['topics'][index], 'answer': draft_transcript.strip(),
                         'assessment_status': 'pending', 'weight': 1, 'revision': 1})
                     updated.update(question_index=index + 1, pending_question=True, elapsed_seconds=d['elapsed_seconds'])

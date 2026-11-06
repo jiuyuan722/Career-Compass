@@ -121,6 +121,26 @@ def test_confirmation_required_and_job_edit(signed):
     assert signed.patch('/api/v1/jobs/' + job['id'], json=edit).status_code == 409
     assert match(signed, version, updated)['score'] == 100
 
+def test_interview_can_use_selected_unconfirmed_resume_and_job(signed, monkeypatch):
+    resume = signed.post('/api/v1/resumes/text', json={
+        'name': '待确认简历', 'text': 'Java 项目：使用 SQL 完成数据分析。',
+    }).json()
+    job = signed.post('/api/v1/jobs', json={
+        'title': 'Java 工程师', 'company': '测试企业', 'description': '使用 Java 和 SQL 开发。',
+    }).json()
+    assert resume['versions'][0]['status'] == 'needs_confirmation'
+    assert job['status'] == 'needs_confirmation'
+    monkeypatch.setattr(llm, 'resolve', lambda selection=None, required=True:
+                        llm.ModelConfig('deepseek', 'test-model', 'http://127.0.0.1:1', 'test-key'))
+    monkeypatch.setattr(llm, 'generate', lambda schema, *args, **kwargs: schema(
+        action='ask', question='请介绍简历中的 Java 项目。', module='简历经历深挖', topic='Java 项目'))
+    response = signed.post('/api/v1/interviews', json={
+        'resume_version_id': resume['versions'][0]['id'], 'job_id': job['id'], 'mode': 'model',
+    })
+    assert response.status_code == 201, response.text
+    assert response.json()['resume_snapshot']['status'] == 'needs_confirmation'
+    assert response.json()['job_snapshot']['status'] == 'needs_confirmation'
+
 def test_report_evidence_scoring_snapshots_and_export(signed):
     _, version, job = inputs(signed)
     report = match(signed, version, job)
@@ -162,15 +182,18 @@ def test_ai_interview_adapts_hides_feedback_and_restores(signed, monkeypatch):
     config = llm.ModelConfig('deepseek', 'test-model', 'http://127.0.0.1:1', 'test-key')
     monkeypatch.setattr(llm, 'resolve', lambda selection=None, required=True: config)
     decisions = []
+    prompts = []
 
     def fake_generate(schema, task, context, model_config=None):
         if schema is adaptive_interview.QuestionDecision:
             decisions.append(context)
+            prompts.append(task)
             if not context['recent_turns']:
-                return schema(action='ask', question='请介绍 SQL 项目。', topic='SQL 项目')
+                return schema(action='ask', question='请介绍 SQL 项目。', module='简历经历深挖', topic='SQL 项目')
             if context['remaining_seconds'] == 0:
                 return schema(action='finish')
             return schema(action='ask', question='请介绍另一个项目。' if context['must_switch_topic'] else '你如何验证 SQL 效果？',
+                          module='简历经历深挖',
                           topic='其他项目' if context['must_switch_topic'] else 'SQL 项目')
         if schema is adaptive_interview.Assessment:
             score = 0 if context['answer'] == '不知道' else 4
@@ -186,6 +209,7 @@ def test_ai_interview_adapts_hides_feedback_and_restores(signed, monkeypatch):
     iid = state['id']
     assert state['interview_version'] == 'adaptive-v1'
     assert state['questions'] == ['请介绍 SQL 项目。']
+    assert state['modules'] == ['简历经历深挖']
     assert state['target_minutes'] == 5
     for index, (answer, seconds) in enumerate([('不知道', 60), ('不知道', 60), ('我使用 SQL 验证结果', 180)]):
         response = signed.post(f'/api/v1/interviews/{iid}/answers', json={'question_index': index, 'answer': answer, 'active_seconds': seconds})
@@ -200,6 +224,10 @@ def test_ai_interview_adapts_hides_feedback_and_restores(signed, monkeypatch):
     assert decisions[3]['remaining_seconds'] == 0
     assert state['status'] == 'completed'
     assert state['topics'] == ['SQL 项目', 'SQL 项目', '其他项目']
+    assert state['modules'] == ['简历经历深挖'] * 3
+    assert state['turns'][0]['module'] == '简历经历深挖'
+    assert '面试重心放在简历经历深挖和岗位专业能力' in prompts[0]
+    assert '首题属于自我介绍与求职动机' in prompts[0]
     assert state['turns'][1]['weight'] == 1.5
     assert state['elapsed_seconds'] == 300
     assert state['summary']['average'] == 29

@@ -10,13 +10,22 @@ from . import llm
 
 INTERVIEW_VERSION = 'adaptive-v1'
 SCORING_VERSION = 'provisional-expression-v1'
-PROMPT_VERSION = 'adaptive-interview-v1'
+PROMPT_VERSION = 'adaptive-interview-v2'
+
+INTERVIEW_MODULES = (
+    '自我介绍与求职动机',
+    '简历经历深挖',
+    '岗位专业能力',
+    '行为与通用能力',
+    '情境与案例分析',
+)
 
 
 class QuestionDecision(BaseModel):
-    model_config = ConfigDict(json_schema_extra={'example': {'action': 'ask', 'question': '你在项目中如何验证改进结果？', 'topic': '项目成果验证'}})
+    model_config = ConfigDict(json_schema_extra={'example': {'action': 'ask', 'question': '你在项目中如何验证改进结果？', 'module': '简历经历深挖', 'topic': '项目成果验证'}})
     action: Literal['ask', 'finish']
     question: str = Field(default='', max_length=500)
+    module: Literal['自我介绍与求职动机', '简历经历深挖', '岗位专业能力', '行为与通用能力', '情境与案例分析'] = '简历经历深挖'
     topic: str = Field(default='', max_length=120)
 
 
@@ -57,14 +66,18 @@ def context(job, resume):
 
 
 def question(job, resume, turns, remaining_seconds, config, must_switch=False):
-    history = [{'topic': turn['topic'], 'question': turn['question'], 'answer': turn['answer'][:1000], 'score': turn.get('feedback', {}).get('score')} for turn in turns[-6:]]
+    history = [{'module': turn.get('module', ''), 'topic': turn['topic'], 'question': turn['question'], 'answer': turn['answer'][:1000], 'score': turn.get('feedback', {}).get('score')} for turn in turns[-6:]]
     task = ('你是模拟面试官，只与学生讨论目标岗位。根据岗位 JD、所选简历和历史回答提出一道具体中文问题，或在接近目标时长、缺少有意义的新考察点时结束。'
-            '覆盖与岗位最相关的实习、项目、比赛或奖项；简历未提及的经历不能假设存在。'
+            '每道问题必须从以下五个模块中选择一个 module：自我介绍与求职动机、简历经历深挖、岗位专业能力、行为与通用能力、情境与案例分析。'
+            '面试重心放在简历经历深挖和岗位专业能力；优先追问简历中真实写明的项目、实习、比赛或奖项，尤其是个人职责、专业方法、关键决策和可验证结果。'
+            '项目经历归入简历经历深挖；当问题直接检验 JD 所需专业知识或技能时归入岗位专业能力。两者之外的模块仅在与岗位相关且有必要时穿插，不要求每场覆盖全部模块。'
+            '简历未提及的经历不能假设存在；可以要求候选人说明相关能力，但不得假定其做过某个项目或实习。首题属于自我介绍与求职动机。'
             '上一回答若值得深入且时间充足可继续，否则换考察点；不要机械地按低分追问。'
             '不同考察点用不同 topic；必须切换时不可继续上一 topic。首题必须 action=ask。'
             '不要以没有知识库的情况下无法核验的专业结论为唯一评价依据。')
     decision = llm.generate(QuestionDecision, task, {**context(job, resume), 'recent_turns': history,
                                                         'covered_topics': list(dict.fromkeys(t['topic'] for t in turns)),
+                                                        'covered_modules': list(dict.fromkeys(t.get('module', '') for t in turns if t.get('module'))),
                                                         'remaining_seconds': max(0, remaining_seconds), 'must_switch_topic': must_switch}, config)
     if not turns and decision.action != 'ask':
         raise HTTPException(502, '模型未生成首道面试问题，请重试。')

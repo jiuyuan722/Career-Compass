@@ -121,7 +121,7 @@ def test_interview_keeps_its_model_and_failed_feedback_does_not_advance(client, 
     respond, calls = deepseek
     register(client)
     _, version, job = inputs(client)
-    respond({'action': 'ask', 'question': '项目目标是什么？', 'topic': '项目经历'})
+    respond({'action': 'ask', 'question': '项目目标是什么？', 'module': '简历经历深挖', 'topic': '项目经历'})
     started = client.post('/api/v1/interviews', json={'resume_version_id': version['id'], 'job_id': job['id'], 'mode': 'model'})
     assert started.status_code == 201, started.text
     interview = started.json()
@@ -135,10 +135,11 @@ def test_interview_keeps_its_model_and_failed_feedback_does_not_advance(client, 
     unchanged = client.get('/api/v1/interviews/' + interview['id']).json()
     assert unchanged['question_index'] == 0 and unchanged['turns'] == []
     respond({'clarity': 4, 'method': 4, 'result': 4, 'evidence': '通过SQL分析', 'suggestion': '继续说明验证过程'})
-    respond({'action': 'ask', 'question': '如何验证结果？', 'topic': '项目成果'})
+    respond({'action': 'ask', 'question': '如何验证结果？', 'module': '简历经历深挖', 'topic': '项目成果'})
     saved = client.post(endpoint, json=answer)
     assert saved.status_code == 200, saved.text
     assert saved.json()['question_index'] == 1
+    assert saved.json()['modules'] == ['简历经历深挖', '简历经历深挖']
     assert saved.json()['turns'] == [{'question': '项目目标是什么？', 'answer': answer['answer']}]
     assert {call['body']['model'] for call in calls} == {'contract-model-a'}
 

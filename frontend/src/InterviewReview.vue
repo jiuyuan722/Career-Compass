@@ -1,6 +1,16 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { Interview } from './api'
-defineProps<{ session: Interview }>()
+const props = defineProps<{ session: Interview }>()
+const moduleGroups = computed(() => {
+  const grouped = new Map<string, { module: string; turns: { turn: Interview['turns'][number]; index: number }[] }>()
+  props.session.turns.forEach((turn, index) => {
+    const module = turn.module || '未分类'
+    if (!grouped.has(module)) grouped.set(module, { module, turns: [] })
+    grouped.get(module)!.turns.push({ turn, index })
+  })
+  return [...grouped.values()]
+})
 </script>
 
 <template>
@@ -22,17 +32,20 @@ defineProps<{ session: Interview }>()
     <section class="card">
       <h2>回答与复盘</h2>
       <p v-if="!session.turns.length" class="muted">尚未提交回答。</p>
-      <article v-for="(turn, index) in session.turns" :key="turn.id || index" class="review-turn">
-        <h3>{{ index + 1 }}. {{ turn.question }}</h3>
-        <p class="answer-text">{{ turn.answer }}</p>
-        <template v-if="turn.feedback">
-          <strong>表达线索 {{ turn.feedback.score }} / 100<span v-if="turn.weight === 1.5"> · 权重 1.5</span></strong>
-          <p>结构 {{ turn.feedback.clarity }}/4 · 方法 {{ turn.feedback.method }}/4 · 结果 {{ turn.feedback.result }}/4</p>
-          <blockquote>回答依据：{{ turn.feedback.evidence }}</blockquote>
-          <p>{{ turn.feedback.suggestion }}</p>
-        </template>
-        <p v-else class="muted">评估尚未完成</p>
-      </article>
+      <section v-for="group in moduleGroups" :key="group.module" class="review-module">
+        <h3>{{ group.module }}</h3>
+        <article v-for="item in group.turns" :key="item.turn.id || item.index" class="review-turn">
+          <h4>{{ item.index + 1 }}. {{ item.turn.question }}</h4>
+          <p class="answer-text">{{ item.turn.answer }}</p>
+          <template v-if="item.turn.feedback">
+            <strong>表达线索 {{ item.turn.feedback.score }} / 100<span v-if="item.turn.weight === 1.5"> · 权重 1.5</span></strong>
+            <p>结构 {{ item.turn.feedback.clarity }}/4 · 方法 {{ item.turn.feedback.method }}/4 · 结果 {{ item.turn.feedback.result }}/4</p>
+            <blockquote>回答依据：{{ item.turn.feedback.evidence }}</blockquote>
+            <p>{{ item.turn.feedback.suggestion }}</p>
+          </template>
+          <p v-else class="muted">评估尚未完成</p>
+        </article>
+      </section>
     </section>
   </section>
 </template>
@@ -42,6 +55,8 @@ defineProps<{ session: Interview }>()
 .review-score { font-size:32px; font-weight:700; }
 .review-score small { font-size:14px; font-weight:500; }
 .review-turn { border-top:1px solid #e7ebf0; margin-top:16px; padding-top:16px; }
+.review-module + .review-module { border-top:1px solid #e7ebf0; margin-top:18px; padding-top:12px; }
+.review-module > h3 { margin:0; }
 .answer-text { white-space:pre-wrap; overflow-wrap:anywhere; }
 blockquote { margin-inline:0; padding-left:12px; border-left:3px solid #c8def5; overflow-wrap:anywhere; }
 </style>

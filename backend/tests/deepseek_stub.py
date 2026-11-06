@@ -62,8 +62,8 @@ class Handler(BaseHTTPRequestHandler):
             value = {'questions': ['项目目标是什么？', '采用了什么方法？', '如何验证结果？']}
         elif '"title": "QuestionDecision"' in prompt:
             turns = context['recent_turns']
-            value = ({'action': 'ask', 'question': '请介绍一个与岗位相关的项目。', 'topic': '项目经历'} if not turns else
-                     {'action': 'ask', 'question': '你如何验证项目成果？', 'topic': '项目成果'} if len(turns) == 1 else
+            value = ({'action': 'ask', 'question': '请介绍一个与岗位相关的项目。', 'module': '简历经历深挖', 'topic': '项目经历'} if not turns else
+                     {'action': 'ask', 'question': '你如何验证项目成果？', 'module': '简历经历深挖', 'topic': '项目成果'} if len(turns) == 1 else
                      {'action': 'finish', 'question': '', 'topic': ''})
         elif '"title": "Assessment"' in prompt:
             value = {'clarity': 3, 'method': 2, 'result': 2, 'evidence': context['answer'][:10],

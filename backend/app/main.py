@@ -892,13 +892,13 @@ def create_app(database_url=None, storage_path=None):
         version, job = interview_inputs(session, user, payload)
         model_config = llm.resolve() if payload.mode == 'model' else None
         if payload.mode == 'model':
-            first = (adaptive_interview.QuestionDecision(action='ask', question='请做一个简短的自我介绍。', topic='自我介绍')
+            first = (adaptive_interview.QuestionDecision(action='ask', question='请做一个简短的自我介绍。', module='自我介绍与求职动机', topic='自我介绍')
                      if payload.interaction == 'voice' else
                      adaptive_interview.question(job, version, [], payload.target_minutes * 60, model_config))
             return put(session, user, 'interview', {
                 'resume_version_id': version['id'], 'job_id': job['id'], 'resume_snapshot': version, 'job_snapshot': job,
                 'interview_version': adaptive_interview.INTERVIEW_VERSION, 'status': 'active', 'question_index': 0,
-                'questions': [first.question], 'topics': [first.topic], 'turns': [], 'target_minutes': payload.target_minutes,
+                'questions': [first.question], 'topics': [first.topic], 'modules': [first.module], 'turns': [], 'target_minutes': payload.target_minutes,
                 'elapsed_seconds': 0, 'summary': None,
                 'interaction': payload.interaction,
                 **analysis.metadata(payload.mode, model_config),
@@ -956,21 +956,23 @@ def create_app(database_url=None, storage_path=None):
         model_config = llm.resolve({'provider': current.get('provider', 'ollama'), 'model': current.get('model')}) if current['engine'] == 'model' else None
         if current.get('interview_version') == adaptive_interview.INTERVIEW_VERSION:
             topic = current['topics'][current['question_index']]
+            module = (current.get('modules') or ['未分类'] * len(current['questions']))[current['question_index']]
             result = adaptive_interview.assess(payload.answer, q, topic, current['job_snapshot'], current['resume_snapshot'], model_config)
             consecutive_low = adaptive_interview.repeated_low(current['turns'], topic, result['score'])
-            turns = current['turns'] + [{'question': q, 'topic': topic, 'answer': payload.answer, 'feedback': result,
+            turns = current['turns'] + [{'question': q, 'module': module, 'topic': topic, 'answer': payload.answer, 'feedback': result,
                                          'weight': 1.5 if consecutive_low else 1}]
             elapsed = round(current['elapsed_seconds'] + payload.active_seconds, 1)
             remaining = current['target_minutes'] * 60 - elapsed
             next_step = adaptive_interview.question(
                 current['job_snapshot'], current['resume_snapshot'], turns, remaining, model_config, consecutive_low)
             completed = next_step.action == 'finish'
-            questions, topics = list(current['questions']), list(current['topics'])
+            questions, topics, modules = list(current['questions']), list(current['topics']), list(current.get('modules', []))
             if not completed:
                 questions.append(next_step.question)
                 topics.append(next_step.topic)
+                modules.append(next_step.module)
             summary = adaptive_interview.summary(turns, current['job_snapshot'], current['resume_snapshot'], model_config, False) if completed else None
-            record.payload = {**current, 'questions': questions, 'topics': topics, 'turns': turns,
+            record.payload = {**current, 'questions': questions, 'topics': topics, 'modules': modules, 'turns': turns,
                               'question_index': current['question_index'] + 1, 'elapsed_seconds': elapsed,
                               'status': 'completed' if completed else 'active', 'summary': summary}
             session.flush()

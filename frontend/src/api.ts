@@ -22,7 +22,8 @@ export type FilterOptions = Record<'locations' | 'positions' | 'industries' | 'j
 export type Recommendation = { id: string; criteria: Partial<RecommendationFilters> & { resume_version_id: string }; excluded_count?: number; engine: string; note: string; jobs: { job: SharedJob; priority_score: number; coverage: number; priority: string; items: { requirement: string; status: string; explanation: string; job_evidence: string; resume_evidence: string }[] }[] }
 export type Diagnosis = { keyword_gaps: string[]; suggestions: string[]; rewrite_draft: string; note: string; engine: string }
 export type Report = { id: string; created_at: string; resume_version_id: string; job_id: string; job_snapshot: Job; resume_snapshot: Version; score: number; coverage: number; dimensions: Record<string, number>; engine: string; model: string; scoring_version: string; diagnosis: Diagnosis; items: { requirement: string; category: string; status: string; explanation: string; job_evidence: string; resume_evidence: string }[] }
-export type Interview = { id: string; job_id: string; job_snapshot: Job; resume_snapshot: Version; engine: string; status: string; question_index: number; questions: string[]; interview_version?: string; interaction?: 'text' | 'voice'; pending_question?: boolean; pending_closing?: boolean; completion_reason?: 'natural' | 'user' | null; resumable?: boolean; voice_error?: string; topics?: string[]; target_minutes?: number; elapsed_seconds?: number; turns: { id?: string; question: string; answer: string; assessment_status?: string; topic?: string; weight?: number; feedback?: { score: number; clarity: number; method: number; result: number; evidence: string; suggestion: string; resume_gap_note?: string } }[]; summary: { average: number | null; grade?: string; strengths?: string[]; improvements?: string[]; suggestions: string[]; early_end?: boolean; professional_note?: string; scoring_note?: string } | null }
+export type InterviewModule = '自我介绍与求职动机' | '简历经历深挖' | '岗位专业能力' | '行为与通用能力' | '情境与案例分析'
+export type Interview = { id: string; job_id: string; job_snapshot: Job; resume_snapshot: Version; engine: string; status: string; question_index: number; questions: string[]; interview_version?: string; interaction?: 'text' | 'voice'; pending_question?: boolean; pending_closing?: boolean; completion_reason?: 'natural' | 'user' | null; resumable?: boolean; voice_error?: string; topics?: string[]; modules?: InterviewModule[]; target_minutes?: number; elapsed_seconds?: number; turns: { id?: string; question: string; answer: string; assessment_status?: string; topic?: string; module?: InterviewModule; weight?: number; feedback?: { score: number; clarity: number; method: number; result: number; evidence: string; suggestion: string; resume_gap_note?: string } }[]; summary: { average: number | null; grade?: string; strengths?: string[]; improvements?: string[]; suggestions: string[]; early_end?: boolean; professional_note?: string; scoring_note?: string } | null }
 export function errorMessage(detail: unknown): string {
   if (typeof detail === 'string') return detail
   if (detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string') return detail.message
@@ -44,6 +45,9 @@ export function currentVersion(resumes: Resume[], id: string): Version | undefin
 }
 export function canAnalyze(version?: Version, job?: Job): boolean {
   return version?.status === 'confirmed' && job?.status === 'confirmed'
+}
+export function canStartInterview(version?: Version, job?: Job): boolean {
+  return !!version?.text?.trim() && !!job?.description?.trim()
 }
 export const categoryName = (value: string) => ({ skill: '技能与职责', experience: '经验', education: '学历', other: '其他' }[value] || value)
 export const statusName = (value: string) => ({ confirmed: '已确认', needs_confirmation: '待确认', parse_failed: '解析失败', active: '进行中', completed: '已完成' }[value] || value)

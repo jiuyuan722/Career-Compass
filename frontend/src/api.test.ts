@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { canAnalyze, currentVersion, errorMessage, api } from './api'
+import { canAnalyze, canStartInterview, currentVersion, errorMessage, api } from './api'
 import type { Resume, Job } from './api'
 
 describe('workflow prerequisites', () => {
@@ -14,6 +14,13 @@ describe('workflow prerequisites', () => {
     expect(canAnalyze(currentVersion(resumes, 'confirmed'), { ...job, status: 'needs_confirmation' })).toBe(false)
     expect(canAnalyze(currentVersion(resumes, 'confirmed'), job)).toBe(true)
     expect(canAnalyze(undefined, job)).toBe(false)
+  })
+  it('allows interview practice with selected inputs that contain text before confirmation', () => {
+    const resumes: Resume[] = [{ id: 'r', name: '简历', versions: [{ id: 'draft', resume_id: 'r', name: '简历', number: 1, status: 'needs_confirmation', text: 'SQL 项目经历', parse_error: null }] }]
+    const job: Job = { id: 'j', title: '分析', company: '', location: '', description: 'SQL 数据分析', requirements: [], revision: 1, status: 'needs_confirmation' }
+    expect(canStartInterview(currentVersion(resumes, 'draft'), job)).toBe(true)
+    expect(canStartInterview({ ...resumes[0].versions[0], text: '' }, job)).toBe(false)
+    expect(canStartInterview(resumes[0].versions[0], { ...job, description: '' })).toBe(false)
   })
 })
 describe('API errors', () => {

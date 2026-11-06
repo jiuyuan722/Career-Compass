@@ -58,6 +58,7 @@ def test_voice_interview_starts_with_self_introduction_and_can_be_saved_or_disca
     interview_id = voice['id']
     assert voice['questions'][0] == '请做一个简短的自我介绍。'
     assert voice['topics'][0] == '自我介绍'
+    assert voice['modules'][0] == '自我介绍与求职动机'
 
     root = f'/api/v1/interviews/{interview_id}'
     saved = client.post(root + '/exit', json={'action': 'save'})
@@ -194,6 +195,7 @@ def test_voice_only_submits_after_answer_end_and_rejects_interruption(client, vo
     current = client.get(root).json()
     assert len(current['turns']) == 1
     assert current['turns'][0]['answer'] == '我用 SQL 验证了项目结果。'
+    assert client.get(root + '/review').json()['turns'][0]['module'] == '自我介绍与求职动机'
     assert 'feedback' not in current['turns'][0]
     assert client.post(root + '/answers', json={'answer': '绕过语音状态机', 'question_index': 1}).status_code == 409
 
