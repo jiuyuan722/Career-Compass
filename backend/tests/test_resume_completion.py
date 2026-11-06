@@ -79,3 +79,46 @@ def test_old_expectation_receipt_cannot_bypass_completion_conflict_check(client)
     assert response.status_code == 409
     assert client.get('/api/v1/job-expectations').json() == [changed]
     assert len(client.get('/api/v1/resumes').json()[0]['versions']) == 1
+
+
+def test_structured_manual_resume_creates_one_confirmed_version_and_syncs_expectations(client):
+    register(client)
+    body = completion({'content': {'personal': {'name': '张华'}, 'other': '隐藏正文'}})
+    url = '/api/v1/resumes/structured'
+    response = client.post(url, json=body)
+    assert response.status_code == 201, response.text
+    result = response.json()
+    version = result['version']
+    assert version['status'] == 'confirmed'
+    assert version['number'] == 1
+    assert version['text'] == '姓名：张华'
+    assert version['expectation_snapshot'] == result['expectations']
+    assert client.post(url, json=body).json() == result
+    resumes = client.get('/api/v1/resumes').json()
+    assert len(resumes) == 1
+    assert resumes[0]['structured_manual'] is True
+    assert resumes[0]['versions'] == [version]
+    assert client.get('/api/v1/job-expectations').json() == result['expectations']
+
+
+def test_structured_manual_save_without_expectation_edits_uses_current_saved_groups(client):
+    register(client)
+    saved = client.post('/api/v1/job-expectations', json={'filters': {'locations': ['北京']}}).json()
+    body = {'request_id': str(uuid4()), 'resume': {'name': '手填简历', 'content': {'advantages': '编写课程项目'}}}
+    result = client.post('/api/v1/resumes/structured', json=body)
+    assert result.status_code == 201, result.text
+    assert result.json()['version']['expectation_snapshot'] == [saved]
+    assert client.get('/api/v1/job-expectations').json() == [saved]
+
+
+def test_structured_manual_save_conflict_and_validation_leave_no_partial_resume(client):
+    register(client)
+    saved = client.post('/api/v1/job-expectations', json={'filters': {'locations': ['北京']}}).json()
+    body = completion({'content': {'advantages': '编写课程项目'}})
+    url = '/api/v1/resumes/structured'
+    assert client.post(url, json=body).status_code == 409
+    body['expectations']['base'] = [{'id': saved['id'], 'revision': saved['revision']}]
+    body['resume']['source_spans'] = {'advantages': [0, 999]}
+    assert client.post(url, json=body).status_code == 422
+    assert client.get('/api/v1/resumes').json() == []
+    assert client.get('/api/v1/job-expectations').json() == [saved]

@@ -5,7 +5,7 @@ import type { ExpectationFilters, ExpectationState, FilterOptions, JobExpectatio
 import { clone, emptyFilters } from './resumeContent'
 import SearchMultiSelect from './SearchMultiSelect.vue'
 
-const props = defineProps<{ state?: ExpectationState; parsed?: Partial<ExpectationFilters>; parsedGroups?: Partial<ExpectationFilters>[]; busy: boolean; active: boolean; expectationConflictRevision?: number }>()
+const props = defineProps<{ state?: ExpectationState; parsed?: Partial<ExpectationFilters>; parsedGroups?: Partial<ExpectationFilters>[]; busy: boolean; active: boolean; deferSave?: boolean; expectationConflictRevision?: number }>()
 const emit = defineEmits<{ 'update:state': [state: ExpectationState]; saved: [id: string]; ready: [ready: boolean] }>()
 const local = ref<ExpectationState>(clone(props.state || { base: [], items: [], dirty: false }))
 const options = ref<FilterOptions>({ locations: [], positions: [], industries: [], job_functions: [], majors: [] })
@@ -91,13 +91,14 @@ async function recheck() {
     const original = new Set(local.value.base.map(item => item.id))
     for (const item of saved) if (!original.has(item.id) && !local.value.items.some(row => row.id === item.id)) local.value.items.push({ id: item.id, filters: clone(item.filters) })
     local.value.base = saved.map(item => ({ id: item.id, revision: item.revision })); local.value.requestId = undefined
-    error.value = ''; conflict.value = false; notice.value = '已载入最新记录版本，请核对保留的草稿，再点击完成。'
+    error.value = ''; conflict.value = false; notice.value = '已载入最新期望，请核对后保存。'
   } catch (e) { error.value = e instanceof Error ? e.message : '重新核对失败' }
   finally { loading.value = false }
 }
 async function save() {
   if (saving.value || loading.value) return
   if (local.value.items.length > 5) { error.value = '最多保存五组期望，请先调整，当前草稿已保留。'; return }
+  if (props.deferSave) { editing.value = false; return }
   saving.value = true; error.value = ''; notice.value = ''
   const signature = JSON.stringify({ base: local.value.base, items: local.value.items })
   if (signature !== local.value.signature) { local.value.signature = signature; local.value.requestId = crypto.randomUUID() }
@@ -116,7 +117,7 @@ const roleName = (value: string) => (options.value.roles || options.value.positi
 <template>
   <section class="resume-section" aria-label="期望职位" :aria-busy="loading || saving">
     <div class="section-heading"><h3>期望职位</h3><button v-if="!editing" type="button" class="link" :disabled="loading || !loaded || busy" @click="begin">编辑期望职位</button></div>
-    <p class="muted">每组条件同时满足，多组推荐结果合并去重。可点击“完成”单独同步，或在页面底部统一保存。</p>
+    <p class="muted">{{ deferSave ? '选填，随简历保存。' : '多组推荐结果合并去重，可单独同步或随简历保存。' }}</p>
     <p v-if="loading" role="status">正在加载期望…</p>
     <p v-if="notice" class="note" role="status">{{ notice }}</p>
     <div v-if="error" role="alert"><p class="error-text">{{ error }}</p><button v-if="!loaded" class="secondary" type="button" @click="load">重试加载</button><button v-if="conflict" class="secondary" type="button" @click="recheck">重新核对</button></div>

@@ -187,7 +187,7 @@ class ExpectationSet(BaseModel):
 class ResumeCompletion(BaseModel):
     request_id: UUID
     resume: ResumeConfirmation
-    expectations: ExpectationSet
+    expectations: ExpectationSet | None = None
 
     @model_validator(mode='before')
     @classmethod
@@ -520,18 +520,37 @@ def create_app(database_url=None, storage_path=None):
         return storage.response(key, record.payload['filename'])
     @app.post('/api/v1/resume-versions/{version_id}/complete', status_code=201)
     def complete_resume(version_id: UUID, payload: ResumeCompletion, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return save_structured_resume(payload, user, session, version_id)
+    @app.post('/api/v1/resumes/structured', status_code=201)
+    def create_structured_resume(payload: ResumeCompletion, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return save_structured_resume(payload, user, session)
+    def save_structured_resume(payload, user, session, version_id=None):
         lock_expectations(session, user)
-        old = resource(session, user, version_id, 'version')
-        request = {'version_id': str(version_id), **payload.model_dump(mode='json')}
+        if version_id is not None:
+            resource(session, user, version_id, 'version')
+        request = {'version_id': str(version_id) if version_id is not None else None, **payload.model_dump(mode='json')}
         previous = session.scalar(select(Resource).where(Resource.owner_id == user.id, Resource.kind == 'resume_completion', Resource.source_key == str(payload.request_id)))
         if previous:
             if previous.payload['request'] != request:
                 raise HTTPException(409, '请勿重复使用不同内容的保存请求')
             return previous.payload['result']
-        saved = apply_expectation_set(payload.expectations, user, session)
-        confirmed = confirm_resume(version_id, payload.resume, user, session)
+        saved = apply_expectation_set(payload.expectations, user, session) if payload.expectations is not None else expectations(user, session)
+        if version_id is not None:
+            confirmed = confirm_resume(version_id, payload.resume, user, session)
+        else:
+            resume = payload.resume
+            if resume.source_spans or resume.content_evidence:
+                raise HTTPException(422, '新建手填简历没有解析来源')
+            record = put(session, user, 'resume', {'name': resume.name, 'structured_manual': True})
+            current = documents.structure(resume.text)
+            current.update(content=resume.content.model_dump(), source_spans={}, content_evidence={},
+                           protected_paths=resume.protected_paths, expectation_snapshot=saved)
+            confirmed = put(session, user, 'version', {
+                'resume_id': record.id, 'name': resume.name, 'number': 1,
+                'status': 'confirmed', 'parse_error': None, **current,
+            }, record.id).payload
         result = {'version': confirmed, 'expectations': saved}
-        receipt = put(session, user, 'resume_completion', {'request': request, 'result': result}, old.parent_id)
+        receipt = put(session, user, 'resume_completion', {'request': request, 'result': result}, confirmed['resume_id'])
         receipt.source_key = str(payload.request_id)
         return result
     def remove_related(session, user, records, ids):

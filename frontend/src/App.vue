@@ -2,11 +2,12 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { api, json, canAnalyze, canStartInterview, currentVersion, categoryName, statusName } from './api'
 import type { User, Resume, Version, Job, Report, Interview, SharedJob, ResumeDraft, JobExpectation } from './api'
-import { clone, emptyFilters } from './resumeContent'
+import { clone, emptyContent, hasExpectationFilters, hasResumeContent } from './resumeContent'
 import JobExpectationWorkspace from './JobExpectationWorkspace.vue'
 import AiInterviewWorkspace from './AiInterviewWorkspace.vue'
 import ResumeOnboarding from './ResumeOnboarding.vue'
 import ResumeDocument from './ResumeDocument.vue'
+import StructuredResumeEditor from './StructuredResumeEditor.vue'
 import ResumeVersionHistory from './ResumeVersionHistory.vue'
 import MaterialsWorkspace from './MaterialsWorkspace.vue'
 import TargetJobList from './TargetJobList.vue'
@@ -49,48 +50,73 @@ const ready = computed(() => canAnalyze(version.value, selectedJob.value))
 const interviewReady = computed(() => canStartInterview(version.value, selectedJob.value))
 const resumeDraft = ref<ResumeDraft>({ name: '', text: '' })
 const resumeDrafts = new Map<string, ResumeDraft>()
+const manualDrafts = ref(new Map<string, { draft: ResumeDraft; updatedAt: string }>())
 const editorVersionId = ref('')
+const manualDraftId = ref('')
+const editorId = computed(() => manualDraftId.value || editorVersionId.value)
 const editorVersion = computed(() => currentVersion(resumes.value, editorVersionId.value))
-let completionRequest: { signature: string; id: string } | undefined
+const editorResume = computed(() => resumes.value.find(item => item.id === editorVersion.value?.resume_id))
+const manualEditor = computed(() => !!manualDraftId.value || !!editorResume.value?.structured_manual)
+const completionRequests = new Map<string, { signature: string; id: string }>()
 const expectationConflictRevision = ref(0)
-type ResumeDraftSnapshot = { versionId: string; draft: ResumeDraft }
-const uploadedDraft = ref<ResumeDraftSnapshot | null>(null)
-const writtenDraft = ref<ResumeDraftSnapshot | null>(null)
-const hasUploadedResume = computed(() => resumes.value.some(item => !!item.filename))
-function rememberResumeDraft() {
-  const snapshot = { versionId: editorVersionId.value, draft: clone(resumeDraft.value) }
-  if (snapshot.versionId) resumeDrafts.set(snapshot.versionId, snapshot.draft)
-  if (resumeScreen.value === 'supplement' || (resumeScreen.value === 'edit' && resumes.value.some(item => item.filename && item.versions.some(v => v.id === editorVersionId.value)))) uploadedDraft.value = snapshot
-  else if (resumeScreen.value === 'manual' || resumeScreen.value === 'edit') writtenDraft.value = snapshot
+const resumeScreen = ref<'home' | 'entry' | 'structured' | 'legacy'>('home')
+function latestVersion(resume: Resume) {
+  return resume.versions.reduce<Version | undefined>((latest, item) => !latest || item.number > latest.number ? item : latest, undefined)
 }
-function updateResumeDraft(draft: ResumeDraft) { resumeDraft.value = draft; rememberResumeDraft() }
-function updateUploadedDraft(draft: ResumeDraft, sourceVersionId: string) {
-  if (sourceVersionId === editorVersionId.value && resumeScreen.value === 'supplement') updateResumeDraft(draft)
+const resumeRows = computed(() => {
+  const saved = resumes.value.flatMap(item => {
+    const version = latestVersion(item)
+    return version ? [{ id: item.id, name: version.name, status: statusName(version.status), updatedAt: version.created_at || '' }] : []
+  })
+  const drafts = [...manualDrafts.value].map(([id, entry]) => ({ id, name: entry.draft.name.trim() || '我的简历', status: '未保存', updatedAt: entry.updatedAt }))
+  return [...drafts, ...saved].sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
+})
+function updateResumeDraft(draft: ResumeDraft) {
+  resumeDraft.value = draft
+  if (manualDraftId.value) {
+    if (hasResumeContent(draft.content)) manualDrafts.value.set(manualDraftId.value, { draft: clone(draft), updatedAt: new Date().toISOString() })
+    else manualDrafts.value.delete(manualDraftId.value)
+  } else if (editorVersionId.value) resumeDrafts.set(editorVersionId.value, clone(draft))
 }
-type ResumeScreen = 'default' | 'entry' | 'preferences' | 'manual' | 'edit' | 'supplement'
-const resumeScreen = ref<ResumeScreen>('default')
-const resumeTrail = ref<ResumeScreen[]>([])
-const onboarding = ref<InstanceType<typeof ResumeOnboarding> | null>(null)
-function showResume(screen: ResumeScreen) {
-  if (resumeScreen.value !== screen) resumeTrail.value.push(resumeScreen.value)
-  resumeScreen.value = screen
+function updateStructuredDraft(draft: ResumeDraft, sourceId: string) {
+  if (sourceId === editorId.value && section.value === 'resume' && resumeScreen.value === 'structured') updateResumeDraft(draft)
 }
-function backResume() {
-  rememberResumeDraft()
-  resumeScreen.value = resumeTrail.value.pop() || 'default'
-  if (resumeScreen.value === 'entry') { resumeTrail.value = []; onboarding.value?.showEntries() }
+function backResume() { resumeScreen.value = 'home' }
+function newResume() { resumeScreen.value = 'entry' }
+function navigate(destination: string) {
+  if (destination === 'resume') backResume()
+  section.value = destination
 }
-function newResume() { rememberResumeDraft(); onboarding.value?.showEntries(); resumeTrail.value = []; resumeScreen.value = 'entry' }
-function openWrittenPreferences() { resumeTrail.value = ['entry']; resumeScreen.value = 'preferences' }
-function continueUploadedResume() { return run(async () => {
-  const cached = uploadedDraft.value
-  const saved = cached && currentVersion(resumes.value, cached.versionId) || resumes.value.find(item => item.filename)?.versions[0]
-  if (!saved) return
-  chooseEditor(saved.id)
-  if (cached?.versionId === saved.id) resumeDraft.value = { ...cached.draft }
-  resumeTrail.value = ['entry']; resumeScreen.value = 'supplement'
-  await onboarding.value?.prepareUpload(saved)
-}) }
+function openResume(id: string) {
+  const draft = manualDrafts.value.get(id)
+  if (draft) {
+    chooseEditor(''); manualDraftId.value = id; resumeDraft.value = clone(draft.draft)
+    resumeScreen.value = 'structured'
+  } else {
+    const item = resumes.value.find(resume => resume.id === id)
+    const saved = item && latestVersion(item)
+    if (saved) void editHistoricalVersion(saved)
+  }
+}
+function removeResume(id: string) {
+  const item = resumes.value.find(resume => resume.id === id)
+  const saved = item && latestVersion(item)
+  if (!saved || busy.value || !window.confirm(`删除「${saved.name}」及其所有版本、相关报告和面试记录？`)) return
+  return run(async () => {
+    await api(`/resumes/${id}`, json('DELETE'))
+    await load()
+    notice.value = '简历已删除。'
+  })
+}
+function openResumeDiagnosis(id: string) {
+  const item = resumes.value.find(resume => resume.id === id)
+  const saved = item && latestVersion(item)
+  if (saved?.status !== 'confirmed') return
+  chooseVersion(saved.id)
+  match.value = reports.value.find(report => report.resume_version_id === saved.id) || null
+  if (match.value) jobId.value = match.value.job_id
+  section.value = 'diagnosis'
+}
 const expectationRevision = ref(0)
 const savedExpectationId = ref('')
 function expectationSaved(id: string) { savedExpectationId.value = id; expectationRevision.value++ }
@@ -100,13 +126,16 @@ const editingJob = ref<Job | null>(null)
 const targetDetails = ref<Job | null>(null)
 const targetDetailsJob = computed(() => targetDetails.value ? { ...targetDetails.value.source_snapshot, id: targetDetails.value.id, title: targetDetails.value.title, company: targetDetails.value.company, location: targetDetails.value.location, description: targetDetails.value.description, source_url: targetDetails.value.source_url, description_quality: targetDetails.value.description_warning ? 'needs_review' : 'readable' } : null)
 const jobEditorOpen = ref(false)
-watch(section, (next, previous) => { if (previous === 'jobs' && next !== 'jobs') { jobEditorOpen.value = false; targetDetails.value = null } })
+watch(section, (next, previous) => {
+  if (previous === 'jobs' && next !== 'jobs') { jobEditorOpen.value = false; targetDetails.value = null }
+  if (previous === 'resume' && next !== 'resume') backResume()
+})
 const match = ref<Report | null>(null)
 const interview = ref<Interview | null>(null)
 const answer = ref('')
 const mode = ref<'rules' | 'model'>('rules')
 const config = ref({ model_configured: false, model: '', shared_jobs_enabled: false, zzu_publication_enabled: false })
-const nav = computed(() => user.value?.is_admin ? [{ key: 'admin', label: '岗位审核' }] : [{ key: 'overview', label: '总览' }, { key: 'resume', label: '我的简历' }, { key: 'materials', label: '就业材料' }, { key: 'recommend', label: '岗位推荐' }, { key: 'jobs', label: '目标岗位' }, { key: 'diagnosis', label: '简历诊断' }, { key: 'interview', label: '模拟面试' }])
+const nav = computed(() => user.value?.is_admin ? [{ key: 'admin', label: '岗位审核' }] : [{ key: 'overview', label: '总览' }, { key: 'resume', label: '我的简历' }, { key: 'materials', label: '就业材料' }, { key: 'recommend', label: '岗位推荐' }, { key: 'jobs', label: '目标岗位' }, { key: 'interview', label: '模拟面试' }])
 
 async function run(task: () => Promise<void>, message = '正在处理，请稍候…') {
   if (busy.value || initializing.value) return
@@ -118,23 +147,19 @@ function chooseVersion(id: string) {
 }
 function chooseEditor(id: string) {
   expectationConflictRevision.value = 0
+  manualDraftId.value = ''
   editorVersionId.value = id
   const v = currentVersion(resumes.value, id)
   resumeDraft.value = { name: v?.name || '', text: v?.text || '', ...(v?.content ? { content: JSON.parse(JSON.stringify(v.content)), sourceSpans: v.source_spans, contentEvidence: v.content_evidence, protectedPaths: v.protected_paths, aiStatus: v.ai_status, suggestedExpectations: v.suggested_expectations } : {}) }
 }
 function editHistoricalVersion(saved: Version) { return run(async () => {
-  rememberResumeDraft()
   const cached = resumeDrafts.get(saved.id)
   chooseEditor(saved.id)
   if (cached) resumeDraft.value = clone(cached)
-  if (resumes.value.find(item => item.id === saved.resume_id)?.filename) {
-    resumeScreen.value = 'supplement'; resumeTrail.value = ['entry']
-    await nextTick(); await onboarding.value?.prepareUpload(saved)
-  } else { resumeScreen.value = 'edit'; resumeTrail.value = ['entry'] }
+  resumeScreen.value = editorResume.value?.filename || manualEditor.value ? 'structured' : 'legacy'
   section.value = 'resume'
-  rememberResumeDraft()
 }) }
-async function load(restoreEditor = false) {
+async function load() {
   if (user.value?.is_admin) {
     section.value = 'admin'
     adminJobs.value = await api<SharedJob[]>('/admin/jobs')
@@ -145,37 +170,25 @@ async function load(restoreEditor = false) {
   sharedJobs.value = shared
   const knownVersions = new Set(r.flatMap(item => item.versions).map(item => item.id))
   const editorRemoved = !!editorVersionId.value && !knownVersions.has(editorVersionId.value)
-  for (const id of resumeDrafts.keys()) if (!knownVersions.has(id)) resumeDrafts.delete(id)
-  if (uploadedDraft.value && !knownVersions.has(uploadedDraft.value.versionId)) uploadedDraft.value = null
-  if (writtenDraft.value?.versionId && !knownVersions.has(writtenDraft.value.versionId)) writtenDraft.value = null
-  if (editorRemoved) { chooseEditor(''); resumeScreen.value = 'default'; resumeTrail.value = []; onboarding.value?.showEntries() }
+  for (const id of resumeDrafts.keys()) {
+    if (!knownVersions.has(id)) { resumeDrafts.delete(id); completionRequests.delete(id) }
+  }
+  if (editorRemoved) { chooseEditor(''); backResume() }
   const next = currentVersion(r, versionId.value) || r.flatMap(x => x.versions).find(v => v.status === 'confirmed') || r[0]?.versions[0]
   chooseVersion(next?.id || '')
   if (!j.some(x => x.id === jobId.value)) jobId.value = j.find(x => x.status === 'confirmed')?.id || j[0]?.id || ''
   if (!match.value || !p.some(x => x.id === match.value?.id)) match.value = p[0] || null
   interview.value = i.find(x => x.id === interview.value?.id) || null
-  if (restoreEditor || editorRemoved) {
-    const all = r.flatMap(item => item.versions).sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
-    const saved = all.find(item => item.status === 'confirmed') || all[0]
-    chooseEditor(saved?.id || '')
-    if (saved) {
-      if (r.find(item => item.id === saved.resume_id)?.filename) {
-        resumeScreen.value = 'supplement'; resumeTrail.value = ['entry']
-        await nextTick(); await onboarding.value?.prepareUpload(saved)
-      } else resumeScreen.value = 'edit'
-      rememberResumeDraft()
-    }
-  }
 }
 function reset() {
   resumeDrafts.clear()
+  manualDrafts.value.clear(); completionRequests.clear()
   resumes.value = []; jobs.value = []; reports.value = []; interviews.value = []
   adminJobs.value = []; adminDraft.value = null
   sharedJobs.value = []
-  chooseVersion(''); chooseEditor(''); completionRequest = undefined; jobId.value = ''; match.value = null; interview.value = null
+  chooseVersion(''); chooseEditor(''); jobId.value = ''; match.value = null; interview.value = null
   editingJob.value = null; targetDetails.value = null; jobEditorOpen.value = false; answer.value = ''; section.value = 'resume'
-  resumeScreen.value = 'default'; resumeTrail.value = []
-  uploadedDraft.value = null; writtenDraft.value = null
+  backResume()
   savedExpectationId.value = ''
   jobDraft.value = { title: '', company: '', location: '', description: '', requirements: [] }
 }
@@ -196,7 +209,7 @@ function switchLoginRole(role: 'student' | 'admin') {
 }
 function authenticate() { return run(async () => {
   user.value = await api<User>(`/auth/${authMode.value}`, json('POST', { ...account.value, role: loginRole.value, name: account.value.name || '同学' }))
-  account.value.password = ''; reset(); await load(true)
+  account.value.password = ''; reset(); await load()
 }) }
 function logout() { return run(async () => { await api('/auth/logout', json('POST')); user.value = null; reset() }) }
 function removeAccount() {
@@ -207,69 +220,69 @@ function uploadFile(file: File) {
   return run(async () => {
     if (!/\.(pdf|docx?|txt|png|jpe?g)$/i.test(file.name)) throw new Error('请选择 DOC、DOCX、PDF、TXT、PNG 或 JPEG 文件。')
     if (!file.size || file.size > 5 * 1024 * 1024) throw new Error('文件不能为空，且不得超过 5 MB。')
+    const origin = resumeScreen.value
     const form = new FormData(); form.append('file', file); form.append('name', file.name.replace(/\.[^.]+$/, ''))
     const result = await api<Resume>('/resumes', { method: 'POST', body: form })
-    await load(); chooseEditor(result.versions[0]?.id || '')
-    resumeTrail.value.push('entry'); resumeScreen.value = 'supplement'
-    await onboarding.value?.prepareUpload(result.versions[0]!)
-    rememberResumeDraft()
+    await load()
+    if (section.value === 'resume' && resumeScreen.value === origin) {
+      chooseEditor(result.versions[0]?.id || '')
+      resumeScreen.value = 'structured'
+    }
     notice.value = result.versions[0]?.parse_error ? '简历原文件已保存，请补充未能提取的内容和求职期望。' : '简历已解析，请核对内容并补充求职期望。'
   }, '正在上传并解析简历…')
 }
 function manualResume() {
-  const cached = writtenDraft.value
-  chooseEditor(cached && currentVersion(resumes.value, cached.versionId) ? cached.versionId : '')
-  resumeDraft.value = cached ? { ...cached.draft } : { name: '我的简历', text: '' }
-  showResume('manual'); section.value = 'resume'
+  chooseEditor('')
+  manualDraftId.value = crypto.randomUUID()
+  resumeDraft.value = { name: '我的简历', text: '', content: emptyContent() }
+  resumeScreen.value = 'structured'
 }
-function finishUploadedResume(sourceVersionId: string) {
-  if (sourceVersionId !== editorVersionId.value || resumeScreen.value !== 'supplement' || section.value !== 'resume') return
+function finishStructuredResume(sourceId: string) {
+  if (sourceId !== editorId.value || resumeScreen.value !== 'structured' || section.value !== 'resume') return
   return run(async () => {
-  if (!editorVersion.value) throw new Error('请先补充简历内容，再查看岗位推荐。')
-  const targetId = editorVersion.value.id
-  const current = clone(resumeDraft.value)
-  const preferences = current.preferences || { base: [], items: [], dirty: false }
-  const snapshot = { resume: { name: current.name, content: current.content, source_spans: current.sourceSpans, content_evidence: current.contentEvidence, protected_paths: current.protectedPaths }, expectations: { base: preferences.base, items: preferences.items } }
-  const signature = JSON.stringify({ targetId, ...snapshot })
-  if (completionRequest?.signature !== signature) completionRequest = { signature, id: crypto.randomUUID() }
-  const id = completionRequest!.id
-  let result: { version: Version; expectations: JobExpectation[] }
-  try {
-    result = await api<typeof result>(`/resume-versions/${targetId}/complete`, json('POST', { request_id: id, ...snapshot, expectations: { ...snapshot.expectations, request_id: id } }))
-  } catch (e) {
-    if (editorVersionId.value === targetId && e instanceof Error && e.message.includes('求职期望已更新')) expectationConflictRevision.value++
-    throw e
-  }
-  const wasActive = section.value === 'resume' && resumeScreen.value === 'supplement'
-  await load()
-  if (editorVersionId.value !== targetId) return
-  resumeDrafts.delete(targetId)
-  chooseEditor(result.version.id); chooseVersion(result.version.id)
-  resumeDraft.value.preferences = { base: result.expectations.map(item => ({ id: item.id, revision: item.revision })), items: result.expectations.map(item => ({ id: item.id, filters: { ...emptyFilters(), ...clone(item.filters) } })), dirty: false, edited: true }
-  resumeDraft.value.suggestedExpectations = []
-  await onboarding.value?.prepareUpload(result.version)
-  rememberResumeDraft()
-  completionRequest = undefined
-  savedExpectationId.value = 'all'
-  expectationRevision.value++; if (wasActive && section.value === 'resume' && resumeScreen.value === 'supplement') section.value = 'recommend'
-  notice.value = '简历与求职期望已保存，可以查看岗位推荐。'
-}) }
+    const targetId = editorVersionId.value
+    const current = clone(resumeDraft.value)
+    const preferences = current.preferences
+    const baseIds = new Set(preferences?.base.map(item => item.id))
+    const items = preferences?.items.filter(item => !manualEditor.value || baseIds.has(item.id) || hasExpectationFilters(item.filters)) || []
+    const expectations = preferences?.dirty && (preferences.base.length || items.length)
+      ? { base: preferences.base, items } : undefined
+    const resume = {
+      name: current.name, content: current.content, source_spans: current.sourceSpans,
+      content_evidence: current.contentEvidence, protected_paths: current.protectedPaths,
+    }
+    const signature = JSON.stringify({ targetId, resume, expectations })
+    const previous = completionRequests.get(sourceId)
+    const id = previous?.signature === signature ? previous.id : crypto.randomUUID()
+    completionRequests.set(sourceId, { signature, id })
+    const path = targetId ? `/resume-versions/${targetId}/complete` : '/resumes/structured'
+    let result: { version: Version; expectations: JobExpectation[] }
+    try {
+      result = await api<typeof result>(path, json('POST', {
+        request_id: id, resume, expectations: expectations && { ...expectations, request_id: id },
+      }))
+    } catch (e) {
+      if (editorId.value === sourceId && e instanceof Error && e.message.includes('求职期望已更新')) expectationConflictRevision.value++
+      throw e
+    }
+    await load()
+    if (editorId.value !== sourceId) return
+    resumeDrafts.delete(targetId); manualDrafts.value.delete(sourceId); completionRequests.delete(sourceId)
+    chooseEditor(''); chooseVersion(result.version.id); backResume()
+    expectationSaved('all')
+    notice.value = '简历已保存。'
+  })
+}
 function saveResume() { return run(async () => {
   const previousId = editorVersionId.value
+  if (!previousId) return
   const payload = { name: resumeDraft.value.name, text: resumeDraft.value.text }
-  if (editorVersion.value) {
-    const v = await api<Version>(`/resume-versions/${editorVersion.value.id}`, json('PATCH', payload))
-    await load(); chooseEditor(v.id); chooseVersion(v.id); notice.value = '已保存新的确认版本，旧版本保留。'
-  } else {
-    const r = await api<Resume>('/resumes/text', json('POST', payload))
-    const createdId = r.versions[0]?.id || ''
-    await load(); chooseEditor(createdId)
-    const confirmed = await api<Version>(`/resume-versions/${createdId}`, json('PATCH', payload))
-    await load(); chooseEditor(confirmed.id); chooseVersion(confirmed.id); notice.value = '简历已确认并保存，可用于岗位推荐和匹配分析。'
-  }
+  const saved = await api<Version>(`/resume-versions/${previousId}`, json('PATCH', payload))
+  await load()
+  if (editorVersionId.value !== previousId) return
   resumeDrafts.delete(previousId)
-  rememberResumeDraft()
-  resumeScreen.value = 'edit'
+  chooseEditor(''); chooseVersion(saved.id); backResume()
+  notice.value = '简历已保存。'
 }) }
 function browseRecommendedTargets() { return run(async () => {
   section.value = 'recommend'
@@ -356,12 +369,10 @@ onMounted(async () => {
     const response = await fetch('/api/v1/auth/me')
     if (response.status === 401) return
     if (!response.ok) throw new Error('服务暂不可用，请确认后端已启动。')
-    user.value = await response.json(); await load(true)
+    user.value = await response.json(); await load()
   } catch (e) { error.value = e instanceof Error ? e.message : '工作台加载失败，请刷新重试。' }
   finally {
     initializing.value = false
-    await nextTick()
-    if (resumeScreen.value === 'supplement' && editorVersion.value) await onboarding.value?.prepareUpload(editorVersion.value)
   }
 })
 </script>
@@ -393,16 +404,35 @@ onMounted(async () => {
   <div v-else class="layout">
     <aside class="sidebar">
       <p class="eyebrow">职途领航</p><p class="side-title">{{ user.is_admin ? '岗位审核工作台' : '求职准备工作台' }}</p>
-      <nav aria-label="主导航"><button v-for="item in nav" :key="item.key" :class="{ active: section === item.key }" @click="section=item.key">{{ item.label }}</button></nav>
+      <nav aria-label="主导航"><button v-for="item in nav" :key="item.key" :class="{ active: section === item.key }" @click="navigate(item.key)">{{ item.label }}</button></nav>
       <div v-if="!user.is_admin" class="planned-group"><p class="eyebrow">后续规划</p><div>用户能力画像 <small>规划中</small></div><div>研究生精准育人与就业 <small>规划中</small></div></div>
     </aside>
     <main class="main">
       <div v-if="!user.is_admin" v-show="section === 'resume'">
         <div class="resume-workspace">
-          <ResumeOnboarding ref="onboarding" :expectation-conflict-revision="expectationConflictRevision" v-show="resumeScreen === 'entry' || resumeScreen === 'preferences' || resumeScreen === 'supplement' || (resumeScreen === 'default' && !resumes.length)" :active="section === 'resume' && resumeScreen === 'supplement'" :busy="busy" :has-upload="hasUploadedResume" :resume-draft="resumeDraft" @update:resume-draft="updateUploadedDraft" @upload="uploadFile" @resume-upload="continueUploadedResume" @written-form="openWrittenPreferences" @manual="manualResume" @saved="expectationSaved" @back="backResume" @complete="finishUploadedResume" />
-          <ResumeDocument v-if="resumeScreen === 'manual' || resumeScreen === 'edit' || (resumeScreen === 'default' && resumes.length)"
-            :editing="resumeScreen === 'manual' || resumeScreen === 'edit'" :manual="resumeScreen === 'manual'" :busy="busy" :version="editorVersion" :draft="resumeDraft"
-            @update:draft="updateResumeDraft" @back="backResume" @new="newResume" @save="saveResume" />
+          <section v-if="resumeScreen === 'home' && resumeRows.length" class="card resume-list" aria-label="简历列表">
+            <div class="resume-list-heading"><h1>我的简历</h1><button class="primary" type="button" :disabled="busy" @click="newResume">新增</button></div>
+            <ul class="resume-list-items">
+              <li v-for="item in resumeRows" :key="item.id" class="resume-list-item">
+                <button class="resume-list-open" type="button" :aria-label="`打开 ${item.name}`" :disabled="busy" @click="openResume(item.id)">
+                  <strong>{{ item.name }}</strong><time v-if="item.updatedAt" :datetime="item.updatedAt">{{ new Date(item.updatedAt).toLocaleString('zh-CN') }}</time>
+                </button>
+                <div v-if="item.status === '已确认'" class="resume-list-actions">
+                  <button class="secondary" type="button" :aria-label="`修改 ${item.name}`" :disabled="busy" @click="openResume(item.id)">修改</button>
+                  <button class="danger" type="button" :aria-label="`删除 ${item.name}`" :disabled="busy" @click="removeResume(item.id)">删除</button>
+                  <button class="secondary" type="button" :aria-label="`简历诊断 ${item.name}`" :disabled="busy" @click="openResumeDiagnosis(item.id)">简历诊断</button>
+                </div>
+                <span v-else class="pill">{{ item.status }}</span>
+              </li>
+            </ul>
+          </section>
+          <ResumeOnboarding v-if="resumeScreen === 'entry' || (resumeScreen === 'home' && !resumeRows.length)" :busy="busy" :show-back="!!resumeRows.length" @upload="uploadFile" @manual="manualResume" @back="backResume" />
+          <StructuredResumeEditor v-if="editorId && (manualEditor || editorResume?.filename)" v-show="resumeScreen === 'structured'" :key="editorId"
+            :editor-id="editorId" :version="editorVersion" :manual="manualEditor" :back-label="resumeRows.length ? '返回列表' : '返回选择'"
+            :expectation-conflict-revision="expectationConflictRevision" :active="section === 'resume' && resumeScreen === 'structured'" :busy="busy" :draft="resumeDraft"
+            @update:draft="updateStructuredDraft" @complete="finishStructuredResume" @saved="expectationSaved" @back="backResume" />
+          <ResumeDocument v-else-if="editorVersion" v-show="resumeScreen === 'legacy'" :key="editorVersion.id" :busy="busy" :version="editorVersion" :draft="resumeDraft"
+            @update:draft="updateResumeDraft" @back="backResume" @save="saveResume" />
         </div>
       </div>
       <MaterialsWorkspace v-if="!user.is_admin && section === 'materials'" />
@@ -456,3 +486,20 @@ onMounted(async () => {
     </main>
   </div>
 </template>
+
+<style scoped>
+.resume-list { max-width: 900px; margin: 20px auto; padding: 28px 36px; }
+.resume-list-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 20px; }
+.resume-list-heading h1 { margin: 0; font-size: 24px; }
+.resume-list-items { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.resume-list-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border: 1px solid #e5e9f1; border-radius: 12px; }
+.resume-list-item:hover, .resume-list-item:focus-within { border-color: #7182fa; }
+.resume-list-open { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; }
+.resume-list-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.resume-list-actions button { padding: 8px 12px; white-space: nowrap; }
+.resume-list-item strong { display: block; overflow-wrap: anywhere; }
+.resume-list-item time { display: block; margin-top: 6px; color: #6d7890; font-size: 13px; }
+.resume-list-item .pill { flex-shrink: 0; }
+@media (max-width: 760px) { .resume-list { padding: 20px; }.resume-list-item { padding: 14px; } }
+@media (max-width: 480px) { .resume-list-item { flex-wrap: wrap; }.resume-list-open { flex-basis: 130px; }.resume-list-actions { margin-left: auto; } }
+</style>

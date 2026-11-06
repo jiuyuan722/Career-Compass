@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { chooseFilter } from './helpers'
+import { chooseFilter, openResume, resumeList } from './helpers'
 
 async function upload(page: import('@playwright/test').Page, marker: string) {
   expect((await page.request.post('/api/v1/auth/register', { data: { username: `deepseek-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, password: 'workflow-test-123' } })).ok()).toBe(true)
@@ -13,8 +13,8 @@ test('configured DeepSeek automatically fills sections after text extraction', a
   await upload(page, 'DS_UI_AUTO')
   await expect(page.getByRole('region', { name: '个人信息', exact: true }).getByLabel('姓名', { exact: true })).toHaveValue('张华')
   await expect(page.getByRole('region', { name: '智能填充', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: '立即查看' }).click()
-  await expect(page.getByRole('heading', { name: '求职期望', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '保存简历' }).click()
+  await expect(resumeList(page)).toBeVisible()
   const saved = (await (await page.request.get('/api/v1/resumes')).json())[0].versions[0]
   expect(saved.content.personal.email).toBe('zhang@example.com')
 })
@@ -35,10 +35,11 @@ test('model failure has no refill entry and manual clearing and deleted records 
   await nav.getByRole('button', { name: '总览', exact: true }).click()
   await page.getByRole('button', { name: '历史记录', exact: true }).click()
   await nav.getByRole('button', { name: '我的简历', exact: true }).click()
+  await openResume(page, 'deepseek')
   await expect(personal.getByLabel('电话', { exact: true })).toHaveValue('')
   await expect(page.getByRole('button', { name: '重试智能填充' })).toHaveCount(0)
-  await page.getByRole('button', { name: '立即查看', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '求职期望', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '保存简历', exact: true }).click()
+  await expect(resumeList(page)).toBeVisible()
   const saved = (await (await page.request.get('/api/v1/resumes')).json())[0].versions[0]
   expect(saved.text).not.toContain('使用 SQL 清洗数据')
   expect(saved.text).not.toContain('13800000000')
@@ -58,6 +59,7 @@ test('manually confirmed expectations survive navigation without appending the o
   await nav.getByRole('button', { name: '总览', exact: true }).click()
   await page.getByRole('button', { name: '历史记录', exact: true }).click()
   await nav.getByRole('button', { name: '我的简历', exact: true }).click()
+  await openResume(page, 'deepseek')
   await expect(section).toContainText('北京')
   await expect(section).not.toContainText('待核对的期望')
   const saved = await (await page.request.get('/api/v1/job-expectations')).json()
@@ -69,8 +71,8 @@ test('manually confirmed expectations survive navigation without appending the o
 test('matching and diagnosis use the configured DeepSeek service and interview opens device check', async ({ page }) => {
   await upload(page, 'DS_UI_AUTO')
   expect((await page.request.post('/api/v1/jobs', { data: { title: '分析岗位', company: '测试单位', description: 'SQL', confirmed: true } })).ok()).toBe(true)
-  await page.getByRole('button', { name: '立即查看' }).click()
-  await expect(page.getByRole('heading', { name: '求职期望', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '保存简历' }).click()
+  await expect(resumeList(page)).toBeVisible()
   await page.reload()
   const nav = page.getByRole('navigation', { name: '主导航' })
   await nav.getByRole('button', { name: '总览', exact: true }).click()
