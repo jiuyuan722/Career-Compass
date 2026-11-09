@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/v1/auth/me', route => route.fulfill({ status: 401, json: { detail: '请先登录' } }))
-  await page.goto('/')
+  await page.goto('/?view=login')
   await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible()
   await expect(page.getByLabel('账号', { exact: true })).not.toHaveAttribute('placeholder', /.+/)
 })

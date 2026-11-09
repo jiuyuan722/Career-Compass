@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 from .database import Base, DATA_DIR, JobExpectation, JobSyncRun, LoginSession, Resource, SharedJob, User, VoiceSession, VoiceSubmission, database, now
-from . import adaptive_interview, analysis, documents, job_filters, job_roles, local_env, materials, llm, smart_resume
+from . import adaptive_interview, analysis, documents, job_filters, job_roles, local_env, materials, llm, resume_diagnosis, smart_resume
 from . import speech, voice_interview
 from .sources import zzu
 from .storage import file_store
@@ -94,6 +94,9 @@ class MatchInput(BaseModel):
     resume_version_id: UUID
     job_id: UUID
     mode: Literal['rules', 'model'] = 'rules'
+class ResumeDiagnosisInput(BaseModel):
+    resume_version_id: UUID
+    mode: Literal['rules', 'model'] = 'model'
 class InterviewStart(MatchInput):
     target_minutes: int = Field(default=20, ge=5, le=90)
     interaction: Literal['text', 'voice'] = 'text'
@@ -447,6 +450,8 @@ def create_app(database_url=None, storage_path=None):
         suffix = documents.check_upload(file.filename or '', file.content_type or '', raw, allow_doc=True)
         extracted = await run_in_threadpool(documents.extract_detail, raw, suffix)
         text, error = extracted['text'], extracted['error']
+        if error or not text.strip():
+            raise HTTPException(422, error or '未提取到文字，请上传清晰文件或手动录入。')
         structured = await run_in_threadpool(smart_resume.structure, text)
         record = put(session, user, 'resume', {'name': name.strip()[:120] or '新简历'})
         filename = record.id + suffix
@@ -472,6 +477,8 @@ def create_app(database_url=None, storage_path=None):
             raise HTTPException(409, '手动简历没有原文件，请直接编辑')
         extracted = documents.extract_detail(storage.read(key), Path(key).suffix)
         text, error = extracted['text'], extracted['error']
+        if error or not text.strip():
+            raise HTTPException(422, error or '未提取到文字，请上传清晰文件或手动录入。')
         number = len(collection(session, user, 'version', record.id)) + 1
         record.payload = {**record.payload, 'updated_at': now()}
         return put(session, user, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': number, 'status': 'parse_failed' if error else 'needs_confirmation', 'parse_error': error, 'extraction_pages': extracted['pages'], **smart_resume.structure(text)}, record.id).payload
@@ -566,6 +573,26 @@ def create_app(database_url=None, storage_path=None):
         remove_related(session, user, records, ids)
         if record.payload.get('file_key'):
             storage.delete(record.payload['file_key'])
+    @app.post('/api/v1/resume-diagnoses', status_code=201)
+    def create_resume_diagnosis(payload: ResumeDiagnosisInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        version = resource(session, user, payload.resume_version_id, 'version').payload
+        if not version.get('text', '').strip():
+            raise HTTPException(409, version.get('parse_error') or '简历没有可读内容，请先补充。')
+        config = llm.resolve() if payload.mode == 'model' else None
+        result = resume_diagnosis.diagnose(version, payload.mode, config)
+        return put(session, user, 'resume_diagnosis', {'resume_version_id': version['id'],
+            'resume_snapshot': version, 'provider': config.provider if config else 'rules',
+            'model': config.model if config else 'basic-v1', 'diagnosis_version': 'resume-diagnosis-v1', **result},
+            version['resume_id']).payload
+    @app.get('/api/v1/resume-diagnoses')
+    def list_resume_diagnoses(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return [row.payload for row in collection(session, user, 'resume_diagnosis')]
+    @app.get('/api/v1/resume-diagnoses/{diagnosis_id}')
+    def get_resume_diagnosis(diagnosis_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return resource(session, user, diagnosis_id, 'resume_diagnosis').payload
+    @app.delete('/api/v1/resume-diagnoses/{diagnosis_id}', status_code=204)
+    def delete_resume_diagnosis(diagnosis_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        session.delete(resource(session, user, diagnosis_id, 'resume_diagnosis'))
     def material_data(record):
         return {**record.payload, 'revision': record.revision}
     @app.get('/api/v1/materials')
@@ -782,6 +809,18 @@ def create_app(database_url=None, storage_path=None):
     def delete_expectation(expectation_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         lock_expectations(session, user)
         session.delete(expectation_row(session, user, expectation_id))
+    @app.get('/api/v1/public/jobs')
+    def public_jobs(keyword: str = Query(default='', max_length=200), page: int = Query(default=1, ge=1), session=Depends(db, scope='function')):
+        # Public catalogue never resolves personal expectations or resume data.
+        fields = ('title', 'company', 'location', 'salary', 'category', 'description', 'education', 'major', 'industry', 'job_function', 'experience', 'source', 'source_url', 'published_at', 'last_checked_at', 'description_quality')
+        visible = []
+        if os.getenv('SHARED_JOBS_ENABLED', 'true').lower() == 'true':
+            for row in session.scalars(select(SharedJob).order_by(SharedJob.updated_at.desc(), SharedJob.id)):
+                job = row.payload
+                if catalogue_visible(job) and (not keyword.strip() or keyword.strip().casefold() in ' '.join(str(job.get(key) or '') for key in ('title', 'company', 'description')).casefold()):
+                    visible.append({'id': row.id, **{key: job.get(key) for key in fields}})
+        return {'items': visible[(page - 1) * 12:page * 12], 'total': len(visible), 'page': page}
+
     @app.get('/api/v1/shared-jobs')
     def shared_jobs(criteria: Annotated[JobFilters, Query()], user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         groups, _ = filter_groups(session, user, criteria)

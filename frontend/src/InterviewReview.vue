@@ -54,9 +54,9 @@ const moduleGroups = computed(() => {
 .interview-review { display:grid; gap:18px; min-width:0; }
 .review-score { font-size:32px; font-weight:700; }
 .review-score small { font-size:14px; font-weight:500; }
-.review-turn { border-top:1px solid #e7ebf0; margin-top:16px; padding-top:16px; }
-.review-module + .review-module { border-top:1px solid #e7ebf0; margin-top:18px; padding-top:12px; }
+.review-turn { border-top:1px solid var(--line); margin-top:16px; padding-top:16px; }
+.review-module + .review-module { border-top:1px solid var(--line); margin-top:18px; padding-top:12px; }
 .review-module > h3 { margin:0; }
 .answer-text { white-space:pre-wrap; overflow-wrap:anywhere; }
-blockquote { margin-inline:0; padding-left:12px; border-left:3px solid #c8def5; overflow-wrap:anywhere; }
+blockquote { margin-inline:0; padding-left:12px; border-left:3px solid var(--mint-line); overflow-wrap:anywhere; }
 </style>

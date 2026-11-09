@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, json, canAnalyze, canStartInterview, currentVersion, categoryName, statusName } from './api'
 import type { User, Resume, Version, Job, Report, Interview, SharedJob, ResumeDraft, JobExpectation } from './api'
 import { clone, emptyContent, hasExpectationFilters, hasResumeContent } from './resumeContent'
@@ -12,6 +12,8 @@ import ResumeVersionHistory from './ResumeVersionHistory.vue'
 import MaterialsWorkspace from './MaterialsWorkspace.vue'
 import TargetJobList from './TargetJobList.vue'
 import JobDetailPage from './JobDetailPage.vue'
+import ResumeDiagnosisWorkspace from './ResumeDiagnosisWorkspace.vue'
+import GuestWorkspace from './GuestWorkspace.vue'
 
 const user = ref<User | null>(null)
 const authMode = ref<'login' | 'register'>('login')
@@ -19,7 +21,44 @@ const loginRole = ref<'student' | 'admin'>('student')
 const loginAccount = ref({ username: '', password: '', name: '' })
 const registrationAccount = ref({ username: '', password: '', name: '' })
 const account = computed(() => authMode.value === 'register' ? registrationAccount.value : loginAccount.value)
-const section = ref('resume')
+const destinations = ['overview', 'resume', 'materials', 'recommend', 'jobs', 'diagnosis', 'interview', 'history', 'admin']
+const urlSection = new URLSearchParams(location.search).get('section') || ''
+const section = ref(destinations.includes(urlSection) ? urlSection : 'overview')
+const authVisible = ref(new URLSearchParams(location.search).get('view') === 'login')
+const authReason = ref('')
+const menuOpen = ref(false)
+const pendingDestination = ref(section.value)
+function updateLocation(login = false) {
+  const url = new URL(location.href)
+  url.searchParams.set('section', section.value)
+  if (login) url.searchParams.set('view', 'login')
+  else url.searchParams.delete('view')
+  history.pushState(null, '', url)
+}
+function requestLogin(reason = '登录后可使用个人功能') {
+  if (user.value) return
+  pendingDestination.value = section.value
+  authReason.value = reason
+  authVisible.value = true; menuOpen.value = false
+  error.value = ''; notice.value = ''
+  updateLocation(true)
+  window.scrollTo(0, 0)
+}
+function backFromLogin() {
+  authVisible.value = false; authReason.value = ''
+  loginAccount.value.password = ''; registrationAccount.value.password = ''
+  error.value = ''; notice.value = ''
+  updateLocation()
+}
+function restoreLocation() {
+  const query = new URLSearchParams(location.search)
+  const destination = query.get('section') || 'overview'
+  navigate(destinations.includes(destination) ? destination : 'overview', false)
+  authVisible.value = !user.value && query.get('view') === 'login'
+  pendingDestination.value = section.value
+}
+window.addEventListener('popstate', restoreLocation)
+onBeforeUnmount(() => window.removeEventListener('popstate', restoreLocation))
 const busy = ref(false)
 const initializing = ref(true)
 const busyText = ref('正在处理，请稍候…')
@@ -45,9 +84,31 @@ watch(adminPages, pages => { adminPage.value = Math.min(adminPage.value, pages) 
 const versionId = ref('')
 const jobId = ref('')
 const version = computed(() => currentVersion(resumes.value, versionId.value))
+const overviewResume = computed(() => resumes.value.find(item => item.versions.some(v => v.status === 'confirmed')) || resumes.value[0])
+const overviewContent = computed(() => overviewResume.value?.versions.filter(v => v.status === 'confirmed').sort((a, b) => b.number - a.number)[0]?.content)
+const overviewSections = computed(() => ([
+  { label: '教育经历', entries: overviewContent.value?.education },
+  { label: '项目经历', entries: overviewContent.value?.projects },
+  { label: '工作 / 实习经历', entries: overviewContent.value?.work },
+  { label: '专业技能', entries: overviewContent.value?.skills },
+]).map(section => ({ label: section.label, text: section.entries?.map(entry => [entry.title, entry.organization, entry.role, entry.major, entry.description].filter(Boolean).join(' · ')).filter(Boolean).join('；') || '尚未填写' })))
+const confirmedResumes = computed(() => resumes.value
+  .map(resume => ({ ...resume, versions: resume.versions.filter(item => item.status === 'confirmed' && item.text?.trim()) }))
+  .filter(resume => resume.versions.length))
+const confirmedResumeCount = computed(() => confirmedResumes.value.reduce((count, resume) => count + resume.versions.length, 0))
+const overviewSteps = computed(() => {
+  const complete = [confirmedResumeCount.value > 0, jobs.value.length > 0, interviews.value.some(interview => interview.status === 'completed')]
+  const current = complete.indexOf(false)
+  return [
+    { id: 'resume', title: '完善简历', detail: confirmedResumeCount.value ? `${confirmedResumeCount.value} 个已保存版本` : '上传或录入一份简历', action: confirmedResumeCount.value ? '查看简历诊断' : '添加简历', section: confirmedResumeCount.value ? 'diagnosis' : 'resume' },
+    { id: 'jobs', title: '查找岗位', detail: jobs.value.length ? `${jobs.value.length} 个目标岗位` : '设置求职期望，浏览并筛选岗位', action: jobs.value.length ? '查看目标岗位' : '浏览岗位推荐', section: jobs.value.length ? 'jobs' : 'recommend' },
+    { id: 'interview', title: '模拟面试', detail: interviews.value.length ? `${interviews.value.length} 场练习记录` : '用已保存的简历和目标岗位开始练习', action: '进入模拟面试', section: 'interview' },
+  ].map((step, index) => ({ ...step, complete: complete[index], current: current === index }))
+})
+const overviewCompleteCount = computed(() => overviewSteps.value.filter(step => step.complete).length)
 const selectedJob = computed(() => jobs.value.find(j => j.id === jobId.value))
 const ready = computed(() => canAnalyze(version.value, selectedJob.value))
-const interviewReady = computed(() => canStartInterview(version.value, selectedJob.value))
+const interviewReady = computed(() => version.value?.status === 'confirmed' && canStartInterview(version.value, selectedJob.value))
 const resumeDraft = ref<ResumeDraft>({ name: '', text: '' })
 const resumeDrafts = new Map<string, ResumeDraft>()
 const manualDrafts = ref(new Map<string, { draft: ResumeDraft; updatedAt: string }>())
@@ -61,7 +122,7 @@ const completionRequests = new Map<string, { signature: string; id: string }>()
 const expectationConflictRevision = ref(0)
 const resumeScreen = ref<'home' | 'entry' | 'structured' | 'legacy'>('home')
 function latestVersion(resume: Resume) {
-  return resume.versions.reduce<Version | undefined>((latest, item) => !latest || item.number > latest.number ? item : latest, undefined)
+  return resume.versions.filter(item => item.status !== 'parse_failed').reduce<Version | undefined>((latest, item) => !latest || item.number > latest.number ? item : latest, undefined)
 }
 const resumeRows = computed(() => {
   const saved = resumes.value.flatMap(item => {
@@ -83,9 +144,12 @@ function updateStructuredDraft(draft: ResumeDraft, sourceId: string) {
 }
 function backResume() { resumeScreen.value = 'home' }
 function newResume() { resumeScreen.value = 'entry' }
-function navigate(destination: string) {
+function navigate(destination: string, push = true) {
+  authVisible.value = false; menuOpen.value = false
+  loginAccount.value.password = ''; registrationAccount.value.password = ''
   if (destination === 'resume') backResume()
   section.value = destination
+  if (push) updateLocation()
 }
 function openResume(id: string) {
   const draft = manualDrafts.value.get(id)
@@ -101,20 +165,18 @@ function openResume(id: string) {
 function removeResume(id: string) {
   const item = resumes.value.find(resume => resume.id === id)
   const saved = item && latestVersion(item)
-  if (!saved || busy.value || !window.confirm(`删除「${saved.name}」及其所有版本、相关报告和面试记录？`)) return
+  if (!saved || busy.value || !window.confirm(`删除「${saved.name}」及其所有版本、诊断记录、相关报告和面试记录？`)) return
   return run(async () => {
     await api(`/resumes/${id}`, json('DELETE'))
     await load()
-    notice.value = '简历已删除。'
+    notice.value = '简历及关联记录已删除。'
   })
 }
 function openResumeDiagnosis(id: string) {
   const item = resumes.value.find(resume => resume.id === id)
   const saved = item && latestVersion(item)
-  if (saved?.status !== 'confirmed') return
+  if (!saved?.text?.trim()) return
   chooseVersion(saved.id)
-  match.value = reports.value.find(report => report.resume_version_id === saved.id) || null
-  if (match.value) jobId.value = match.value.job_id
   section.value = 'diagnosis'
 }
 const expectationRevision = ref(0)
@@ -135,10 +197,11 @@ const interview = ref<Interview | null>(null)
 const answer = ref('')
 const mode = ref<'rules' | 'model'>('rules')
 const config = ref({ model_configured: false, model: '', shared_jobs_enabled: false, zzu_publication_enabled: false })
-const nav = computed(() => user.value?.is_admin ? [{ key: 'admin', label: '岗位审核' }] : [{ key: 'overview', label: '总览' }, { key: 'resume', label: '我的简历' }, { key: 'materials', label: '就业材料' }, { key: 'recommend', label: '岗位推荐' }, { key: 'jobs', label: '目标岗位' }, { key: 'interview', label: '模拟面试' }])
+const nav = computed(() => user.value?.is_admin ? [{ key: 'admin', label: '岗位审核' }] : [{ key: 'overview', label: '总览' }, { key: 'resume', label: '我的简历' }, { key: 'materials', label: '就业材料' }, { key: 'recommend', label: '岗位推荐' }, { key: 'jobs', label: '目标岗位' }, { key: 'diagnosis', label: '简历诊断' }, { key: 'interview', label: '模拟面试' }])
 
-async function run(task: () => Promise<void>, message = '正在处理，请稍候…') {
+async function run(task: () => Promise<void>, message = '正在处理，请稍候…', authentication = false) {
   if (busy.value || initializing.value) return
+  if (!user.value && !authentication) { requestLogin(); return }
   busyText.value = message; busy.value = true; error.value = ''; notice.value = ''
   try { await task() } catch (e) { error.value = e instanceof Error ? e.message : '操作失败，请重试' } finally { busy.value = false }
 }
@@ -187,7 +250,7 @@ function reset() {
   adminJobs.value = []; adminDraft.value = null
   sharedJobs.value = []
   chooseVersion(''); chooseEditor(''); jobId.value = ''; match.value = null; interview.value = null
-  editingJob.value = null; targetDetails.value = null; jobEditorOpen.value = false; answer.value = ''; section.value = 'resume'
+  editingJob.value = null; targetDetails.value = null; jobEditorOpen.value = false; answer.value = ''; section.value = 'overview'
   backResume()
   savedExpectationId.value = ''
   jobDraft.value = { title: '', company: '', location: '', description: '', requirements: [] }
@@ -210,11 +273,14 @@ function switchLoginRole(role: 'student' | 'admin') {
 function authenticate() { return run(async () => {
   user.value = await api<User>(`/auth/${authMode.value}`, json('POST', { ...account.value, role: loginRole.value, name: account.value.name || '同学' }))
   account.value.password = ''; reset(); await load()
-}) }
-function logout() { return run(async () => { await api('/auth/logout', json('POST')); user.value = null; reset() }) }
+  authVisible.value = false; authReason.value = ''
+  section.value = user.value?.is_admin ? 'admin' : pendingDestination.value === 'admin' ? 'overview' : pendingDestination.value
+  updateLocation()
+}, '正在登录…', true) }
+function logout() { return run(async () => { await api('/auth/logout', json('POST')); user.value = null; reset(); authVisible.value = false; updateLocation() }) }
 function removeAccount() {
   if (!window.confirm('永久删除账号、所有简历原文件、岗位和报告？此操作无法恢复。')) return
-  return run(async () => { await api('/auth/account', json('DELETE')); user.value = null; reset() })
+  return run(async () => { await api('/auth/account', json('DELETE')); user.value = null; reset(); authVisible.value = false; updateLocation() })
 }
 function uploadFile(file: File) {
   return run(async () => {
@@ -228,7 +294,7 @@ function uploadFile(file: File) {
       chooseEditor(result.versions[0]?.id || '')
       resumeScreen.value = 'structured'
     }
-    notice.value = result.versions[0]?.parse_error ? '简历原文件已保存，请补充未能提取的内容和求职期望。' : '简历已解析，请核对内容并补充求职期望。'
+    notice.value = '简历已解析，请核对内容并补充求职期望。'
   }, '正在上传并解析简历…')
 }
 function manualResume() {
@@ -370,6 +436,8 @@ onMounted(async () => {
     if (response.status === 401) return
     if (!response.ok) throw new Error('服务暂不可用，请确认后端已启动。')
     user.value = await response.json(); await load()
+    authVisible.value = false
+    if (!urlSection && !user.value?.is_admin) section.value = 'resume'
   } catch (e) { error.value = e instanceof Error ? e.message : '工作台加载失败，请刷新重试。' }
   finally {
     initializing.value = false
@@ -379,19 +447,20 @@ onMounted(async () => {
 
 <template>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark">↗</span>职途领航</div>
-    <div v-if="user" class="user"><span>{{ user.name }}</span><button class="secondary" :disabled="busy || initializing" @click="logout">退出登录</button></div>
-    <span v-else class="muted">让每一次求职准备有据可循</span>
+    <button class="brand" type="button" @click="navigate(user?.is_admin ? 'admin' : 'overview')"><span class="brand-mark">↗</span>职途领航</button>
+    <nav class="top-navigation" :class="{ expanded: menuOpen }" aria-label="主导航"><button v-for="item in nav" :key="item.key" type="button" :disabled="initializing || busy" :class="{ active: section === item.key && !authVisible }" :aria-current="section === item.key && !authVisible ? 'page' : undefined" @click="navigate(item.key)">{{ item.label }}</button></nav>
+    <div class="user"><template v-if="user"><span class="user-avatar" aria-hidden="true">{{ user.name.slice(0, 1) }}</span><span class="user-name">{{ user.name }}</span><button class="link logout-link" :disabled="busy || initializing" @click="logout">退出登录</button></template><button v-else type="button" class="avatar-login" aria-label="头像，登录账号" :disabled="initializing || busy" @click="requestLogin('登录你的职途领航账号')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></button><button type="button" class="mobile-menu" aria-label="展开主导航" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">☰</button></div>
   </header>
   <div v-if="error" class="banner error" role="alert">{{ error }}<button aria-label="关闭错误" @click="error=''">×</button></div>
   <div v-if="notice" class="banner success" role="status">{{ notice }}<button aria-label="关闭提示" @click="notice=''">×</button></div>
   <div v-if="busy" class="busy" role="status">{{ busyText }}</div>
   <main v-if="initializing" class="main"><p class="muted" role="status">正在加载工作台…</p></main>
-  <main v-else-if="!user" class="auth-shell">
-    <div class="auth-intro"><span class="pill">求职准备工作台</span><h1>从你的经历出发，<br>找到前进的方向。</h1><p>整理简历、核对岗位要求、查看证据匹配，<br>再通过模拟面试检验自己的表达。</p><ol><li>上传并确认简历</li><li>保存目标岗位</li><li>分析、修改与练习</li></ol></div>
+  <main v-else-if="authVisible && !user" class="auth-shell">
+    <div class="auth-intro"><button type="button" class="link" @click="backFromLogin">← 返回浏览</button><span class="pill">求职准备工作台</span><h1>从你的经历出发，<br>找到前进的方向。</h1><p>整理简历、核对岗位要求、查看证据匹配，<br>再通过模拟面试检验自己的表达。</p><ol><li>上传并确认简历</li><li>保存目标岗位</li><li>分析、修改与练习</li></ol></div>
     <form :key="`${loginRole}-${authMode}`" class="card auth-card" @submit.prevent="authenticate">
       <div class="actions" role="group" aria-label="登录身份"><button type="button" :class="loginRole === 'student' ? 'primary' : 'secondary'" :aria-pressed="loginRole === 'student'" :disabled="busy" @click="switchLoginRole('student')">用户登录</button><button type="button" :class="loginRole === 'admin' ? 'primary' : 'secondary'" :aria-pressed="loginRole === 'admin'" :disabled="busy" @click="switchLoginRole('admin')">管理员登录</button></div>
       <h2>{{ loginRole === 'admin' ? '管理员登录' : authMode === 'register' ? '创建你的工作台' : '用户登录' }}</h2>
+      <p v-if="authReason" class="auth-reason" role="status">{{ authReason }}</p>
       <p>{{ loginRole === 'admin' ? '请使用管理员账号登录。' : '使用账号和密码，无需填写邮箱。' }}</p>
       <label v-if="authMode === 'register'">姓名<input v-model="account.name" autocomplete="name" required maxlength="80"></label>
       <label>账号<input v-model="account.username" type="text" autocomplete="username" required minlength="3" maxlength="254"></label>
@@ -401,19 +470,16 @@ onMounted(async () => {
       <button v-if="loginRole === 'student'" type="button" class="link full" :disabled="busy" @click="switchAuthMode(authMode === 'register' ? 'login' : 'register')">{{ authMode === 'register' ? '已有账号，去登录' : '没有账号，去注册' }}</button>
     </form>
   </main>
+  <main v-else-if="!user" class="main guest-main"><GuestWorkspace :section="section" @navigate="navigate" @login="requestLogin" /></main>
   <div v-else class="layout">
-    <aside class="sidebar">
-      <p class="eyebrow">职途领航</p><p class="side-title">{{ user.is_admin ? '岗位审核工作台' : '求职准备工作台' }}</p>
-      <nav aria-label="主导航"><button v-for="item in nav" :key="item.key" :class="{ active: section === item.key }" @click="navigate(item.key)">{{ item.label }}</button></nav>
-      <div v-if="!user.is_admin" class="planned-group"><p class="eyebrow">后续规划</p><div>用户能力画像 <small>规划中</small></div><div>研究生精准育人与就业 <small>规划中</small></div></div>
-    </aside>
     <main class="main">
       <div v-if="!user.is_admin" v-show="section === 'resume'">
         <div class="resume-workspace">
           <section v-if="resumeScreen === 'home' && resumeRows.length" class="card resume-list" aria-label="简历列表">
-            <div class="resume-list-heading"><h1>我的简历</h1><button class="primary" type="button" :disabled="busy" @click="newResume">新增</button></div>
+            <div class="resume-list-heading"><div><span class="section-kicker">我的经历</span><h1>我的简历</h1></div><button class="primary" type="button" :disabled="busy" @click="newResume">新增</button></div>
             <ul class="resume-list-items">
               <li v-for="item in resumeRows" :key="item.id" class="resume-list-item">
+                <span class="resume-sheet-icon" aria-hidden="true">▤</span>
                 <button class="resume-list-open" type="button" :aria-label="`打开 ${item.name}`" :disabled="busy" @click="openResume(item.id)">
                   <strong>{{ item.name }}</strong><time v-if="item.updatedAt" :datetime="item.updatedAt">{{ new Date(item.updatedAt).toLocaleString('zh-CN') }}</time>
                 </button>
@@ -438,9 +504,20 @@ onMounted(async () => {
       <MaterialsWorkspace v-if="!user.is_admin && section === 'materials'" />
       <JobExpectationWorkspace v-if="!user.is_admin" ref="expectationWorkspace" :key="expectationRevision" v-show="section === 'recommend'" :initial-expectation-id="savedExpectationId" :resumes="resumes" :version-id="versionId" :enabled="config.shared_jobs_enabled" :jobs="sharedJobs" :targets="jobs" @choose-version="chooseVersion" @target-added="targetAdded" @view-target="viewTarget" />
       <template v-if="section === 'overview'">
-        <div class="heading"><div><h1>{{ user.name }}，继续你的求职准备</h1><p>先确认简历和岗位，再开始分析与练习。</p></div><div class="actions"><button class="secondary" @click="section='history'">历史记录</button><button class="primary" @click="section='resume'">管理我的简历 →</button></div></div>
-        <div class="metrics"><div class="card"><b>{{ resumes.length }}</b><small>已保存简历</small><p>{{ resumes.flatMap(r => r.versions).filter(v => v.status === 'confirmed').length }} 个已确认版本</p></div><div class="card"><b>{{ jobs.length }}</b><small>目标岗位</small><p>{{ jobs.filter(j => j.status === 'confirmed').length }} 个已确认岗位</p></div><div class="card"><b>{{ interviews.filter(i => i.status === 'completed').length }}</b><small>已完成面试</small><p>{{ reports.length }} 份历史匹配报告</p></div></div>
-        <div class="split"><div class="card"><h2>开始前的准备</h2><ol class="steps"><li><button class="link" @click="section='resume'">上传或录入简历，并保存确认版本</button></li><li><button class="link" @click="section='jobs'">粘贴 JD，逐项核对岗位要求</button></li><li><button class="link" @click="section='match'">选择版本和岗位，生成证据报告</button></li></ol></div><div class="card"><h2>最近报告</h2><div v-if="!reports.length" class="empty">还没有报告，完成准备后开始第一次分析。</div><button v-for="r in reports.slice(0,3)" :key="r.id" class="job" @click="viewReport(r)"><span><strong>{{ r.job_snapshot.title }}</strong><small>{{ new Date(r.created_at).toLocaleString() }}</small></span><span>{{ r.score }} 分</span></button></div></div>
+        <section class="overview-workflow" aria-label="求职准备">
+          <header class="overview-heading"><div><span class="overview-eyebrow">职途领航 · 求职成长平台</span><h1>{{ user.name }}，<br>从这里继续</h1><p>整理简历，发现机会，为下一次面试做好准备。</p><div class="actions"><button class="primary" @click="navigate('recommend')">发现适合的岗位 →</button><button class="link" @click="navigate('resume')">管理我的简历</button></div></div><div class="dashboard-resume"><div class="dashboard-resume-header"><div><strong>{{ overviewResume?.name || '我的简历' }}</strong><small>简历内容概览</small></div><span class="pill">{{ overviewResume ? '已保存' : '待添加' }}</span></div><div v-for="item in overviewSections" :key="item.label" class="dashboard-resume-section"><b>{{ item.label }}</b><p>{{ item.text }}</p></div><button class="link" @click="navigate('resume')">{{ overviewResume ? '查看我的简历' : '添加我的简历' }} →</button></div></header>
+          <div class="dashboard-strip"><span>简历准备</span><span>岗位探索</span><span>面试练习</span></div>
+          <div class="dashboard-section-heading"><div><span class="section-kicker">求职准备</span><h2>每一步，都有方向。</h2></div><div class="overview-progress"><strong>{{ overviewCompleteCount }} / 3</strong><span>已完成</span><button class="secondary" type="button" @click="navigate('history')">历史记录</button></div></div>
+          <ol class="overview-steps">
+            <li v-for="(step, index) in overviewSteps" :key="step.id" class="overview-step" :class="{ complete: step.complete, current: step.current }">
+              <span class="overview-step-number" aria-hidden="true">{{ step.complete ? '✓' : `0${index + 1}` }}</span>
+              <div class="overview-step-copy"><div class="overview-step-title"><h2>{{ step.title }}</h2><span>{{ step.complete ? '已完成' : step.current ? '下一步' : '待开始' }}</span></div><p>{{ step.detail }}</p></div>
+              <button class="secondary" type="button" @click="section = step.section">{{ step.action }}<span aria-hidden="true"> →</span></button>
+            </li>
+          </ol>
+          <section class="dashboard-interview"><div><span class="section-kicker">模拟面试</span><h2>先练习，<br>再从容开口。</h2><p>围绕项目、实习与岗位专业能力，练习表达。</p><button class="link" @click="navigate('interview')">进入模拟面试 →</button></div><div class="dashboard-question"><div class="dashboard-question-title"><span class="journey-symbol">AI</span><strong>AI 面试官</strong></div><blockquote>请介绍一个你在项目中解决的关键问题。</blockquote><span class="dashboard-wave" aria-hidden="true">▁ ▃ ▅ ▂ ▆ ▃ ▁ ▄ ▂ ▅</span></div></section>
+          <section v-if="reports.length" class="overview-reports" aria-label="最近匹配报告"><h2>最近匹配报告</h2><button v-for="report in reports.slice(0, 3)" :key="report.id" class="overview-report" type="button" @click="viewReport(report)"><span><strong>{{ report.job_snapshot.title }}</strong><small>{{ new Date(report.created_at).toLocaleString('zh-CN') }}</small></span><strong>{{ report.score }} 分</strong></button></section>
+        </section>
       </template>
       <template v-else-if="section === 'admin' && user.is_admin">
         <div class="heading"><div><h1>岗位审核</h1><p>核对岗位内容，审核通过、退回或停用。</p></div><button class="secondary" :disabled="busy" @click="refreshAdmin">刷新</button></div>
@@ -460,46 +537,46 @@ onMounted(async () => {
         </template>
       </template>
       <AiInterviewWorkspace v-else-if="section === 'interview' && (!interview || interview.interview_version === 'adaptive-v1')"
-        :session="interview" :interviews="interviews" :resumes="resumes" :jobs="jobs" :version-id="versionId" :job-id="jobId"
+        :session="interview" :interviews="interviews" :resumes="confirmedResumes" :jobs="jobs" :version-id="versionId" :job-id="jobId"
         :model-configured="config.model_configured" @choose-version="chooseVersion" @choose-job="jobId = $event"
         @updated="interviewUpdated" @clear="interview = null" @open="interviewUpdated" @removed="removeInterview" />
       <template v-else-if="section === 'match' || section === 'interview'">
         <div class="heading"><div><h1>{{ section === 'match' ? '匹配分析' : '模拟面试' }}</h1><p>{{ section === 'match' ? '了解岗位要求与你的经历是否匹配。' : '根据岗位练习，最多 4 轮，自动保存进度。' }}</p></div></div>
-        <div class="card input-panel"><label>简历版本<select v-model="versionId" @change="chooseVersion(versionId)"><option value="">请选择</option><optgroup v-for="r in resumes" :key="r.id" :label="r.name"><option v-for="v in r.versions" :key="v.id" :value="v.id">v{{ v.number }} · {{ statusName(v.status) }} · {{ v.name }}</option></optgroup></select></label><label>目标岗位<select v-model="jobId"><option value="">请选择</option><option v-for="j in jobs" :key="j.id" :value="j.id">{{ j.title }} · {{ statusName(j.status) }}</option></select></label><label>分析方式<select v-model="mode"><option value="rules">文本证据匹配</option><option value="model" :disabled="!config.model_configured">AI 辅助分析{{ !config.model_configured ? '（暂不可用）' : '' }}</option></select></label><button class="primary" :disabled="busy || (section === 'match' ? !ready : !interviewReady)" @click="section === 'match' ? createMatch() : startInterview()">{{ section === 'match' ? '生成匹配报告' : '开始新面试' }}</button><p v-if="section === 'match' && !ready" class="muted panel-hint">请先选择已确认的简历版本和岗位要求。</p><p v-else-if="section === 'interview' && !interviewReady" class="muted panel-hint">请选择包含可用文字的简历版本和岗位 JD。</p></div>
+        <div v-if="section === 'interview'" class="card input-panel"><label>简历版本<select v-model="versionId" @change="chooseVersion(versionId)"><option value="">请选择</option><optgroup v-for="r in confirmedResumes" :key="r.id" :label="r.name"><option v-for="v in r.versions" :key="v.id" :value="v.id">v{{ v.number }} · {{ v.name }}</option></optgroup></select></label><label>目标岗位<select v-model="jobId"><option value="">请选择</option><option v-for="j in jobs" :key="j.id" :value="j.id">{{ j.title }} · {{ statusName(j.status) }}</option></select></label><label>分析方式<select v-model="mode"><option value="rules">文本证据匹配</option><option value="model" :disabled="!config.model_configured">AI 辅助分析{{ !config.model_configured ? '（暂不可用）' : '' }}</option></select></label><button class="primary" :disabled="busy || !interviewReady" @click="startInterview()">开始新面试</button><p v-if="!interviewReady" class="muted panel-hint">请选择一份已确认的简历和岗位 JD。</p></div>
         <template v-if="section === 'match'">
-          <div v-if="match" class="report"><div class="card report-heading"><div><span class="pill">{{ match.engine === 'model' ? '模型辅助分析' : '文本证据报告' }}</span><h2>{{ match.job_snapshot.title }} · {{ match.job_snapshot.company }}</h2><p>{{ match.resume_snapshot.name }} · v{{ match.resume_snapshot.number }} / 岗位 v{{ match.job_snapshot.revision }}</p><small>{{ new Date(match.created_at).toLocaleString() }}</small></div><div class="big-score">{{ match.score }}<small>/100 证据覆盖分</small></div></div><div class="split"><div class="card"><h2>维度得分</h2><div v-for="(score,key) in match.dimensions" :key="key" class="dimension"><span>{{ categoryName(String(key)) }}</span><strong>{{ score }}%</strong><div class="progress"><i :style="{ width: `${score}%` }" /></div></div><p>已明确判断的要求占 {{ match.coverage }}%。信息不足不计分，也不代表能力缺失。</p><div class="actions"><button class="primary" @click="section='diagnosis'">查看诊断</button><button class="secondary" :disabled="busy" @click="download(`/reports/${match.id}/export`, '职途领航-匹配报告.json')">导出匹配报告</button></div></div><div class="card"><h2>逐项判断</h2><div v-for="(item,index) in match.items" :key="index" class="item"><div><strong>{{ item.requirement }}</strong><p>{{ item.explanation }}</p><blockquote>岗位：{{ item.job_evidence }}</blockquote><blockquote>简历：{{ item.resume_evidence || '未找到可引用证据' }}</blockquote></div><span class="pill" :class="item.status === '满足' ? 'green' : 'amber'">{{ item.status }}</span></div></div></div></div><div v-else class="card empty">选择已确认的简历与岗位，开始第一次分析。</div>
+          <div v-if="match" class="report"><div class="card report-heading"><div><span class="pill">历史匹配报告</span><h2>{{ match.job_snapshot.title }} · {{ match.job_snapshot.company }}</h2><p>{{ match.resume_snapshot.name }} · v{{ match.resume_snapshot.number }} / 岗位 v{{ match.job_snapshot.revision }}</p><small>{{ new Date(match.created_at).toLocaleString() }}</small></div><div class="big-score">{{ match.score }}<small>/100 证据覆盖分</small></div></div><div class="split"><div class="card"><h2>维度得分</h2><div v-for="(score,key) in match.dimensions" :key="key" class="dimension"><span>{{ categoryName(String(key)) }}</span><strong>{{ score }}%</strong><div class="progress"><i :style="{ width: `${score}%` }" /></div></div><p>已明确判断的要求占 {{ match.coverage }}%。信息不足不计分，也不代表能力缺失。</p><h3>岗位差距建议</h3><p v-for="suggestion in match.diagnosis.suggestions" :key="suggestion">{{ suggestion }}</p><div class="actions"><button class="secondary" :disabled="busy" @click="download(`/reports/${match.id}/export`, '职途领航-匹配报告.json')">导出匹配报告</button></div></div><div class="card"><h2>逐项判断</h2><div v-for="(item,index) in match.items" :key="index" class="item"><div><strong>{{ item.requirement }}</strong><p>{{ item.explanation }}</p><blockquote>岗位：{{ item.job_evidence }}</blockquote><blockquote>简历：{{ item.resume_evidence || '未找到可引用证据' }}</blockquote></div><span class="pill" :class="item.status === '满足' ? 'green' : 'amber'">{{ item.status }}</span></div></div></div></div><div v-else class="card empty">暂无历史匹配报告。</div>
         </template>
         <template v-else>
           <div v-if="interview" class="split"><div class="card"><span class="pill">{{ statusName(interview.status) }} · {{ interview.engine === 'rules' ? '面试练习' : '模型面试' }}</span><h2 class="question">{{ interview.job_snapshot.title }}</h2><p>简历：{{ interview.resume_snapshot.name }} · v{{ interview.resume_snapshot.number }}</p><form v-if="interview.status === 'active'" @submit.prevent="submitAnswer"><p>第 {{ interview.question_index+1 }} / {{ interview.questions.length }} 题</p><h3>{{ interview.questions[interview.question_index] }}</h3><label>你的回答<textarea v-model="answer" rows="8" required maxlength="10000" /></label><button class="primary" :disabled="busy || !answer.trim()">提交回答</button></form><template v-else><h3>本轮已完成</h3><p>表达线索得分均值：{{ interview.summary?.average }} / 100</p><p>请结合实际能力和人工反馈复盘，这不是招聘评价。</p><p v-for="s in interview.summary?.suggestions" :key="s">{{ s }}</p></template><button class="secondary export-interview" :disabled="busy" @click="download(`/interviews/${interview.id}/export`, '职途领航-面试复盘.json')">导出面试复盘</button></div><div class="card"><h2>回答与反馈</h2><p v-if="!interview.turns.length" class="muted">提交回答后查看反馈，刷新后可继续练习。</p><div v-for="(t,index) in interview.turns" :key="index" class="feedback"><h3>{{ index+1 }}. {{ t.question }}</h3><p class="answer-text">{{ t.answer }}</p><strong>表达线索 {{ t.feedback?.score }} / 100</strong><small>结构 {{ t.feedback?.clarity }}/4 · 方法 {{ t.feedback?.method }}/4 · 结果 {{ t.feedback?.result }}/4</small><blockquote>回答依据：{{ t.feedback?.evidence }}</blockquote><p>{{ t.feedback?.suggestion }}</p></div></div></div><div v-else class="card empty">选择已确认的简历和岗位，开始一轮练习。</div>
         </template>
       </template>
-      <template v-else-if="section === 'diagnosis'">
-        <div class="heading"><div><h1>简历诊断</h1><p>围绕报告中的证据缺口，整理下一步修改方向。</p></div><button class="secondary" @click="section='match'">返回匹配分析</button></div>
-        <div v-if="match" class="split"><div class="card"><h2>{{ match.job_snapshot.title }} · 待核对事项</h2><p v-if="!match.diagnosis.keyword_gaps.length">当前要求均有字面证据，建议继续核对经历细节。</p><div v-for="suggestion in match.diagnosis.suggestions" :key="suggestion" class="item">{{ suggestion }}</div></div><div class="card"><h2>事实摘录草稿</h2><p class="answer-text">{{ match.diagnosis.rewrite_draft || '暂无可引用证据，不生成草稿。' }}</p><div class="note">{{ match.diagnosis.note }}</div><button class="primary" @click="section='resume'">返回简历编辑</button></div></div><div v-else class="card empty">请先生成或在历史记录中打开一份报告。</div>
-      </template>
+      <ResumeDiagnosisWorkspace v-else-if="section === 'diagnosis'" :resumes="resumes" :initial-version-id="versionId" :model-configured="config.model_configured" />
       <template v-else-if="section === 'history'">
         <div class="heading"><div><h1>历史记录</h1><p>查看简历版本、匹配报告和面试记录。</p></div><button class="secondary" :disabled="busy" @click="run(load)">刷新记录</button></div>
-        <ResumeVersionHistory :resumes="resumes" :busy="busy" @edit="editHistoricalVersion" />
+        <ResumeVersionHistory :resumes="resumes" :busy="busy" @edit="editHistoricalVersion" @remove="removeResume($event.id)" />
         <div class="split"><div class="card"><h2>匹配报告</h2><p v-if="!reports.length" class="empty">暂无报告</p><button v-for="r in reports" :key="r.id" class="job" @click="viewReport(r)"><span><strong>{{ r.job_snapshot.title }} · {{ r.score }} 分</strong><small>{{ new Date(r.created_at).toLocaleString() }} · {{ r.engine === 'rules' ? '文本证据匹配' : 'AI 辅助分析' }}</small></span><span>查看 →</span></button></div><div class="card"><h2>面试练习</h2><p v-if="!interviews.length" class="empty">暂无面试</p><button v-for="i in interviews" :key="i.id" class="job" @click="interview=i; section='interview'; answer=''"><span><strong>{{ i.job_snapshot.title }}</strong><small>{{ i.turns.length }} 轮已保存 · {{ statusName(i.status) }}</small></span><span>继续 / 复盘 →</span></button></div></div>
         <div class="account-settings"><span class="muted">{{ user.username }} · 数据会保留至你主动删除。</span><button class="link danger-text" :disabled="busy" @click="removeAccount">删除账号及全部数据</button></div>
       </template>
     </main>
   </div>
+  <footer class="site-footer"><div><strong>职途领航</strong><span>为下一步做好准备。</span></div><span>简历 · 岗位 · 模拟面试</span></footer>
 </template>
 
 <style scoped>
-.resume-list { max-width: 900px; margin: 20px auto; padding: 28px 36px; }
-.resume-list-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 20px; }
-.resume-list-heading h1 { margin: 0; font-size: 24px; }
-.resume-list-items { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
-.resume-list-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border: 1px solid #e5e9f1; border-radius: 12px; }
-.resume-list-item:hover, .resume-list-item:focus-within { border-color: #7182fa; }
+.resume-list { max-width: none; margin: 0; padding: 0; border: 0; background: transparent; }
+.resume-list-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 32px; padding: 32px; background: var(--mint-wash); border-radius: 16px 32px 32px 32px; }
+.resume-list-heading h1 { margin: 0; font-size: 36px; }
+.resume-list-items { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 24px; margin: 0; padding: 0; list-style: none; }
+.resume-list-item { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; padding: 28px; border: 1px solid var(--line); border-radius: 16px 32px 32px 8px; background: white; }
+.resume-sheet-icon { display: grid; place-items: center; width: 56px; height: 64px; background: var(--mint-wash); border-radius: 8px 16px 16px 4px; font-size: 28px; color: var(--accent-ink); }
+.resume-list-item:hover, .resume-list-item:focus-within { border-color: var(--focus); }
 .resume-list-open { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; }
-.resume-list-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.resume-list-actions { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; padding-top: 20px; border-top: 1px solid var(--line); }
 .resume-list-actions button { padding: 8px 12px; white-space: nowrap; }
-.resume-list-item strong { display: block; overflow-wrap: anywhere; }
-.resume-list-item time { display: block; margin-top: 6px; color: #6d7890; font-size: 13px; }
+.resume-list-item strong { display: block; overflow-wrap: anywhere; font-size: 22px; }
+.resume-list-item time { display: block; margin-top: 6px; color: var(--muted); font-size: 13px; }
 .resume-list-item .pill { flex-shrink: 0; }
-@media (max-width: 760px) { .resume-list { padding: 20px; }.resume-list-item { padding: 14px; } }
+@media (max-width: 760px) { .resume-list-items { grid-template-columns: 1fr; }.resume-list-heading { padding: 24px; }.resume-list-heading h1 { font-size: 28px; }.resume-list-item { padding: 24px; } }
 @media (max-width: 480px) { .resume-list-item { flex-wrap: wrap; }.resume-list-open { flex-basis: 130px; }.resume-list-actions { margin-left: auto; } }
+
 </style>

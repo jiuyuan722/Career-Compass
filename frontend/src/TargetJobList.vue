@@ -98,7 +98,7 @@ defineEmits<{ details: [job: Job]; match: [job: Job]; browse: [] }>();
 .target-job-card h3 {
   margin: 0;
   font-size: 17px;
-  color: #172033;
+  color: var(--ink);
   font-weight: 700;
 }
 .company-name {
@@ -112,9 +112,9 @@ defineEmits<{ details: [job: Job]; match: [job: Job]; browse: [] }>();
 }
 .job-tags span {
   padding: 3px 7px;
-  background: #f2f5fa;
+  background: var(--surface);
   border-radius: 5px;
-  color: #526077;
+  color: var(--body);
   font-size: 11px;
   overflow-wrap: anywhere;
 }
@@ -129,14 +129,14 @@ defineEmits<{ details: [job: Job]; match: [job: Job]; browse: [] }>();
 .card-footer small { min-width: 0; overflow-wrap: anywhere; }
 .detail-button { white-space: nowrap; }
 .target-match {
-  border-top: 1px solid #edf0f6;
+  border-top: 1px solid var(--line);
   padding-top: 12px;
   font-size: 12px;
-  color: #526077;
+  color: var(--body);
 }
 .target-match strong {
   font-weight: 500;
-  color: #6d7890;
+  color: var(--muted);
 }
 .target-warning {
   margin: 0;
@@ -147,9 +147,9 @@ defineEmits<{ details: [job: Job]; match: [job: Job]; browse: [] }>();
   padding-top: 10px;
 }
 .detail-button {
-  color: #357ac5;
-  background: #edf6ff;
-  border: 1px solid #c8def5;
+  color: var(--ink);
+  background: var(--mint-wash);
+  border: 1px solid var(--mint-line);
   border-radius: 6px;
   padding: 6px 10px;
   font-size: 12px;

@@ -42,16 +42,15 @@ def test_ole_stream_names_alone_do_not_make_a_valid_word_document(client):
     assert client.get('/api/v1/resumes').json() == []
 
 
-def test_missing_converter_preserves_a_recoverable_original(client, monkeypatch, tmp_path):
+def test_missing_converter_does_not_save_resume(client, monkeypatch, tmp_path):
     register(client)
     monkeypatch.setenv('LIBREOFFICE_PATH', str(tmp_path / 'missing-converter'))
     raw = FIXTURE.read_bytes()
     result = client.post('/api/v1/resumes', files={'file': ('resume.doc', raw, 'application/msword')})
-    assert result.status_code == 201, result.text
-    resume = result.json()
-    assert resume['versions'][0]['status'] == 'parse_failed'
-    assert '转换组件配置无效' in resume['versions'][0]['parse_error']
-    assert client.get('/api/v1/resumes/' + resume['id'] + '/file').content == raw
+    assert result.status_code == 422, result.text
+    assert '转换组件配置无效' in result.json()['detail']
+    assert client.get('/api/v1/resumes').json() == []
+    assert list((tmp_path / 'files').iterdir()) == []
 
 
 def test_doc_conversion_deadline_cleans_up_its_temporary_directory(client, monkeypatch):
@@ -60,8 +59,9 @@ def test_doc_conversion_deadline_cleans_up_its_temporary_directory(client, monke
     root = Path(tempfile.gettempdir())
     before = set(root.glob('resume-doc-*'))
     response = client.post('/api/v1/resumes', files={'file': ('resume.doc', FIXTURE.read_bytes(), 'application/msword')})
-    assert response.status_code == 201, response.text
-    assert '转换超时' in response.json()['versions'][0]['parse_error']
+    assert response.status_code == 422, response.text
+    assert '转换超时' in response.json()['detail']
+    assert client.get('/api/v1/resumes').json() == []
     assert set(root.glob('resume-doc-*')) <= before
 
 

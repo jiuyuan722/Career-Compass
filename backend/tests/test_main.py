@@ -100,13 +100,29 @@ def test_real_document_extraction(signed, kind):
         assert 'Project evidence' in result['text']
     assert result['status'] == 'needs_confirmation'
 
-def test_blank_pdf_can_be_completed_manually(signed):
+def test_blank_pdf_is_not_saved(signed, tmp_path):
     doc = pymupdf.open(); doc.new_page(); data = doc.tobytes(); doc.close()
-    draft = signed.post('/api/v1/resumes', files={'file': ('scan.pdf', data, 'application/pdf')}).json()['versions'][0]
-    assert draft['status'] == 'parse_failed'
-    assert '手动录入' in draft['parse_error']
-    confirmed = signed.patch('/api/v1/resume-versions/' + draft['id'], json={'name': '手动确认', 'text': '真实项目'}).json()
-    assert confirmed['status'] == 'confirmed'
+    response = signed.post('/api/v1/resumes', files={'file': ('scan.pdf', data, 'application/pdf')})
+    assert response.status_code == 422
+    assert '手动录入' in response.json()['detail']
+    assert signed.get('/api/v1/resumes').json() == []
+    assert list((tmp_path / 'files').iterdir()) == []
+
+
+def test_failed_reparse_keeps_existing_resume(signed, monkeypatch):
+    resume = signed.post('/api/v1/resumes', files={'file': ('resume.txt', b'Java project', 'text/plain')}).json()
+    before = signed.get('/api/v1/resumes').json()
+    from app import documents, smart_resume
+    monkeypatch.setattr(documents, 'extract_detail', lambda *args: {'text': '', 'error': '识别失败', 'pages': []})
+    monkeypatch.setattr(smart_resume, 'structure', lambda *args: pytest.fail('失败时不应调用 AI'))
+    response = signed.post('/api/v1/resumes/' + resume['id'] + '/reparse')
+    assert response.status_code == 422
+    assert response.json()['detail'] == '识别失败'
+    assert signed.get('/api/v1/resumes').json() == before
+    assert signed.get('/api/v1/resumes/' + resume['id'] + '/file').content == b'Java project'
+    response = signed.post('/api/v1/resumes', files={'file': ('resume.txt', b'Java project', 'text/plain')})
+    assert response.status_code == 422
+    assert signed.get('/api/v1/resumes').json() == before
 
 def test_confirmation_required_and_job_edit(signed):
     resume, version, job = inputs(signed)

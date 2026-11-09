@@ -58,6 +58,10 @@ class Handler(BaseHTTPRequestHandler):
             value = {'items': [{'index': index, 'status': '满足' if req['label'] == 'SQL' else '信息不足', 'evidence': 'SQL' if req['label'] == 'SQL' else '', 'explanation': '按输入文字判断'} for index, req in enumerate(context['requirements'])]}
         elif '"title": "DiagnosticOutput"' in prompt:
             value = {'suggestions': [{'evidence': 'SQL', 'advice': '补充真实项目行动'}], 'rewrite_quotes': ['SQL']}
+        elif '"title": "Output"' in prompt and 'fact_to_confirm' in prompt:
+            value = {'issues': [{'priority': '建议优化', 'category': '行动与结果', 'location': '项目经历',
+                     'quote': 'SQL', 'reason': '个人行动描述不够具体', 'suggestion': '补充本人完成的具体步骤',
+                     'fact_to_confirm': '实际承担的工作'}]}
         elif '"title": "Questions"' in prompt:
             value = {'questions': ['项目目标是什么？', '采用了什么方法？', '如何验证结果？']}
         elif '"title": "QuestionDecision"' in prompt:

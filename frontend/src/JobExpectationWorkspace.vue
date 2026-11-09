@@ -795,15 +795,15 @@ function closeDetails() { selected.value = null; }
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
-  border: 1px solid #dde3ef;
-  color: #526077;
+  border: 1px solid var(--line);
+  color: var(--body);
   background: white;
   border-radius: 9px;
   padding: 14px 16px;
 }
 .expectation-chip[aria-current="true"] {
-  border-color: #7182fa;
-  background: #eef0ff;
+  border-color: var(--focus);
+  background: var(--mint-wash);
 }
 .expectation-title {
   display: flex;
@@ -815,7 +815,7 @@ function closeDetails() { selected.value = null; }
 .expectation-title strong {
   font-size: 17px;
   font-weight: 700;
-  color: #172033;
+  color: var(--ink);
 }
 .expectation-actions {
   display: inline-flex;
@@ -824,7 +824,7 @@ function closeDetails() { selected.value = null; }
 }
 .expectation-state {
   font-size: 12px;
-  color: #4053df;
+  color: var(--accent-ink);
 }
 .expectation-summary {
   display: flex;
@@ -927,9 +927,9 @@ function closeDetails() { selected.value = null; }
 }
 .job-tags span {
   padding: 3px 7px;
-  background: #f2f5fa;
+  background: var(--surface);
   border-radius: 5px;
-  color: #526077;
+  color: var(--body);
   font-size: 11px;
   overflow-wrap: anywhere;
 }
@@ -946,9 +946,9 @@ function closeDetails() { selected.value = null; }
   flex-wrap: wrap;
 }
 .detail-button {
-  color: #357ac5;
-  background: #edf6ff;
-  border: 1px solid #c8def5;
+  color: var(--ink);
+  background: var(--mint-wash);
+  border: 1px solid var(--mint-line);
   border-radius: 6px;
   padding: 6px 10px;
   font-size: 12px;
@@ -957,7 +957,7 @@ function closeDetails() { selected.value = null; }
   display: flex;
   align-items: center;
   gap: 12px;
-  border-top: 1px solid #edf0f6;
+  border-top: 1px solid var(--line);
   padding-top: 10px;
 }
 .target-actions .secondary {

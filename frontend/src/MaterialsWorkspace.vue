@@ -99,8 +99,8 @@ onMounted(() => run(load))
 .material-file { display: none; }
 .material-layout { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: 24px; align-items: start; }
 .material-item { display: grid; width: 100%; text-align: left; justify-content: start; margin-top: 10px; overflow-wrap: anywhere; }
-.material-item[aria-pressed=true] { border-color: #4e63f5; background: #eef0ff; }
-dd { margin-left: 0; color: #6d7890; overflow-wrap: anywhere; }
+.material-item[aria-pressed=true] { border-color: var(--action); background: var(--mint-wash); }
+dd { margin-left: 0; color: var(--muted); overflow-wrap: anywhere; }
 details { margin-top: 24px; } summary { cursor: pointer; }
 @media (max-width: 760px) { .material-layout { grid-template-columns: 1fr; } }
 </style>

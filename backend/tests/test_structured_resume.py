@@ -49,9 +49,9 @@ def test_education_table_and_repeated_custom_sections_are_editable_on_upload(cli
 
 def test_confirmation_uses_current_sections_and_keeps_history_idempotent(client):
     register(client)
-    uploaded = client.post('/api/v1/resumes', files={'file': ('empty.txt', b'  ', 'text/plain')}).json()
+    uploaded = client.post('/api/v1/resumes', files={'file': ('resume.txt', '个人优势\n原有内容'.encode(), 'text/plain')}).json()
     draft = uploaded['versions'][0]
-    assert client.patch('/api/v1/resume-versions/' + draft['id'], json={'name': '空', 'content': draft['content']}).status_code == 422
+    assert client.patch('/api/v1/resume-versions/' + draft['id'], json={'name': '空', 'content': {}}).status_code == 422
     content = copy.deepcopy(draft['content'])
     content['advantages'] = '真实的新内容'
     request = {'name': '确认', 'content': content, 'text': '不应成为当前内容的旧文本'}

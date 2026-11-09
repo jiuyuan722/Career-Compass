@@ -33,6 +33,13 @@ test('history is a separate page with partial reviews, continuation and deletion
   const nav = page.getByRole('navigation', { name: '主导航' })
   await expect(nav.getByRole('button', { name: '历史记录', exact: true })).toHaveCount(0)
   await nav.getByRole('button', { name: '模拟面试', exact: true }).click()
+  await expect(page.locator('.setup-layout')).toHaveCSS('display', 'grid')
+  await expect(page.getByRole('heading', { name: /把经历讲清楚/ })).toBeVisible()
+  await page.screenshot({ path: 'test-results/interview-redesign-desktop.png', fullPage: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({ path: 'test-results/interview-redesign-mobile.png', fullPage: true })
+  await page.setViewportSize({ width: 1280, height: 720 })
   const history = page.getByRole('region', { name: '面试历史记录' })
   await expect(history).toHaveCount(0)
   await page.getByRole('button', { name: '历史记录', exact: true }).click()
@@ -78,7 +85,7 @@ test('history is a separate page with partial reviews, continuation and deletion
   await expect(history).toContainText('暂无面试记录')
 })
 
-test('unconfirmed resume and target can enter interview device check directly', async ({ page }) => {
+test('interview only lists saved confirmed resume versions', async ({ page }) => {
   await page.request.post('/api/v1/auth/register', {
     data: { username: `interview-pending-${Date.now()}`, password: 'workflow-test-123' },
   })
@@ -88,10 +95,20 @@ test('unconfirmed resume and target can enter interview device check directly', 
   const target = await (await page.request.post('/api/v1/jobs', {
     data: { title: 'Java 工程师', company: '测试企业', description: '负责 Java 开发；使用 SQL 分析数据。' },
   })).json()
+  const confirmed = await (await page.request.patch(`/api/v1/resume-versions/${resume.versions[0].id}`, {
+    data: { name: '已保存简历', text: '我使用 Java 和 SQL 完成课程项目。' },
+  })).json()
 
   await page.goto('/')
   const nav = page.getByRole('navigation', { name: '主导航' })
   await nav.getByRole('button', { name: '模拟面试' }).click()
+  const versions = page.getByRole('combobox', { name: '简历版本' })
+  await expect(versions.locator('option')).toHaveCount(2)
+  await expect(versions.locator('option')).toContainText([/请选择/, /v2 · 已保存简历/])
+  await expect(versions.locator('option').filter({ hasText: '待确认' })).toHaveCount(0)
+  await versions.selectOption('')
+  await expect(page.getByRole('button', { name: '开始面试' })).toBeDisabled()
+  await versions.selectOption(confirmed.id)
   await expect(page.getByRole('button', { name: '开始面试' })).toBeEnabled()
   await expect(page.getByText('去确认简历')).toHaveCount(0)
   await expect(page.getByText('去确认岗位')).toHaveCount(0)

@@ -68,7 +68,7 @@ test('manually confirmed expectations survive navigation without appending the o
   expect(saved[0].filters.min_salary).toBe(10000)
 })
 
-test('matching and diagnosis use the configured DeepSeek service and interview opens device check', async ({ page }) => {
+test('resume diagnosis uses configured DeepSeek and interview opens device check', async ({ page }) => {
   await upload(page, 'DS_UI_AUTO')
   expect((await page.request.post('/api/v1/jobs', { data: { title: '分析岗位', company: '测试单位', description: 'SQL', confirmed: true } })).ok()).toBe(true)
   await page.getByRole('button', { name: '保存简历' }).click()
@@ -76,13 +76,12 @@ test('matching and diagnosis use the configured DeepSeek service and interview o
   await page.reload()
   const nav = page.getByRole('navigation', { name: '主导航' })
   await nav.getByRole('button', { name: '总览', exact: true }).click()
-  await page.getByRole('button', { name: '选择版本和岗位，生成证据报告' }).click()
-  await page.getByRole('combobox', { name: '分析方式', exact: true }).selectOption('model')
-  await page.getByRole('button', { name: '生成匹配报告', exact: true }).click()
-  await expect(page.getByText('模型辅助分析', { exact: true })).toBeVisible()
-  const reports = await (await page.request.get('/api/v1/reports')).json()
+  await nav.getByRole('button', { name: '简历诊断', exact: true }).click()
+  await page.getByRole('button', { name: 'AI 诊断', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '项目经历', exact: true })).toBeVisible()
+  const reports = await (await page.request.get('/api/v1/resume-diagnoses')).json()
   expect(reports[0].provider).toBe('deepseek')
-  expect(reports[0].diagnosis.rewrite_draft).toBe('SQL')
+  expect(reports[0].issues[0].quote).toBe('SQL')
   await nav.getByRole('button', { name: '模拟面试', exact: true }).click()
   await page.getByRole('button', { name: '开始面试', exact: true }).click()
   await expect(page.getByRole('heading', { name: '设备与网络检测' })).toBeVisible()

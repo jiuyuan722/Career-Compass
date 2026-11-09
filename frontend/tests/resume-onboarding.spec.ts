@@ -25,7 +25,7 @@ async function fillUploadedAdvantages(page: import('@playwright/test').Page, val
 }
 
 test('persisted uploads reopen their editable sections and can return to the upload entry', async ({ page }) => {
-  for (const text of ['姓名：测试同学\n个人优势\n真实项目经历', '   \n']) {
+  for (const text of ['姓名：测试同学\n个人优势\n真实项目经历', '个人优势\n真实课程项目']) {
     await register(page)
     expect((await page.request.post('/api/v1/resumes', { multipart: { name: 'restored', file: resume('restored.txt', text) } })).ok()).toBe(true)
     await page.reload()
@@ -144,20 +144,48 @@ test('supplement preserves existing preferences and failed confirmation can retr
   expect(await (await page.request.get('/api/v1/job-expectations')).json()).toHaveLength(2)
 })
 
-test('failed text extraction can be completed manually and supplement back stays inside resume flow', async ({ page }) => {
+test('failed extraction is not saved and a new upload can retry', async ({ page }) => {
   await register(page)
-  // Valid UTF-8 with no visible text triggers the same recoverable empty extraction state as a scanned PDF.
   await page.getByLabel('上传已有简历').setInputFiles(resume('empty.txt', '   \n'))
-  await expect(page.getByRole('region', { name: '核对并补充简历' })).toContainText('未提取到文字')
-  await expect(page.getByRole('button', { name: '保存简历' })).toBeDisabled()
-  await page.getByRole('button', { name: '返回列表', exact: true }).click()
-  await expect(resumeList(page)).toContainText('解析失败')
-  await openResume(page, 'empty')
+  await expect(page.locator('.banner.error')).toContainText('未提取到文字')
+  expect(await (await page.request.get('/api/v1/resumes')).json()).toEqual([])
+  await expect(page.getByRole('region', { name: '核对并补充简历' })).toHaveCount(0)
+  await page.getByLabel('上传已有简历').setInputFiles(resume('retry.txt', '个人优势\n完成真实的 Java 课程项目'))
   await fillUploadedAdvantages(page, '本科\n完成真实的 Java 课程项目')
   await page.getByRole('button', { name: '保存简历' }).click()
   await expect(resumeList(page)).toBeVisible()
   const saved = await (await page.request.get('/api/v1/resumes')).json()
   expect(saved.some((item: { versions: { status: string; text: string }[] }) => item.versions.some(v => v.status === 'confirmed' && v.text.includes('Java')))).toBe(true)
+})
+
+test('legacy failed entries are hidden and pending resumes save without expectation edits', async ({ page }) => {
+  await register(page)
+  const response = await page.request.post('/api/v1/resumes', {
+    multipart: { name: '待保存简历', file: resume('pending.txt', '个人优势\n完成 Java 项目') },
+  })
+  expect(response.ok()).toBe(true)
+  const pending = await response.json()
+  await page.route('**/api/v1/resumes', async route => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const actual = await (await route.fetch()).json()
+    const failed = { ...pending.versions[0], id: 'failed-version', number: 99, status: 'parse_failed', text: '', parse_error: '未提取到文字' }
+    await route.fulfill({ json: [
+      ...actual.map((item: typeof pending) => ({ ...item, versions: [...item.versions, failed] })),
+      { ...pending, id: 'failed-resume', name: '失败的旧简历', versions: [{ ...failed, name: '失败的旧简历' }] },
+    ] })
+  })
+  await page.reload()
+  await expect(resumeList(page)).not.toContainText('解析失败')
+  await expect(resumeList(page).getByRole('button', { name: '打开 失败的旧简历', exact: true })).toHaveCount(0)
+  await resumeList(page).getByRole('button', { name: '打开 待保存简历', exact: true }).click()
+  const saved = page.waitForResponse(r => r.url().includes('/complete') && r.request().method() === 'POST')
+  await page.getByRole('button', { name: '保存简历', exact: true }).click()
+  const result = await saved
+  expect(result.status()).toBe(201)
+  expect(result.request().postDataJSON()).not.toHaveProperty('expectations')
+  await expect(resumeList(page)).toBeVisible()
+  await expect(resumeList(page).getByRole('button', { name: '修改 待保存简历', exact: true })).toBeVisible()
+  await expect(page.locator('.banner.error')).toHaveCount(0)
 })
 
 test('first login has two entries without a title; upload, edit and new upload persist', async ({ page }) => {
@@ -212,6 +240,8 @@ test('manual entry opens structured fields and saves optional expectations with 
   await expect(resumeList(page).getByRole('button', { name: '修改 手填数据简历', exact: true })).toBeVisible()
   await expect(resumeList(page).getByRole('button', { name: '删除 手填数据简历', exact: true })).toBeVisible()
   await expect(resumeList(page).locator('.resume-list-actions button')).toHaveText(['修改', '删除', '简历诊断'])
+  await expect(resumeList(page).locator('.resume-sheet-icon')).toBeVisible()
+  await expect(resumeList(page).locator('.resume-list-items')).toHaveCSS('display', 'grid')
   await expect(resumeList(page).getByText('已确认', { exact: true })).toHaveCount(0)
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -222,6 +252,7 @@ test('manual entry opens structured fields and saves optional expectations with 
   await expect(page.locator('.expectation-chip')).toContainText('城市：郑州')
   await expect(page.locator('.expectation-chip')).toContainText('本人学历：本科')
   await page.reload()
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的简历', exact: true }).click()
   await openResume(page, '手填数据简历')
   await expect(form.getByLabel('姓名', { exact: true })).toHaveValue('测试同学')
   await expect(form.getByRole('region', { name: '个人优势', exact: true })).toContainText('SQL')
@@ -357,14 +388,19 @@ test('resume diagnosis opens the selected version and its own report', async ({ 
   const second = await createResume('待诊断的简历')
   const job = await (await page.request.post('/api/v1/jobs', { data: { title: '数据分析岗', description: '使用 SQL', confirmed: true } })).json()
   expect((await page.request.post('/api/v1/matches', { data: { resume_version_id: first.id, job_id: job.id, mode: 'rules' } })).ok()).toBe(true)
+  expect((await page.request.post('/api/v1/resume-diagnoses', { data: { resume_version_id: first.id, mode: 'rules' } })).ok()).toBe(true)
   await page.reload()
-  await expect(page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '简历诊断', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '简历诊断', exact: true })).toBeVisible()
   await resumeList(page).getByRole('button', { name: '简历诊断 待诊断的简历', exact: true }).click()
   await expect(page.getByRole('heading', { name: '简历诊断', exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: '数据分析岗 · 待核对事项' })).toHaveCount(0)
-  await page.getByRole('button', { name: '返回匹配分析', exact: true }).click()
   await expect(page.getByRole('combobox', { name: '简历版本', exact: true })).toHaveValue(second.id)
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的简历', exact: true }).click()
   await resumeList(page).getByRole('button', { name: '简历诊断 有报告的简历', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '数据分析岗 · 待核对事项' })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: '简历版本', exact: true })).toHaveValue(first.id)
+  await page.getByRole('region', { name: '诊断记录' }).getByRole('button', { name: /有报告的简历 · v1/ }).click()
+  await expect(page.getByRole('heading', { name: '有报告的简历 · v1', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '数据分析岗 · 待核对事项' })).toHaveCount(0)
+  await page.getByText('查看诊断时的简历快照').click()
+  await expect(page.locator('.diagnosis-snapshot pre')).toContainText('使用 SQL 分析数据')
 })

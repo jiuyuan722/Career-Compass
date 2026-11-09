@@ -44,7 +44,7 @@ const interviewerAnnouncement = ref('')
 const voiceAutoConnect = ref(false)
 const selectedVersion = computed(() => currentVersion(props.resumes, props.versionId))
 const selectedJob = computed(() => props.jobs.find(job => job.id === props.jobId))
-const ready = computed(() => !!selectedVersion.value?.text?.trim() && !!selectedJob.value?.description?.trim())
+const ready = computed(() => selectedVersion.value?.status === 'confirmed' && !!selectedVersion.value.text?.trim() && !!selectedJob.value?.description?.trim())
 const historySessions = computed(() => props.interviews || [])
 const targetLabel = computed(() => `${targetMinutes.value} 分钟（仅用于安排提问节奏）`)
 const currentModule = computed(() => {
@@ -221,7 +221,10 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); stopCameraDrag(); relea
     </div>
     <div v-if="error" class="banner error" role="alert">{{ error }}</div>
 
-    <section v-if="screen === 'setup'" class="card setup">
+    <section v-if="screen === 'setup'" class="setup-layout">
+      <aside class="interview-introduction"><span class="section-kicker">AI 模拟面试</span><h2>把经历讲清楚，<br>让实力被看见。</h2><div class="setup-avatar" aria-hidden="true">AI</div><p>从简历和目标岗位出发。</p><ul><li><span>01</span>自我介绍</li><li><span>02</span>简历与项目深挖</li><li><span>03</span>岗位专业能力</li></ul></aside>
+      <div class="card setup">
+      <span class="section-kicker">设置本场练习</span>
       <h2>面试准备</h2>
       <div class="setup-fields">
         <label>简历版本<select :value="versionId" @change="emit('chooseVersion', ($event.target as HTMLSelectElement).value)">
@@ -242,6 +245,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); stopCameraDrag(); relea
       </div>
       <p v-if="!modelConfigured" class="note">AI 模型尚未在当前后端配置，请联系管理员。</p>
       <button class="primary" type="button" :disabled="!ready || !modelConfigured" @click="screen = 'preflight'">开始面试</button>
+      </div>
     </section>
 
     <section v-if="screen === 'history'" class="card interview-history" aria-label="面试历史记录">
@@ -333,30 +337,40 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); stopCameraDrag(); relea
 
 <style scoped>
 .ai-workspace { position:relative; display:grid; gap:18px; padding-top:4px; }
-.setup { max-width:820px; }
-.setup-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:18px 0; }
-.setup-fields label:last-child { grid-column:1/-1; max-width:360px; }
+.setup-layout { display:grid; grid-template-columns:minmax(0, .9fr) minmax(0, 1.1fr); gap:32px; align-items:stretch; }
+.interview-introduction { padding:40px; background:var(--mint-wash); border-radius:16px 40px 40px 40px; }
+.interview-introduction h2 { font-size:38px; line-height:1.25; }
+.interview-introduction p { color:var(--body); }
+.interview-introduction ul { list-style:none; padding:0; margin:24px 0 0; display:grid; gap:14px; }
+.interview-introduction li { display:flex; align-items:center; gap:16px; font-weight:600; }
+.interview-introduction li span { font-size:12px; color:var(--accent-ink); }
+.setup-avatar { display:grid; place-items:center; width:76px; height:76px; border-radius:50% 50% 50% 12px; background:var(--mint); font-size:28px; font-weight:700; margin:32px 0 24px; }
+.setup { max-width:none; display:flex; flex-direction:column; padding:36px; border-radius:24px 24px 24px 8px; }
+.setup > .primary { align-self:start; margin-top:auto; }
+.setup-fields { display:grid; grid-template-columns:1fr; gap:22px; margin:28px 0; }
+.setup-fields label:last-child { max-width:none; }
 .setup-guidance { color:#667085; }
-.saved-session { display:flex; justify-content:space-between; align-items:center; width:100%; text-align:left; border:1px solid #dfe4ea; background:#fff; border-radius:6px; padding:12px; margin-top:8px; }
+.interview-history { background:transparent; border:0; padding:0; display:grid; gap:18px; }
+.saved-session { display:flex; justify-content:space-between; align-items:center; width:100%; text-align:left; border:1px solid var(--line); background:#fff; border-radius:16px 28px 28px 8px; padding:28px; }
 .saved-session > div { display:grid; gap:4px; min-width:0; overflow-wrap:anywhere; }
 .saved-session { gap:16px; }
 .saved-session button { flex-shrink:0; }
 .saved-session > .history-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
 .saved-session small { color:#687386; }
 @media(max-width:700px) { .saved-session { flex-direction:column; align-items:stretch; } }
-.interview-columns { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; align-items:stretch; padding-right:176px; }
+.interview-columns { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; align-items:stretch; }
 .interviewer-stage,.response-stage,.transcript-history { min-width:0; min-height:500px; }
-.interviewer-stage { display:flex; flex-direction:column; }
+.interviewer-stage { display:flex; flex-direction:column; background:var(--mint-wash); padding:32px; border-radius:16px 32px 32px 32px; }
 .interviewer-avatar { display:grid; justify-items:center; gap:5px; margin:24px auto 18px; color:#39465a; }
-.avatar-face { display:grid; place-items:center; width:86px; aspect-ratio:1; border-radius:50%; border:1px solid #d5dce5; background:#f0f3f7; color:#415068; font-size:30px; font-weight:700; }
+.avatar-face { display:grid; place-items:center; width:100px; aspect-ratio:1; border-radius:50% 50% 50% 16px; border:1px solid var(--mint-line); background:var(--mint); color:var(--ink); font-size:34px; font-weight:700; }
 .interviewer-avatar small { color:#778194; }
 .interviewer-stage h2 { margin-bottom:4px; }
-.module-progress { color:#526075; font-size:14px; font-weight:650; margin:18px 0 0; }
+.module-progress { color:var(--body); font-size:14px; font-weight:650; margin:18px 0 0; }
 .current-question { font-size:20px; line-height:1.5; margin:8px 0 20px; overflow-wrap:anywhere; }
-.eyebrow { color:#526075; font-size:13px; font-weight:650; margin:18px 0 0; }
-.review-module + .review-module { border-top:1px solid #e7ebf0; margin-top:18px; padding-top:12px; }
+.eyebrow { color:var(--body); font-size:13px; font-weight:650; margin:18px 0 0; }
+.review-module + .review-module { border-top:1px solid var(--line); margin-top:18px; padding-top:12px; }
 .review-module > h3 { margin:0; }
-.time-row { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; border-block:1px solid #edf0f6; padding:10px 0; }
+.time-row { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; border-block:1px solid var(--line); padding:10px 0; }
 .response-stage { display:flex; flex-direction:column; }
 .camera-preview,.camera-off { position:fixed; z-index:5; width:190px; overflow:hidden; border-radius:6px; background:#252d3a; color:#f5f7fa; box-shadow:0 2px 12px #0002; }
 .camera-preview video { display:block; width:100%; aspect-ratio:4/3; object-fit:cover; transform:scaleX(-1); }
@@ -364,20 +378,21 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); stopCameraDrag(); relea
 .camera-drag-bar button { padding:2px 7px; border:1px solid #ffffff66; border-radius:3px; background:#ffffff1a; color:inherit; font-size:11px; cursor:move; touch-action:none; }
 .camera-toggle { position:absolute; top:34px; right:5px; width:28px; height:28px; border:0; border-radius:50%; background:#111b; color:white; cursor:pointer; }
 .camera-off { display:grid; place-items:center; background:#eef1f5; color:#667085; box-shadow:none; }
-.opening-announcement { margin:0 0 12px; color:#526075; line-height:1.6; }
+.opening-announcement { margin:0 0 12px; color:var(--body); line-height:1.6; }
 .review { align-items:stretch; }
 .review-summary { margin-top:20px; }
 .review-score { font-size:32px; font-weight:700; margin:6px 0; }
 .review-score small { font-size:14px; font-weight:500; }
 .actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:14px; }
-.turn { border-top:1px solid #edf0f6; padding-top:14px; margin-top:14px; }
+.turn { border-top:1px solid var(--line); padding-top:14px; margin-top:14px; }
 .turn h3 { font-size:15px; line-height:1.5; }
-.turn blockquote { margin-inline:0; border-left:3px solid #c8def5; padding-left:10px; }
+.turn blockquote { margin-inline:0; border-left:3px solid var(--mint-line); padding-left:10px; }
 .answer-text { white-space:pre-wrap; overflow-wrap:anywhere; }
 .dialog-backdrop { position:fixed; inset:0; z-index:20; display:grid; place-items:center; padding:20px; background:#17202e80; }
 .dialog { width:min(440px,100%); box-shadow:0 16px 48px #17202e33; }
 .exit-actions { display:grid; gap:9px; margin:18px 0 12px; }
 .resume-check { max-width:1080px; }
 @media(max-width:920px) { .interview-columns { padding-right:0; } .camera-off { position:relative; inset:auto; width:132px; margin-left:auto; grid-row:1; } }
+@media(max-width:760px) { .setup-layout { grid-template-columns:1fr; gap:20px; }.interview-introduction { padding:28px; }.interview-introduction h2 { font-size:30px; }.setup-avatar { width:56px; height:56px; margin:20px 0; }.interview-introduction ul { gap:8px; }.setup { padding:24px; } }
 @media(max-width:700px) { .setup-fields { grid-template-columns:1fr; } .setup-fields label:last-child { grid-column:auto; max-width:none; } .interview-columns { grid-template-columns:1fr; } .interviewer-stage,.response-stage,.transcript-history { min-height:0; } .camera-preview { width:132px; } .camera-off { position:fixed; top:auto; right:10px; bottom:12px; width:108px; } }
 </style>

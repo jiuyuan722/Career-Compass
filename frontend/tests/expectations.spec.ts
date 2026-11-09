@@ -11,7 +11,7 @@ test('expectations and browse form two sections, saved filters combine with sear
   const stamp = Date.now()
   const admin = `expectation-admin-${stamp}`
   expect((await page.request.post('/api/v1/auth/register', { data: { username: admin, password: 'workflow-test-123' } })).ok()).toBe(true)
-  execFileSync('python', ['-m', 'app.admin', 'promote', admin], { cwd: backendDir, env: { ...process.env, DATABASE_URL: databaseUrl, DATA_DIR: dataDir } })
+  execFileSync(process.env.E2E_PYTHON || resolve('../.venv/Scripts/python.exe'), ['-m', 'app.admin', 'promote', admin], { cwd: backendDir, env: { ...process.env, DATABASE_URL: databaseUrl, DATA_DIR: dataDir } })
   const role = `Java工程师-${stamp}`
   const base = { title: role, company: '期望测试企业', category: 'full_time', salary: '8000-12000', education: '本科', description: 'Java 开发；SQL', source_url: 'https://careers.example.com/expectation', status: 'published' }
   for (const patch of [{ location: '郑州' }, { location: '北京', company: '北京企业' }, { location: '上海' }]) {
@@ -224,7 +224,7 @@ test('expectation details show styled actions and bold titles, support multiple 
   await expect(page.getByRole('form', { name: '求职期望筛选' })).toHaveCount(0)
   await card.locator('.expectation-summary').click()
   await expect(page.getByRole('form', { name: '求职期望筛选' })).toHaveCount(0)
-  await expect(card.locator('strong')).toHaveCSS('color', 'rgb(23, 32, 51)')
+  await expect(card.locator('strong')).toHaveCSS('color', 'rgb(8, 10, 9)')
   await expect(card.locator('strong')).toHaveCSS('font-weight', '700')
   await details.click()
   const form = page.getByRole('form', { name: '求职期望筛选' })
@@ -261,7 +261,7 @@ test('expectation details show styled actions and bold titles, support multiple 
   await page.getByRole('combobox', { name: '期望岗位', exact: true }).click()
   await expect(page.getByRole('searchbox', { name: '搜索期望岗位', exact: true })).toBeInViewport()
   const groupButton = page.getByRole('button', { name: '技术研发', exact: true })
-  await expect(groupButton).toHaveCSS('border-top-color', 'rgb(220, 226, 238)')
+  await expect(groupButton).toHaveCSS('border-top-color', 'rgb(224, 231, 226)')
   await groupButton.click()
   await expect(page.getByRole('option', { name: 'Java 开发', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('option', { name: 'Python 开发', exact: true })).toHaveAttribute('aria-selected', 'true')
@@ -278,7 +278,7 @@ test('expectation details show styled actions and bold titles, support multiple 
   expect(saved[0].filters.published_days).toBe(0)
   await expect(page.locator('.expectation-chip')).not.toContainText('兼职')
   await expect(page.locator('.expectation-chip')).not.toContainText('发布时间')
-  await expect(card.locator('strong')).toHaveCSS('color', 'rgb(23, 32, 51)')
+  await expect(card.locator('strong')).toHaveCSS('color', 'rgb(8, 10, 9)')
   await card.getByRole('button', { name: '详情', exact: true }).click()
   await expect(page.getByRole('button', { name: '移除期望岗位：Java 开发', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '移除期望岗位：Python 开发', exact: true })).toBeVisible()

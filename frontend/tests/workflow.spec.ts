@@ -10,7 +10,7 @@ const databaseUrl = `sqlite:///${resolve(dataDir, 'career.db').replaceAll('\\', 
 test('new account completes and restores the job preparation workflow', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', e => errors.push(e.message))
-  await page.goto('/')
+  await page.goto('/?view=login&section=resume')
   await page.getByRole('button', { name: '没有账号，去注册', exact: true }).click()
   await page.getByLabel('姓名', { exact: true }).fill('流程测试')
   await page.getByLabel('账号', { exact: true }).fill(`student-${Date.now()}`)
@@ -51,15 +51,11 @@ test('new account completes and restores the job preparation workflow', async ({
   await targetDetails.getByRole('button', { name: '返回', exact: true }).click()
   await expect(nav.getByRole('button', { name: '匹配分析', exact: true })).toHaveCount(0)
   await nav.getByRole('button', { name: '总览', exact: true }).click()
-  await page.getByRole('button', { name: '选择版本和岗位，生成证据报告' }).click()
-  await page.getByRole('button', { name: '生成匹配报告', exact: true }).click()
-  await expect(page.locator('.big-score')).toContainText('50')
-  await expect(page.locator('.report')).toContainText('信息不足')
-  const downloadPromise = page.waitForEvent('download')
-  await page.getByRole('button', { name: '导出匹配报告', exact: true }).click()
-  expect((await downloadPromise).suggestedFilename()).toBe('职途领航-匹配报告.json')
-  await page.getByRole('button', { name: '查看诊断', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '事实摘录草稿' })).toBeVisible()
+  await nav.getByRole('button', { name: '简历诊断', exact: true }).click()
+  await page.getByRole('button', { name: '基础检查', exact: true }).click()
+  await expect(page.getByText('项待处理')).toBeVisible()
+  await page.getByRole('button', { name: '返回诊断记录', exact: true }).click()
+  await expect(page.getByRole('region', { name: '诊断记录' }).getByRole('button', { name: /查看/ })).toHaveCount(0)
   await nav.getByRole('button', { name: '模拟面试', exact: true }).click()
   await page.getByRole('button', { name: '开始面试', exact: true }).click()
   await expect(page.getByRole('heading', { name: '设备与网络检测' })).toBeVisible()
@@ -71,7 +67,7 @@ test('new account completes and restores the job preparation workflow', async ({
   await expect(page.getByRole('button', { name: '开始面试', exact: true })).toBeEnabled()
   await nav.getByRole('button', { name: '总览', exact: true }).click()
   await page.getByRole('button', { name: '历史记录', exact: true }).click()
-  await expect(page.getByRole('button', { name: /数据分析岗 · 50 分/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '简历历史版本' })).toBeVisible()
   await page.screenshot({ path: 'test-results/history-desktop.png', fullPage: true })
   await page.setViewportSize({ width: 390, height: 844 })
   await nav.getByRole('button', { name: '我的简历', exact: true }).click()
@@ -83,7 +79,7 @@ test('new account completes and restores the job preparation workflow', async ({
   await nav.getByRole('button', { name: '总览', exact: true }).click()
   await page.getByRole('button', { name: '历史记录', exact: true }).click()
   await page.getByRole('button', { name: '删除账号及全部数据', exact: true }).click()
-  await expect(page.getByRole('button', { name: '用户登录', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '头像，登录账号', exact: true })).toBeVisible()
 })
 
 test('student applies strict filters then opens real ranked job details', async ({ page }) => {
@@ -91,7 +87,7 @@ test('student applies strict filters then opens real ranked job details', async 
   const email = `filter-admin-${Date.now()}@example.com`
   const registered = await page.request.post('/api/v1/auth/register', { data: { name: '筛选测试管理员', email, password: 'workflow-test-123' } })
   expect(registered.ok()).toBe(true)
-  execFileSync('python', ['-m', 'app.admin', 'promote', email], { cwd: backendDir, env: { ...process.env, DATABASE_URL: databaseUrl, DATA_DIR: dataDir } })
+  execFileSync(process.env.E2E_PYTHON || resolve('../.venv/Scripts/python.exe'), ['-m', 'app.admin', 'promote', email], { cwd: backendDir, env: { ...process.env, DATABASE_URL: databaseUrl, DATA_DIR: dataDir } })
   const base = { title: `${keyword}数据岗位`, company: '接口测试企业', location: '河南省郑州市', salary: '6000-9000', education: '本科及以上', category: 'full_time', description: 'SQL；用户访谈', source_url: 'https://careers.example.com/job', status: 'published' }
   for (const patch of [{}, { title: `${keyword}高匹配岗位`, description: 'SQL' }, { title: `${keyword}低薪岗位`, salary: '4000-9000', description: 'SQL' }, { title: `${keyword}硕士岗位`, education: '硕士及以上', description: 'SQL' }, { title: `${keyword}异地岗位`, location: '北京', description: 'SQL' }]) {
     const created = await page.request.post('/api/v1/admin/jobs', { data: { ...base, ...patch } })
@@ -141,7 +137,7 @@ test('student searches with only city and keyword, without a confirmed resume', 
   const marker = `Java工程师-optional-${Date.now()}`
   const adminAccount = `optional-admin-${Date.now()}`
   expect((await page.request.post('/api/v1/auth/register', { data: { username: adminAccount, password: 'workflow-test-123' } })).ok()).toBe(true)
-  execFileSync('python', ['-m', 'app.admin', 'promote', adminAccount], { cwd: backendDir, env: { ...process.env, DATABASE_URL: databaseUrl, DATA_DIR: dataDir } })
+  execFileSync(process.env.E2E_PYTHON || resolve('../.venv/Scripts/python.exe'), ['-m', 'app.admin', 'promote', adminAccount], { cwd: backendDir, env: { ...process.env, DATABASE_URL: databaseUrl, DATA_DIR: dataDir } })
   const base = { title: marker, company: '可选条件测试企业', location: '郑州', category: 'full_time', description: 'Java 应用开发', source_url: 'https://careers.example.com/optional', status: 'published' }
   for (const patch of [{}, { title: `${marker}-高薪`, education: '硕士', salary: '10000-15000', category: 'internship' }, { location: '北京' }, { title: `Python工程师-optional-${Date.now()}` }, { status: 'needs_review' }]) {
     expect((await page.request.post('/api/v1/admin/jobs', { data: { ...base, ...patch } })).ok()).toBe(true)
@@ -203,15 +199,16 @@ test('internal admin reviews and publishes an imported job', async ({ page }) =>
     const data = route.request().postDataJSON()
     await route.fulfill({ json: { ...job, ...data, revision: 2, description_quality: data.description === job.description ? 'obfuscated' : 'plain', admin_edited: data.description !== job.description } })
   })
-  await page.goto('/')
+  await page.goto('/?view=login&section=resume')
   await page.getByRole('button', { name: '没有账号，去注册', exact: true }).click()
   await page.getByLabel('姓名', { exact: true }).fill('管理员')
   const adminEmail = `reviewer-${Date.now()}`
   await page.getByLabel('账号', { exact: true }).fill(adminEmail)
   await page.getByLabel('密码', { exact: true }).fill('workflow-test-123')
   await page.getByRole('button', { name: '注册并进入', exact: true }).click()
-  execFileSync('python', ['-m', 'app.admin', 'promote', adminEmail], { cwd: backendDir, env: { ...process.env, DATABASE_URL: databaseUrl, DATA_DIR: dataDir } })
+  execFileSync(process.env.E2E_PYTHON || resolve('../.venv/Scripts/python.exe'), ['-m', 'app.admin', 'promote', adminEmail], { cwd: backendDir, env: { ...process.env, DATABASE_URL: databaseUrl, DATA_DIR: dataDir } })
   await page.getByRole('button', { name: '退出登录', exact: true }).click()
+  await page.getByRole('button', { name: '头像，登录账号' }).click()
   await page.getByRole('button', { name: '管理员登录', exact: true }).click()
   await expect(page.getByRole('button', { name: '注册并进入' })).toHaveCount(0)
   await page.getByLabel('账号', { exact: true }).fill(adminEmail)
