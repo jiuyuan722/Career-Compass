@@ -18,6 +18,7 @@ test('overview guides the student to resume, job search and interview entry poin
   await expect(preview).not.toContainText('已保存版本')
   await page.setViewportSize({ width: 1920, height: 1080 })
   expect((await workflow.boundingBox())!.width).toBeGreaterThan(1200)
+  expect((await workflow.boundingBox())!.width).toBeLessThanOrEqual(1280)
   const hero = workflow.locator('.overview-heading')
   await expect(hero).toHaveCSS('display', 'grid')
   const columns = await hero.locator(':scope > div').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().width))
