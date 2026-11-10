@@ -51,6 +51,7 @@ def test_mixed_pdf_preserves_pages_and_only_scans_images(monkeypatch):
     assert 'Text resume SQL' in result['text'] and '张三' in result['text']
     assert [p['method'] for p in result['pages']] == ['text', 'ocr']
     assert len(calls) == 1
+    assert isinstance(calls[0], Image.Image) and calls[0].mode == 'RGB'
     assert result['pages'][1]['lines'][0]['confidence'] == .98
     monkeypatch.setattr(ocr, 'MAX_PAGES', 0)
     with pymupdf.open() as pdf:
@@ -64,7 +65,7 @@ def test_image_resume_and_material_lifecycle(client, monkeypatch, tmp_path):
     resume = client.post('/api/v1/resumes', files={'file': ('resume.png', data, 'image/png')})
     assert resume.status_code == 201
     version = resume.json()['versions'][0]
-    assert version['status'] == 'needs_confirmation'
+    assert version['status'] == 'confirmed' and version['auto_saved'] is True
     assert version['extraction_pages'][0]['method'] == 'ocr'
     response = client.post('/api/v1/materials', data={'category': 'certificate'}, files={'file': ('certificate.png', data, 'image/png')})
     assert response.status_code == 201, response.text

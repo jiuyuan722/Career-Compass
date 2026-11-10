@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { chooseFilter, openResume, resumeList } from './helpers'
 
 async function register(page: import('@playwright/test').Page) {
@@ -8,10 +8,18 @@ async function register(page: import('@playwright/test').Page) {
   await expect(page.getByRole('region', { name: '选择简历创建方式' })).toBeVisible()
 }
 const resume = (name = 'resume.txt', text = '个人优势\nJava SQL\n通过开发课程项目验证结果。') => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) })
+const uploadWait = (page: Page) => page.getByRole('region', { name: '正在上传并解析简历…' })
+async function pausePageClock(page: Page) {
+  const now = Date.now()
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now + 5000)
+}
 async function editUploadedExpectations(page: import('@playwright/test').Page) {
   const section = page.getByRole('region', { name: '期望职位', exact: true })
   await section.getByRole('button', { name: '编辑期望职位' }).click()
-  for (const summary of await section.getByText('补充筛选条件', { exact: true }).all()) await summary.click()
+  const summaries = section.getByText('补充筛选条件', { exact: true })
+  await expect(summaries.first()).toBeVisible()
+  for (const summary of await summaries.all()) await summary.click()
   return section
 }
 async function completeUploadedExpectations(page: import('@playwright/test').Page) {
@@ -60,11 +68,18 @@ test('opening or refreshing a site without a resume never shows the parsing task
   await page.reload()
   await expect(page.getByRole('region', { name: '选择简历创建方式' })).toBeVisible()
   await expect(page.locator('.busy')).toHaveCount(0)
+  await expect(uploadWait(page)).toHaveCount(0)
   expect(parseRequests).toEqual([])
 })
 
-test('parsing indicator is shown only during an actual user upload and clears afterwards', async ({ page }) => {
+test('slow uploads show a waiting page after 300 ms, auto-save and open the editor', async ({ page }) => {
   await register(page)
+  await pausePageClock(page)
+  const workspaceReads: string[] = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === 'GET' && /^\/api\/v1\/(resumes|jobs|reports|interviews|config|shared-jobs)$/.test(path)) workspaceReads.push(path)
+  })
   let release!: () => void
   let entered!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
@@ -75,10 +90,34 @@ test('parsing indicator is shown only during an actual user upload and clears af
   })
   await page.getByLabel('上传已有简历').setInputFiles(resume())
   await requested
-  try { await expect(page.locator('.busy')).toHaveText('正在上传并解析简历…') }
-  finally { release() }
-  await expect(page.getByRole('region', { name: '核对并补充简历' })).toBeVisible()
+  try {
+    await page.clock.runFor(299)
+    await expect(uploadWait(page)).toHaveCount(0)
+    await expect(page.getByRole('region', { name: '选择简历创建方式' })).toBeVisible()
+    await page.clock.runFor(1)
+    const wait = uploadWait(page)
+    await expect(wait.getByRole('status')).toHaveText('正在上传并解析简历…')
+    await expect(page.getByRole('region', { name: '选择简历创建方式' })).toHaveCount(0)
+    await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible()
+    await expect(page.locator('.busy')).toHaveCount(0)
+    await expect(wait.locator('svg')).not.toHaveCSS('animation-name', 'none')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(wait.locator('svg')).toHaveCSS('animation-name', 'none')
+  } finally { release() }
+  const editor = page.getByRole('region', { name: '核对并补充简历' })
+  await expect(editor).toContainText('Java SQL')
+  await expect(page.locator('.banner.success')).toContainText('简历已自动保存')
+  await expect(uploadWait(page)).toHaveCount(0)
   await expect(page.locator('.busy')).toHaveCount(0)
+  expect(workspaceReads).toEqual([])
+  await page.clock.resume()
+  await editor.getByRole('button', { name: '返回列表' }).click()
+  await expect(resumeList(page).getByRole('button', { name: '修改 resume' })).toBeVisible()
+  const [saved] = await (await page.request.get('/api/v1/resumes')).json()
+  expect(saved.versions).toHaveLength(1)
+  expect(saved.versions[0]).toMatchObject({ number: 1, status: 'confirmed', auto_saved: true })
+  await page.reload()
+  await expect(resumeList(page).getByRole('button', { name: '修改 resume' })).toBeVisible()
 })
 
 test('uploaded resume pre-fills explicit facts, supplements missing preferences and applies them on recommendations', async ({ page }) => {
@@ -144,13 +183,24 @@ test('supplement preserves existing preferences and failed confirmation can retr
   expect(await (await page.request.get('/api/v1/job-expectations')).json()).toHaveLength(2)
 })
 
-test('failed extraction is not saved and a new upload can retry', async ({ page }) => {
+test('failed extraction clears the waiting page and a quick retry goes straight to the editor', async ({ page }) => {
   await register(page)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/v1/resumes', async route => { await pending; await route.continue() }, { times: 1 })
   await page.getByLabel('上传已有简历').setInputFiles(resume('empty.txt', '   \n'))
+  try { await expect(uploadWait(page)).toBeVisible() }
+  finally { release() }
   await expect(page.locator('.banner.error')).toContainText('未提取到文字')
+  await expect(uploadWait(page)).toHaveCount(0)
   expect(await (await page.request.get('/api/v1/resumes')).json()).toEqual([])
   await expect(page.getByRole('region', { name: '核对并补充简历' })).toHaveCount(0)
+  await pausePageClock(page)
   await page.getByLabel('上传已有简历').setInputFiles(resume('retry.txt', '个人优势\n完成真实的 Java 课程项目'))
+  await expect(page.getByRole('region', { name: '核对并补充简历' })).toBeVisible()
+  await page.clock.runFor(300)
+  await expect(uploadWait(page)).toHaveCount(0)
+  await page.clock.resume()
   await fillUploadedAdvantages(page, '本科\n完成真实的 Java 课程项目')
   await page.getByRole('button', { name: '保存简历' }).click()
   await expect(resumeList(page)).toBeVisible()
@@ -158,7 +208,7 @@ test('failed extraction is not saved and a new upload can retry', async ({ page 
   expect(saved.some((item: { versions: { status: string; text: string }[] }) => item.versions.some(v => v.status === 'confirmed' && v.text.includes('Java')))).toBe(true)
 })
 
-test('legacy failed entries are hidden and pending resumes save without expectation edits', async ({ page }) => {
+test('legacy failed entries are hidden and parsed resumes can be saved without expectation edits', async ({ page }) => {
   await register(page)
   const response = await page.request.post('/api/v1/resumes', {
     multipart: { name: '待保存简历', file: resume('pending.txt', '个人优势\n完成 Java 项目') },
@@ -168,7 +218,7 @@ test('legacy failed entries are hidden and pending resumes save without expectat
   await page.route('**/api/v1/resumes', async route => {
     if (route.request().method() !== 'GET') return route.continue()
     const actual = await (await route.fetch()).json()
-    const failed = { ...pending.versions[0], id: 'failed-version', number: 99, status: 'parse_failed', text: '', parse_error: '未提取到文字' }
+    const failed = { ...pending.versions[0], id: 'failed-version', number: 99, status: 'parse_failed', auto_saved: false, text: '', parse_error: '未提取到文字' }
     await route.fulfill({ json: [
       ...actual.map((item: typeof pending) => ({ ...item, versions: [...item.versions, failed] })),
       { ...pending, id: 'failed-resume', name: '失败的旧简历', versions: [{ ...failed, name: '失败的旧简历' }] },
@@ -275,13 +325,48 @@ test('invalid files and upload failures keep entries available for retry; deleti
   await page.getByRole('button', { name: '保存简历' }).click()
   await expect(resumeList(page)).toBeVisible()
   const stored = await (await page.request.get('/api/v1/resumes')).json()
+  await page.goto('/?section=history')
+  const historyDelete = page.getByRole('region', { name: '简历历史版本' }).getByRole('button', { name: '删除简历', exact: true })
+  const historyConfirmation = page.waitForEvent('dialog').then(async dialog => {
+    const message = dialog.message()
+    await dialog.dismiss()
+    return message
+  })
+  await historyDelete.click()
+  expect(await historyConfirmation).toContain('诊断记录')
+  expect(await (await page.request.get('/api/v1/resumes')).json()).toHaveLength(1)
+  await page.goto('/?section=resume')
   const remove = resumeList(page).getByRole('button', { name: '删除 resume', exact: true })
-  page.once('dialog', dialog => dialog.dismiss())
+  const dialogs: string[] = []
+  page.on('dialog', async dialog => { dialogs.push(dialog.type()); await dialog.dismiss() })
   await remove.click()
+  const confirmation = resumeList(page).getByRole('group', { name: '删除 resume确认', exact: true })
+  await expect(confirmation).toContainText('全部版本')
+  await expect(confirmation).toContainText('诊断')
+  await expect(confirmation.getByRole('button', { name: '取消', exact: true })).toBeFocused()
+  expect(await (await page.request.get('/api/v1/resumes')).json()).toHaveLength(1)
+  await page.keyboard.press('Escape')
+  await expect(confirmation).toHaveCount(0)
+  await expect(remove).toBeFocused()
+  await remove.click()
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的简历', exact: true }).click()
+  await expect(confirmation).toHaveCount(0)
+  await remove.click()
+  await confirmation.getByRole('button', { name: '取消', exact: true }).click()
   await expect(remove).toBeVisible()
-  page.once('dialog', dialog => dialog.accept())
   await remove.click()
+  await page.screenshot({ path: 'test-results/resume-delete-inline-desktop.png', fullPage: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({ path: 'test-results/resume-delete-inline-mobile.png', fullPage: true })
+  await page.route('**/api/v1/resumes/*', route => route.request().method() === 'DELETE' ? route.fulfill({ status: 503, json: { detail: '删除暂时失败' } }) : route.continue())
+  await confirmation.getByRole('button', { name: '确认删除', exact: true }).click()
+  await expect(page.locator('.banner.error')).toContainText('删除暂时失败')
+  await expect(confirmation).toBeVisible()
+  await page.unroute('**/api/v1/resumes/*')
+  await confirmation.getByRole('button', { name: '确认删除', exact: true }).click()
   await expect(page.getByRole('region', { name: '选择简历创建方式' })).toBeVisible()
+  expect(dialogs).toEqual([])
   expect((await page.request.get(`/api/v1/resumes/${stored[0].id}/versions`)).status()).toBe(404)
   await page.reload()
   await expect(page.getByRole('region', { name: '选择简历创建方式' })).toBeVisible()
@@ -342,7 +427,7 @@ test('new creates a separate manual resume and list preserves session drafts unt
   await expect(resumeList(page).getByRole('listitem')).toHaveCount(3)
   await page.reload()
   await expect(resumeList(page).getByRole('listitem')).toHaveCount(2)
-  await expect(resumeList(page)).toContainText('待确认')
+  await expect(resumeList(page).getByRole('button', { name: '修改 导入丙' })).toBeVisible()
   await expect(resumeList(page)).not.toContainText('未保存甲')
   await openResume(page, '保存乙')
   await expect(form.getByLabel('姓名', { exact: true })).toHaveValue('新简历乙')

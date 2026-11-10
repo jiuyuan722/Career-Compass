@@ -98,7 +98,7 @@ def extract_detail(data, suffix):
                             return failed(f'需 OCR 的页面超过 {ocr.MAX_PAGES} 页，请拆分文件。')
                         scale = min(2, (ocr.MAX_PIXELS / max(1, page.rect.width * page.rect.height)) ** .5)
                         pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
-                        result = ocr.recognize(pix.tobytes('png'))
+                        result = ocr.recognize(pix.pil_image())
                         value = result['text']
                         pages.append({'page': number, 'method': 'ocr', 'lines': result['lines']})
                     chunks.append(value)

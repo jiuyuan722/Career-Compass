@@ -38,7 +38,7 @@ def test_upload_extracts_textbox_once_from_compatibility_branches(client):
     </mc:AlternateContent>'''))
     version = upload(client, document)
     assert version['parse_error'] is None
-    assert version['status'] == 'needs_confirmation'
+    assert version['status'] == 'confirmed' and version['auto_saved'] is True
     assert version['text'] == '姓名：合成测试\n个人优势：Java 项目开发'
     assert version['source_text'] == version['text']
     assert version['content']['personal']['name'] == '合成测试'

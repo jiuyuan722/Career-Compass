@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { api, json, statusName } from './api'
+import { api, json, resumeVersionStatus } from './api'
 import type { Resume, ResumeDiagnosis } from './api'
 
 const props = defineProps<{ resumes: Resume[]; initialVersionId?: string; modelConfigured: boolean }>()
@@ -75,7 +75,7 @@ onUnmounted(() => { if (retryTimer) clearTimeout(retryTimer) })
       <div class="diagnosis-controls">
         <label for="diagnosis-version">简历版本</label>
         <select id="diagnosis-version" v-model="selectedVersionId">
-          <option v-for="version in versions" :key="version.id" :value="version.id">{{ version.resumeName }} · v{{ version.number }} · {{ statusName(version.status) }}</option>
+          <option v-for="version in versions" :key="version.id" :value="version.id">{{ version.resumeName }} · v{{ version.number }} · {{ resumeVersionStatus(version) }}</option>
         </select>
         <span v-if="selectedVersion?.parse_error" class="diagnosis-warning">解析提示：{{ selectedVersion.parse_error }}</span>
         <span v-if="selectedVersion && !selectedVersion.text?.trim()" class="diagnosis-warning">{{ selectedVersion.parse_error || '此版本没有可读内容，请先补充简历。' }}</span>

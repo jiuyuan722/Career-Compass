@@ -72,18 +72,25 @@ def test_independent_workspaces(signed):
     assert signed.get('/api/v1/matches/' + report['id']).status_code == 404
     assert signed.get('/api/v1/resumes/' + resume['id'] + '/versions').status_code == 404
 
-def test_txt_name_and_immutable_confirmation(signed):
+def test_upload_auto_saves_usable_first_version_and_later_edits_are_immutable(signed):
     response = signed.post('/api/v1/resumes', files={'file': ('resume.txt', 'SQL\n参与课程项目'.encode(), 'text/plain')}, data={'name': '原始简历'})
     assert response.status_code == 201
     resume = response.json()
-    draft = resume['versions'][0]
+    original, = resume['versions']
     assert resume['name'] == '原始简历'
-    assert draft['text'] == 'SQL\n参与课程项目'
-    assert draft['status'] == 'needs_confirmation'
-    v = signed.patch('/api/v1/resume-versions/' + draft['id'], json={'name': '确认版', 'text': 'SQL\n已核对的课程项目'}).json()
-    assert v['id'] != draft['id'] and v['number'] == 2
-    old = next(x for x in signed.get('/api/v1/resumes/' + resume['id'] + '/versions').json() if x['id'] == draft['id'])
-    assert old == draft
+    assert original['text'] == 'SQL\n参与课程项目'
+    assert original['status'] == 'confirmed' and original['auto_saved'] is True
+    assert original['number'] == 1 and signed.get('/api/v1/resumes').json() == [resume]
+    job = signed.post('/api/v1/jobs', json={'title': '数据分析岗', 'description': 'SQL', 'confirmed': True, 'requirements': [
+        {'label': 'SQL', 'category': 'skill', 'required': True, 'source': 'SQL'},
+    ]}).json()
+    report = match(signed, original, job)
+    assert report['resume_version_id'] == original['id'] and report['items'][0]['status'] == '满足'
+    v = signed.patch('/api/v1/resume-versions/' + original['id'], json={'name': '确认版', 'text': 'SQL\n已核对的课程项目'}).json()
+    assert v['id'] != original['id'] and v['number'] == 2
+    assert not v.get('auto_saved')
+    old = next(x for x in signed.get('/api/v1/resumes/' + resume['id'] + '/versions').json() if x['id'] == original['id'])
+    assert old == original
     assert signed.get('/api/v1/resumes/' + resume['id'] + '/file').content == 'SQL\n参与课程项目'.encode()
 
 @pytest.mark.parametrize('kind', ['pdf', 'docx'])
@@ -98,7 +105,7 @@ def test_real_document_extraction(signed, kind):
     assert 'SQL analysis project' in result['text']
     if kind == 'docx':
         assert 'Project evidence' in result['text']
-    assert result['status'] == 'needs_confirmation'
+    assert result['status'] == 'confirmed' and result['auto_saved'] is True
 
 def test_blank_pdf_is_not_saved(signed, tmp_path):
     doc = pymupdf.open(); doc.new_page(); data = doc.tobytes(); doc.close()

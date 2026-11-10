@@ -9,7 +9,7 @@ export type ExpectationState = { base: { id: string; revision: number }[]; items
 export type AIStatus = { status: string; provider?: string; model?: string; code?: string; message: string; rejected_fields?: number }
 export type SourceSpans = Record<string, [number, number]>
 export type ResumeDraft = { name: string; text: string; content?: ResumeContent; preferences?: ExpectationState; protectedPaths?: string[]; sourceSpans?: SourceSpans; contentEvidence?: Record<string, string>; aiStatus?: AIStatus; suggestedExpectations?: Partial<ExpectationFilters>[] }
-export type Version = { id: string; created_at?: string; resume_id: string; name: string; number: number; status: string; text: string; parse_error: string | null; parsed_profile?: ParsedProfile; extraction_pages?: ExtractionPage[]; content?: ResumeContent; source_text?: string; content_evidence?: Record<string, string>; source_spans?: SourceSpans; source_ignored_spans?: [number, number][]; suggested_expectations?: Partial<ExpectationFilters>[]; ai_status?: AIStatus; protected_paths?: string[] }
+export type Version = { id: string; created_at?: string; resume_id: string; name: string; number: number; status: string; auto_saved?: boolean; text: string; parse_error: string | null; parsed_profile?: ParsedProfile; extraction_pages?: ExtractionPage[]; content?: ResumeContent; source_text?: string; content_evidence?: Record<string, string>; source_spans?: SourceSpans; source_ignored_spans?: [number, number][]; suggested_expectations?: Partial<ExpectationFilters>[]; ai_status?: AIStatus; protected_paths?: string[] }
 export type Resume = { id: string; name: string; filename?: string; structured_manual?: boolean; versions: Version[] }
 export type Requirement = { label: string; category: 'skill' | 'experience' | 'education' | 'other'; source: string; required: boolean }
 export type Job = { id: string; title: string; company: string; location: string; description: string; requirements: Requirement[]; revision: number; status: string; source_shared_job_id?: string; source_url?: string; source_snapshot?: SharedJob; description_warning?: string }
@@ -53,5 +53,6 @@ export function canStartInterview(version?: Version, job?: Job): boolean {
 }
 export const categoryName = (value: string) => ({ skill: '技能与职责', experience: '经验', education: '学历', other: '其他' }[value] || value)
 export const statusName = (value: string) => ({ confirmed: '已确认', needs_confirmation: '待确认', parse_failed: '解析失败', active: '进行中', completed: '已完成' }[value] || value)
+export const resumeVersionStatus = (version: Version) => version.auto_saved ? '已保存' : statusName(version.status)
 
 export const jobCategoryName = (value: string) => ({ full_time: '全职', internship: '实习', part_time: '兼职', unspecified: '不限', unknown: '工作性质未提供' }[value] || '工作性质未提供')
