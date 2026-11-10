@@ -3,6 +3,10 @@ import type { Page } from '@playwright/test'
 export const resumeList = (page: Page) => page.getByRole('region', { name: '简历列表', exact: true })
 
 export async function openResume(page: Page, name: string) {
+  const switcher = resumeList(page).getByRole('combobox', { name: '切换简历' })
+  const option = switcher.locator('option').filter({ hasText: name }).first()
+  const value = await option.getAttribute('value')
+  if (value) await switcher.selectOption(value)
   await resumeList(page).getByRole('button', { name: `打开 ${name}`, exact: true }).click()
 }
 

@@ -45,6 +45,14 @@ export const json = (method: string, body?: unknown): RequestInit => ({ method, 
 export function currentVersion(resumes: Resume[], id: string): Version | undefined {
   return resumes.flatMap(r => r.versions).find(v => v.id === id)
 }
+export function savedResumes(resumes: Resume[]): Resume[] {
+  return resumes.flatMap(resume => {
+    const latest = resume.versions.filter(version => version.status !== 'parse_failed')
+      .reduce<Version | undefined>((result, version) => !result || version.number > result.number ? version : result, undefined)
+    return latest?.status === 'confirmed' && latest.text?.trim()
+      ? [{ ...resume, name: latest.name, versions: [latest] }] : []
+  })
+}
 export function canAnalyze(version?: Version, job?: Job): boolean {
   return version?.status === 'confirmed' && job?.status === 'confirmed'
 }

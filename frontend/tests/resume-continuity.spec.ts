@@ -42,7 +42,7 @@ test('analysis selection cannot retarget an edited resume and unsaved drafts do 
   const other = await (await page.request.post('/api/v1/resumes/text', { data: { name: '分析用旧简历', text: 'Python 旧正文' } })).json()
   const otherVersion = await (await page.request.patch(`/api/v1/resume-versions/${other.versions[0].id}`, { data: { name: '分析用旧简历', text: 'Python 旧正文' } })).json()
   await page.goto('/')
-  await page.getByRole('button', { name: '新增', exact: true }).click()
+  await page.getByRole('button', { name: '上传简历', exact: true }).click()
   await page.getByLabel('上传已有简历').setInputFiles({ name: 'editable.txt', mimeType: 'text/plain', buffer: Buffer.from('姓名：张华\n个人优势\n当前可见经历') })
   const editor = page.getByRole('region', { name: '核对并补充简历', exact: true })
   await editor.getByLabel('姓名', { exact: true }).fill('当前草稿姓名')
@@ -179,7 +179,7 @@ test('late upload preference responses cannot overwrite a manual historical edit
   const manual = await (await page.request.post('/api/v1/resumes/text', { data: { name: '手动历史', text } })).json()
   await page.request.patch(`/api/v1/resume-versions/${manual.versions[0].id}`, { data: { name: '手动历史', text } })
   await page.goto('/')
-  await page.getByRole('button', { name: '新增', exact: true }).click()
+  await page.getByRole('button', { name: '上传简历', exact: true }).click()
   await page.getByLabel('上传已有简历').setInputFiles({ name: 'upload-A.txt', mimeType: 'text/plain', buffer: Buffer.from('姓名：上传甲\n个人优势\n上传文件独有的正文') })
   await expect(page.getByRole('region', { name: '核对并补充简历' }).getByRole('button', { name: '保存简历' })).toBeEnabled()
   let release!: () => void

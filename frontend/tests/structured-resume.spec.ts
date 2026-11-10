@@ -151,7 +151,7 @@ test('saving a separate upload applies the union after saving a manual resume', 
   await page.getByRole('button', { name: '保存简历', exact: true }).click()
   await expect(resumeList(page)).toBeVisible()
   expect((await page.request.post('/api/v1/job-expectations', { data: { filters: { positions: ['Python'], locations: ['上海'] } } })).ok()).toBe(true)
-  await page.getByRole('button', { name: '新增', exact: true }).click()
+  await page.getByRole('button', { name: '上传简历', exact: true }).click()
   await page.getByLabel('上传已有简历').setInputFiles({ name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('个人优势\n新的真实数据分析经历') })
   await page.getByRole('button', { name: '保存简历' }).click()
   await expect(resumeList(page)).toBeVisible()

@@ -6,10 +6,13 @@ test('resume diagnosis history survives reload and follows resume deletion', asy
   const created = await (await page.request.post('/api/v1/resumes/text', { data: {
     name: '诊断专用简历', text: '项目经历\n项目名称：数据平台\n经历描述：完成数据清洗',
   } })).json()
+  const saved = await (await page.request.patch(`/api/v1/resume-versions/${created.versions[0].id}`, { data: {
+    name: '诊断专用简历', text: '项目经历\n项目名称：数据平台\n经历描述：完成数据清洗',
+  } })).json()
   await page.goto('/')
   const nav = page.getByRole('navigation', { name: '主导航' })
   await nav.getByRole('button', { name: '简历诊断', exact: true }).click()
-  await expect(page.getByRole('combobox', { name: '简历版本' })).toHaveValue(created.versions[0].id)
+  await expect(page.getByRole('combobox', { name: '简历版本' })).toHaveValue(saved.id)
   await page.getByRole('button', { name: '基础检查' }).click()
   await expect(page.getByText('项待处理')).toBeVisible()
   await page.getByText('查看诊断时的简历快照').click()
@@ -38,6 +41,7 @@ test('resume list diagnosis opens its own latest version and delete preserves th
     versions.push(confirmed.id)
   }
   await page.goto('/')
+  await page.getByRole('combobox', { name: '切换简历' }).selectOption({ label: '简历甲' })
   await page.getByRole('button', { name: '简历诊断 简历甲', exact: true }).click()
   await expect(page.getByRole('combobox', { name: '简历版本' })).toHaveValue(versions[0]!)
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的简历', exact: true }).click()

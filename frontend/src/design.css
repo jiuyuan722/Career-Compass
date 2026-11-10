@@ -95,7 +95,7 @@ input:focus,textarea:focus,select:focus { outline: 2px solid var(--focus); outli
 .overview-eyebrow { display: block; margin-bottom: 12px; color: var(--accent-ink); font-size: 13px; font-weight: 600; }
 .overview-heading { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 64px; padding-top: 64px; padding-bottom: 64px; }
 .overview-heading > div { min-width: 0; }
-.overview-heading h1 { font-size: 48px; line-height: 1.2; }
+
 .overview-heading p { color: var(--body); line-height: 1.8; }
 .overview-heading .actions { gap: 16px; align-items: center; }
 .overview-progress { display: flex; align-items: baseline; gap: 8px; color: var(--muted); white-space: nowrap; }
@@ -120,7 +120,11 @@ input:focus,textarea:focus,select:focus { outline: 2px solid var(--focus); outli
 .overview-report:hover strong:first-child { color: var(--accent-ink); }
 .overview-report span { display: grid; gap: 3px; }
 .overview-report > strong { color: var(--accent-ink); white-space: nowrap; }
-.dashboard-resume { padding: 28px; background: #fff; border: 1px solid var(--ink); border-radius: var(--card-shape); box-shadow: var(--float); min-width: 0; }
+.dashboard-resume-stack { position: relative; padding: 18px 8px; isolation: isolate; }
+.dashboard-resume-stack::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #f3f4f5; border-radius: 28px; transform: rotate(3deg); }
+.dashboard-resume { padding: 24px; background: #f3f4f5; border: 0; border-radius: 24px; min-width: 0; }
+.resume-stack-footer { display:flex; justify-content:space-between; align-items:center; gap:12px; padding-top:18px; font-size:12px; flex-wrap:wrap; }
+.resume-stack-footer .link { font-size:13px; }
 .dashboard-resume-header { display: flex; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--line); padding-bottom: 20px; }
 .dashboard-resume-header strong { display: block; font-size: 22px; overflow-wrap: anywhere; }
 .dashboard-resume-header small { display: block; margin-top: 6px; }
@@ -130,6 +134,7 @@ input:focus,textarea:focus,select:focus { outline: 2px solid var(--focus); outli
 .dashboard-resume-section i:last-child { width: 72%; }
 .dashboard-resume > .link { margin-top: 16px; }
 .dashboard-strip { display: flex; justify-content: space-around; gap: 24px; background: var(--ink); color: #fff; padding: 16px 0; font-size: 13px; font-weight: 600; letter-spacing: .04em; }
+.overview-history-action { display: flex; justify-content: flex-end; margin-top: 16px; }
 .dashboard-section-heading { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-top: 64px; }
 .dashboard-section-heading h2 { margin: 0; font-size: 34px; }
 .dashboard-interview { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 56px; padding-top: 64px; padding-bottom: 64px; margin: 64px 0 0; }
@@ -145,7 +150,8 @@ input:focus,textarea:focus,select:focus { outline: 2px solid var(--focus); outli
 .resume-list { max-width: none; }
 .resume-list-heading,.resume-entry-heading { padding-top: 44px !important; padding-bottom: 40px !important; margin-bottom: 40px !important; }
 .resume-list-heading h1,.resume-entry-heading h1 { font-size: 38px !important; }
-.resume-list-item { border-radius: 24px 24px 24px 4px !important; transition: border-color .15s, box-shadow .15s; }
+.resume-list-heading { --band: #fff; }
+.resume-list-item { transition: border-color .15s, box-shadow .15s; }
 .resume-list-item:hover,.resume-list-item:focus-within { border-color: var(--ink) !important; box-shadow: var(--float); }
 .resume-entry-card { border-radius: var(--card-shape) !important; transition: border-color .15s, box-shadow .15s; }
 .resume-entry-card:hover,.resume-entry-card:focus-within { border-color: var(--ink) !important; box-shadow: var(--float); }
@@ -246,7 +252,7 @@ input:focus,textarea:focus,select:focus { outline: 2px solid var(--focus); outli
   .dashboard-interview h2 { font-size: 30px; }
   .dashboard-section-heading { align-items: start; flex-direction: column; }
   .dashboard-section-heading h2 { font-size: 28px; }
-  .overview-heading h1 { font-size: 34px; }
+
   .overview-steps { grid-template-columns: 1fr; }
   .overview-progress { flex-direction: row; align-items: center; }
   .dashboard-strip { gap: 12px; font-size: 12px; }

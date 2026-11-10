@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { canAnalyze, canStartInterview, currentVersion, errorMessage, api } from './api'
+import { canAnalyze, canStartInterview, currentVersion, errorMessage, api, savedResumes } from './api'
 import type { Resume, Job } from './api'
 
 describe('workflow prerequisites', () => {
@@ -8,6 +8,21 @@ describe('workflow prerequisites', () => {
   it('finds the selected historical version instead of always using the latest', () => {
     expect(currentVersion(resumes, 'draft')?.number).toBe(1)
     expect(currentVersion(resumes, 'confirmed')?.number).toBe(2)
+  })
+  it('selectors expose one current saved resume and exclude drafts, history and failed imports', () => {
+    const saved = resumes[0]!
+    const latest = saved.versions[1]!
+    const inputs: Resume[] = [
+      { ...saved, versions: [...saved.versions, { ...latest, id: 'older', number: 0 }] },
+      { ...saved, id: 'pending', versions: [...saved.versions, { ...latest, id: 'new-draft', number: 3, status: 'needs_confirmation' }] },
+      { ...saved, id: 'failed', versions: [{ ...latest, status: 'parse_failed' }] },
+      { ...saved, id: 'empty', versions: [{ ...latest, text: '' }] },
+    ]
+    const result = savedResumes(inputs)
+    expect(result).toHaveLength(1)
+    expect(result[0]?.versions.map(version => version.id)).toEqual(['confirmed'])
+    expect(result[0]?.name).toBe(latest.name)
+    expect(inputs[0]?.versions).toHaveLength(3)
   })
   it('requires both inputs to be confirmed', () => {
     expect(canAnalyze(currentVersion(resumes, 'draft'), job)).toBe(false)

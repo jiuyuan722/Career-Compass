@@ -3,6 +3,9 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { api, jobCategoryName } from './api'
 import type { SharedJob } from './api'
 import JobDetailPage from './JobDetailPage.vue'
+import PreparationCards from './PreparationCards.vue'
+import ResumePaper from './ResumePaper.vue'
+import HomeIntroduction from './HomeIntroduction.vue'
 const props = defineProps<{ section: string }>()
 const emit = defineEmits<{ navigate: [section: string]; login: [reason: string] }>()
 const features = [
@@ -49,11 +52,11 @@ onBeforeUnmount(() => controller?.abort())
   <div class="guest-workspace">
     <template v-if="section === 'overview'">
       <section class="welcome-hero">
-        <div class="welcome-copy"><span class="section-kicker">职途领航 · 从校园出发</span><h1>准备好，<br><em>奔赴下一站。</em></h1><p>整理简历，发现机会，练习面试。<br>让每一步求职准备，都有方向。</p><div class="actions"><button class="primary" @click="emit('navigate', 'recommend')">发现适合的岗位 →</button><button class="secondary" @click="emit('navigate', 'resume')">整理我的简历</button></div></div>
-        <div class="dashboard-resume"><div class="dashboard-resume-header"><div><strong>我的简历</strong><small>记录你的教育、项目和专业技能</small></div><span class="pill">待添加</span></div><div v-for="label in ['教育经历', '项目经历', '工作 / 实习经历', '专业技能']" :key="label" class="dashboard-resume-section"><b>{{ label }}</b><p>尚未添加简历</p></div><button class="link" @click="emit('navigate', 'resume')">添加我的简历 →</button></div>
+        <HomeIntroduction @navigate="emit('navigate', $event)" />
+        <div class="dashboard-resume-stack"><div class="dashboard-resume"><ResumePaper name="我的简历" /><footer class="resume-stack-footer"><span>我的简历 · 待添加</span><button class="link" @click="emit('navigate', 'resume')">准备好，向前一步 ↗</button></footer></div></div>
       </section>
       <div class="dashboard-strip"><span>简历准备</span><span>岗位探索</span><span>面试练习</span></div>
-      <section class="guest-features" aria-label="求职准备"><header class="feature-heading"><span class="section-kicker">求职准备</span><h2>每一步，都有方向。</h2></header><div class="feature-grid"><article v-for="item in features.slice(0, 3)" :key="item.key" class="feature-tile"><span class="feature-number">{{ item.number }}</span><h3>{{ item.title }}</h3><p>{{ item.text }}</p><button class="link" @click="emit('navigate', item.key)">{{ item.action }} →</button></article></div></section>
+      <PreparationCards @navigate="emit('navigate', $event)" />
       <section class="dashboard-interview"><div><span class="section-kicker">模拟面试</span><h2>先练习，<br>再从容开口。</h2><p>围绕项目、实习与岗位专业能力，练习表达。</p><button class="link" @click="emit('navigate', 'interview')">进入模拟面试 →</button></div><div class="dashboard-question"><div class="dashboard-question-title"><span class="journey-symbol">AI</span><strong>AI 面试官</strong></div><blockquote>请介绍一个你在项目中解决的关键问题。</blockquote><span class="dashboard-wave" aria-hidden="true">▁ ▃ ▅ ▂ ▆ ▃ ▁ ▄ ▂ ▅</span></div></section>
       <section class="guest-features" aria-label="更多功能"><header class="feature-heading"><span class="section-kicker">求职工具</span><h2>继续准备。</h2></header><div class="feature-grid"><article v-for="item in features.slice(3)" :key="item.key" class="feature-tile"><span class="feature-number">{{ item.number }}</span><h3>{{ item.title }}</h3><p>{{ item.text }}</p><button class="link" @click="emit('navigate', item.key)">{{ item.action }} →</button></article></div></section>
       <div class="planned-features"><span>更多成长方向</span><p>用户能力画像 · 研究生精准育人与就业</p><small>规划中</small></div>
