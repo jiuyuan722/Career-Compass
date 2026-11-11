@@ -205,7 +205,7 @@ const interview = ref<Interview | null>(null)
 const answer = ref('')
 const mode = ref<'rules' | 'model'>('rules')
 const config = ref({ model_configured: false, model: '', shared_jobs_enabled: false, zzu_publication_enabled: false })
-const nav = computed(() => user.value?.is_admin ? [{ key: 'admin', label: '岗位审核' }] : [{ key: 'overview', label: '总览' }, { key: 'resume', label: '我的简历' }, { key: 'diagnosis', label: '简历诊断' }, { key: 'recommend', label: '岗位推荐' }, { key: 'jobs', label: '目标岗位' }, { key: 'interview', label: '模拟面试' }, { key: 'materials', label: '就业材料' }])
+const nav = computed(() => user.value?.is_admin ? [{ key: 'admin', label: '岗位审核' }] : [{ key: 'overview', label: '总览' }, { key: 'resume', label: '我的简历' }, { key: 'diagnosis', label: '简历诊断' }, { key: 'recommend', label: '岗位推荐' }, { key: 'interview', label: '模拟面试' }, { key: 'materials', label: '就业材料' }])
 
 async function run(task: () => Promise<void>, message = '正在处理，请稍候…', authentication = false) {
   if (busy.value || initializing.value) return
@@ -512,7 +512,7 @@ onMounted(async () => {
         </div>
       </div>
       <MaterialsWorkspace v-if="!user.is_admin && section === 'materials'" />
-      <JobExpectationWorkspace v-if="!user.is_admin" ref="expectationWorkspace" :key="expectationRevision" v-show="section === 'recommend'" :initial-expectation-id="savedExpectationId" :resumes="confirmedResumes" :version-id="versionId" :enabled="config.shared_jobs_enabled" :jobs="sharedJobs" :targets="jobs" @choose-version="chooseVersion" @target-added="targetAdded" @view-target="viewTarget" />
+      <JobExpectationWorkspace v-if="!user.is_admin" ref="expectationWorkspace" :key="expectationRevision" v-show="section === 'recommend'" :initial-expectation-id="savedExpectationId" :resumes="confirmedResumes" :version-id="versionId" :enabled="config.shared_jobs_enabled" :jobs="sharedJobs" :targets="jobs" @choose-version="chooseVersion" @target-added="targetAdded" @view-target="viewTarget" @match-target="showTargetMatch" @remove-target="removeTarget" />
       <template v-if="section === 'overview'">
         <section class="overview-workflow" aria-label="求职准备">
           <header class="overview-heading"><HomeIntroduction :name="user.name" @navigate="navigate" /><div class="dashboard-resume-stack"><div class="dashboard-resume"><ResumePaper :version="overviewVersion" :name="user.name" /><footer class="resume-stack-footer"><span>{{ overviewResume ? '我的简历 · 已保存' : '我的简历 · 待添加' }}</span><button class="link" @click="navigate('resume')">准备好，向前一步 ↗</button></footer></div></div></header>

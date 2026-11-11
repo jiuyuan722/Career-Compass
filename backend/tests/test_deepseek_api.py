@@ -117,30 +117,36 @@ def test_deepseek_matching_and_diagnosis_share_a_real_http_client(client, deepse
     assert 'test-only-deepseek-key' not in response.text + json.dumps(config)
 
 
-def test_interview_keeps_its_model_and_failed_feedback_does_not_advance(client, deepseek, monkeypatch):
+def test_interview_keeps_its_model_and_preserves_answer_on_failed_feedback(client, deepseek, monkeypatch):
+    from app.voice_interview import Coordinator
     respond, calls = deepseek
     register(client)
     _, version, job = inputs(client)
-    respond({'action': 'ask', 'question': '项目目标是什么？', 'module': '简历经历深挖', 'topic': '项目经历'})
+    respond({'adaptations': [], 'focus': ['经历']})
     started = client.post('/api/v1/interviews', json={'resume_version_id': version['id'], 'job_id': job['id'], 'mode': 'model'})
     assert started.status_code == 201, started.text
     interview = started.json()
     monkeypatch.setenv('DEEPSEEK_MODEL', 'different-model-for-new-sessions')
     respond({'error': {'message': 'test-only-deepseek-key should never be echoed'}}, status=429)
-    endpoint = '/api/v1/interviews/' + interview['id'] + '/answers'
+    endpoint = '/api/v1/interviews/' + interview['id']
     answer = {'answer': '通过SQL分析验证结果。', 'question_index': 0}
-    failed = client.post(endpoint, json=answer)
-    assert failed.status_code == 429, failed.text
-    assert 'test-only-deepseek-key' not in failed.text
-    unchanged = client.get('/api/v1/interviews/' + interview['id']).json()
-    assert unchanged['question_index'] == 0 and unchanged['turns'] == []
-    respond({'clarity': 4, 'method': 4, 'result': 4, 'evidence': '通过SQL分析', 'suggestion': '继续说明验证过程'})
-    respond({'action': 'ask', 'question': '如何验证结果？', 'module': '简历经历深挖', 'topic': '项目成果'})
-    saved = client.post(endpoint, json=answer)
-    assert saved.status_code == 200, saved.text
-    assert saved.json()['question_index'] == 1
-    assert saved.json()['modules'] == ['简历经历深挖', '简历经历深挖']
-    assert saved.json()['turns'] == [{'question': '项目目标是什么？', 'answer': answer['answer']}]
+    saved = client.post(endpoint + '/answers', json=answer)
+    assert saved.status_code == 200
+    worker = Coordinator(client.app.state.sessions)
+    worker.work(interview['id'], 'assess')
+    failed = client.get(endpoint).json()
+    assert failed['question_index'] == 1 and len(failed['turns']) == 1
+    assert failed['voice_error'] == 'assess_failed'
+    assert 'test-only-deepseek-key' not in json.dumps(failed)
+    assert client.post(endpoint + '/answers', json=answer).status_code == 409
+    turn = failed['turns'][0]
+    respond({'scores': [{'indicator_id': 'introduction', 'raw_score': 3, 'reason': '描述了经历',
+                        'evidence': [{'turn_id': turn['id'], 'quote': answer['answer']}]}]})
+    assert client.post(endpoint + '/retry').status_code == 200
+    worker.work(interview['id'], 'assess')
+    reviewed = client.get(endpoint + '/review').json()
+    assert reviewed['turns'][0]['assessment_status'] == 'done'
+    assert reviewed['summary']['coverage'] == .1
     assert {call['body']['model'] for call in calls} == {'contract-model-a'}
 
 

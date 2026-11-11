@@ -11,7 +11,10 @@ const resume = (name = 'resume.txt', text = '个人优势\nJava SQL\n通过开�
 async function editUploadedExpectations(page: import('@playwright/test').Page) {
   const section = page.getByRole('region', { name: '期望职位', exact: true })
   await section.getByRole('button', { name: '编辑期望职位' }).click()
-  for (const summary of await section.getByText('补充筛选条件', { exact: true }).all()) await summary.click()
+  await expect(section.getByRole('article', { name: '求职期望第1组' })).toBeVisible()
+  for (const details of await section.locator('details').all()) {
+    if (!await details.evaluate(element => (element as HTMLDetailsElement).open)) await details.locator('summary').click()
+  }
   return section
 }
 async function completeUploadedExpectations(page: import('@playwright/test').Page) {
@@ -93,7 +96,9 @@ test('uploaded resume pre-fills explicit facts, supplements missing preferences 
   await chooseFilter(page, '意向城市', '郑州')
   await page.screenshot({ path: 'test-results/resume-parsed-supplement.png', fullPage: true })
   await completeUploadedExpectations(page)
+  const completion = page.waitForResponse(response => response.url().includes('/complete') && response.request().method() === 'POST')
   await page.getByRole('button', { name: '保存简历' }).click()
+  expect((await completion).ok()).toBe(true)
   await expect(resumeList(page)).toBeVisible()
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '岗位推荐', exact: true }).click()
   await expect(page.locator('.expectation-chip')).toContainText('城市：郑州')
@@ -139,7 +144,9 @@ test('supplement preserves existing preferences and failed confirmation can retr
   await expect(page.locator('.banner.error')).toContainText('确认暂时失败')
   await expect(page.getByRole('region', { name: '项目经历', exact: true })).toContainText('SQL')
   await page.unroute('**/api/v1/resume-versions/*/complete')
+  const persisted = page.waitForResponse(response => /\/(?:complete|structured)$/.test(new URL(response.url()).pathname) && response.request().method() === 'POST')
   await page.getByRole('button', { name: '保存简历' }).click()
+  expect((await persisted).ok()).toBe(true)
   await expect(resumeList(page)).toBeVisible()
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '岗位推荐', exact: true }).click()
   await expect(page.locator('.expectation-chip').filter({ hasText: '城市：上海' })).toHaveCount(1)
@@ -154,7 +161,9 @@ test('failed extraction is not saved and a new upload can retry', async ({ page 
   await expect(page.getByRole('region', { name: '核对并补充简历' })).toHaveCount(0)
   await page.getByLabel('上传已有简历').setInputFiles(resume('retry.txt', '个人优势\n完成真实的 Java 课程项目'))
   await fillUploadedAdvantages(page, '本科\n完成真实的 Java 课程项目')
+  const persisted = page.waitForResponse(response => /\/(?:complete|structured)$/.test(new URL(response.url()).pathname) && response.request().method() === 'POST')
   await page.getByRole('button', { name: '保存简历' }).click()
+  expect((await persisted).ok()).toBe(true)
   await expect(resumeList(page)).toBeVisible()
   const saved = await (await page.request.get('/api/v1/resumes')).json()
   expect(saved.some((item: { versions: { status: string; text: string }[] }) => item.versions.some(v => v.status === 'confirmed' && v.text.includes('Java')))).toBe(true)
@@ -204,7 +213,9 @@ test('first login has two entries without a title; upload, edit and new upload p
   await expect(page.getByRole('region', { name: '个人优势', exact: true })).toContainText('Java SQL')
   await expect(page.getByRole('region', { name: '选择简历创建方式' })).toBeHidden()
   await fillUploadedAdvantages(page, 'Java SQL\n新增真实项目经历')
+  const persisted = page.waitForResponse(response => /\/(?:complete|structured)$/.test(new URL(response.url()).pathname) && response.request().method() === 'POST')
   await page.getByRole('button', { name: '保存简历' }).click()
+  expect((await persisted).ok()).toBe(true)
   await expect(resumeList(page)).toBeVisible()
   await openResume(page, 'resume')
   await expect(page.getByRole('region', { name: '核对并补充简历' })).toContainText('新增真实项目')
@@ -276,7 +287,9 @@ test('invalid files and upload failures keep entries available for retry; deleti
   await page.unroute('**/api/v1/resumes')
   await file.setInputFiles(resume())
   await expect(page.getByRole('region', { name: '核对并补充简历' })).toBeVisible()
+  const persisted = page.waitForResponse(response => /\/(?:complete|structured)$/.test(new URL(response.url()).pathname) && response.request().method() === 'POST')
   await page.getByRole('button', { name: '保存简历' }).click()
+  expect((await persisted).ok()).toBe(true)
   await expect(resumeList(page)).toBeVisible()
   const stored = await (await page.request.get('/api/v1/resumes')).json()
   const remove = resumeList(page).getByRole('button', { name: '删除 resume', exact: true })

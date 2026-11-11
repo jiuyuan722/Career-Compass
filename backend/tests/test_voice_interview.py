@@ -11,7 +11,8 @@ from test_main import app, client, inputs, register
 
 @pytest.fixture()
 def voice(client, monkeypatch):
-    from app import speech, adaptive_interview
+    from app import speech, adaptive_interview, interview_v2
+    monkeypatch.setattr(interview_v2, 'prepare', lambda *args: {'scoring_version': adaptive_interview.SCORING_VERSION, 'question_snapshots': [{'question': '请做一个简短的自我介绍。', 'topic': '自我介绍', 'module': adaptive_interview.INTERVIEW_MODULES[0]}]})
     monkeypatch.setenv('DASHSCOPE_API_KEY', 'voice-test-secret')
     monkeypatch.setenv('DEEPSEEK_API_KEY', 'model-test-secret')
     monkeypatch.setenv('AI_PROVIDER', 'deepseek')
@@ -96,6 +97,8 @@ def until(ws, kind):
         message = ws.receive()
         if message.get('text'):
             event = json.loads(message['text'])
+            if event['type'] == 'error' and kind != 'error':
+                raise AssertionError(f'Unexpected voice event while waiting for {kind}: {event}')
             if event['type'] == kind:
                 return event
     raise AssertionError(f'Missing event {kind}')
@@ -152,6 +155,8 @@ def test_interview_accepts_unconfirmed_inputs_with_text_and_keeps_snapshots(clie
     monkeypatch.setenv('DASHSCOPE_API_KEY', 'voice-test-secret')
     monkeypatch.setenv('DEEPSEEK_API_KEY', 'model-test-secret')
     monkeypatch.setenv('AI_PROVIDER', 'deepseek')
+    from app import interview_v2
+    monkeypatch.setattr(interview_v2.llm, 'generate', lambda schema, *a: schema(adaptations=[], focus=['经历']))
     payload = {'resume_version_id': version['id'], 'job_id': job['id'], 'mode': 'model',
                'interaction': 'voice', 'voice_consent': True}
     response = client.post('/api/v1/interviews', json=payload)

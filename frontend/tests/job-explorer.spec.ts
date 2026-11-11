@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { selectStyled } from './helpers'
+import { selectStyled, chooseFilter } from './helpers'
 
 test('search, expectations and explicit resume matching compose without automatic matching', async ({ page }) => {
   await page.request.post('/api/v1/auth/register', { data: { username: `explorer-${Date.now()}`, password: 'workflow-test-123' } })
@@ -93,7 +93,18 @@ test('search, expectations and explicit resume matching compose without automati
   await workspace.getByRole('button', { name: '目标岗位', exact: true }).click()
   await expect(page.getByRole('heading', { name: '目标岗位（1）', exact: true })).toBeVisible()
   await expect(cards).toContainText('已保存目标岗位')
-  await expect(cards.getByRole('button', { name: '已添加到目标', exact: true })).toBeDisabled()
+  await expect(page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '目标岗位', exact: true })).toHaveCount(0)
+  await expect(cards.getByRole('button', { name: '岗位匹配', exact: true })).toBeEnabled()
+  await expect(cards.getByRole('button', { name: '查看目标', exact: true })).toHaveCount(0)
+  await cards.getByRole('button', { name: '岗位匹配', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('匹配度功能开发中')
+  page.once('dialog', dialog => dialog.dismiss())
+  await cards.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(cards).toHaveCount(1)
+  page.once('dialog', dialog => dialog.accept())
+  await cards.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(cards).toHaveCount(0)
+  expect(await (await page.request.get('/api/v1/jobs')).json()).toHaveLength(0)
   await workspace.getByRole('button', { name: '浏览岗位', exact: true }).click()
   await expect(page.getByRole('heading', { name: '浏览岗位（1）', exact: true })).toBeVisible()
   await page.screenshot({ path: 'test-results/job-explorer-desktop.png', fullPage: true })
@@ -103,4 +114,47 @@ test('search, expectations and explicit resume matching compose without automati
   await page.getByRole('searchbox', { name: '搜索岗位', exact: true }).fill('空结果')
   await page.getByRole('searchbox', { name: '搜索岗位', exact: true }).press('Enter')
   await expect(page.getByRole('heading', { name: '没有符合条件的岗位', exact: true })).toBeVisible()
+})
+
+
+test('expectation panel keeps two rows and scrolls remaining expectations with consistent apply controls', async ({ page }) => {
+  await page.request.post('/api/v1/auth/register', { data: { username: `scroll-expectation-${Date.now()}`, password: 'workflow-test-123' } })
+  const filters = { locations: [], positions: ['Java'], categories: [], industries: [], majors: [], job_functions: [], education: '', min_salary: 0, published_days: 0 }
+  for (let index = 0; index < 2; index++) {
+    await page.request.post('/api/v1/job-expectations', { data: { filters: { ...filters, positions: [`Java ${index}`] } } })
+  }
+  await page.goto('/?section=recommend')
+  const panel = page.locator('.expectations')
+  const list = panel.locator('.expectation-list')
+  await expect(list.locator('.expectation-chip')).toHaveCount(2)
+  await page.getByRole('button', { name: '添加期望', exact: true }).click()
+  await chooseFilter(page, '意向城市', '郑州')
+  await page.getByRole('button', { name: '保存并应用', exact: true }).click()
+  await expect(list.locator('.expectation-chip')).toHaveCount(3)
+  await expect(list.locator('.expectation-chip').first()).toContainText('城市：郑州')
+  await page.reload()
+  await expect(list.locator('.expectation-chip').first()).toContainText('城市：郑州')
+  await expect(list.locator('.expectation-chip').first()).not.toHaveCSS('overflow-y', 'auto')
+  const initialHeight = await panel.evaluate(element => element.getBoundingClientRect().height)
+  for (let index = 3; index < 5; index++) {
+    await page.request.post('/api/v1/job-expectations', { data: { filters: { ...filters, positions: [`Java ${index}`] } } })
+  }
+  await page.reload()
+  await expect(list.locator('.expectation-chip')).toHaveCount(5)
+  expect(await panel.evaluate(element => element.getBoundingClientRect().height)).toBe(initialHeight)
+  const overflow = await list.evaluate(element => ({ visible: element.clientHeight, total: element.scrollHeight }))
+  expect(overflow.total).toBeGreaterThan(overflow.visible)
+  const apply = panel.getByRole('button', { name: '应用求职期望：Java 0', exact: true })
+  await apply.scrollIntoViewIfNeeded()
+  expect(await list.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+  await expect(apply).toHaveClass(/primary/)
+  const applyWidth = await apply.evaluate(element => element.getBoundingClientRect().width)
+  await apply.click()
+  await expect(apply).toHaveText('取消应用')
+  expect(await apply.evaluate(element => element.getBoundingClientRect().width)).toBe(applyWidth)
+  await expect(apply).toHaveClass(/primary/)
+  await apply.click()
+  await expect(apply).toHaveText('应用')
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })

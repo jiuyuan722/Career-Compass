@@ -225,9 +225,9 @@ onBeforeUnmount(() => {
           <span v-else>{{ cameraEnabled ? '摄像头未开启' : '摄像头已关闭' }}</span>
         </div>
         <label class="toggle-row"><input v-model="cameraEnabled" type="checkbox">开启摄像头本地预览</label>
-        <label>摄像头<StyledSelect v-model="cameraId" label="摄像头" :options="cameraOptions" :disabled="!cameraEnabled || !cameras.length" @change="useCamera" /></label>
+        <div class="device-settings"><label>摄像头<StyledSelect v-model="cameraId" label="摄像头" :options="cameraOptions" :disabled="!cameraEnabled || !cameras.length" @change="useCamera" /></label>
         <label>麦克风<StyledSelect v-model="microphoneId" label="麦克风" :options="microphoneOptions" :disabled="!microphones.length" @change="refreshDevices" /></label>
-        <label>扬声器<StyledSelect v-model="speakerId" label="扬声器" :options="speakerOptions" :disabled="!speakers.length || !canChooseSpeaker" /></label>
+        <label>扬声器<StyledSelect v-model="speakerId" label="扬声器" :options="speakerOptions" :disabled="!speakers.length || !canChooseSpeaker" /></label></div>
       </div>
       <div class="checklist">
         <p class="check-line"><span>网络与语音服务</span><strong :class="networkOk && speechConfigured ? 'ok' : ''">{{ networkOk && speechConfigured ? '可用' : '待检查' }}</strong></p>
@@ -255,15 +255,21 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.device-check { max-width: 1080px; }
+.device-check { max-width:none; padding:0; border:0; background:transparent; box-shadow:none; }
 .device-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
-.preflight-action { display:grid; gap:12px; margin-top:18px; padding:16px; border:1px solid var(--line); border-left:4px solid var(--ink); background:var(--mint-wash); }
+.preflight-action { display:grid; gap:16px; margin-top:22px; padding:24px; border:1px solid #d2e9cc; border-radius:22px; background:var(--mint-wash); }
 .consent { display:flex; align-items:flex-start; gap:8px; line-height:1.5; }
 .consent input { width:auto; margin-top:4px; }
-.preflight-button { width:100%; min-height:54px; font-size:16px; font-weight:700; box-shadow:0 3px 10px #1d65b633; }
-.device-layout { display:grid; grid-template-columns:minmax(280px,.9fr) minmax(340px,1.1fr); gap:28px; margin-top:20px; }
-.local-preview,.checklist { min-width:0; display:grid; align-content:start; gap:12px; }
-.preview-screen { aspect-ratio:4/3; display:grid; place-items:center; background:#e9edf2; color:#596579; overflow:hidden; border-radius:6px; }
+.preflight-button { width:100%; min-height:54px; font-size:16px; font-weight:700; }
+.device-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; margin-top:24px; }
+.local-preview,.checklist { min-width:0; display:grid; align-content:start; gap:16px; padding:28px; background:white; border:1px solid #e1e8e3; border-radius:26px; }
+.local-preview > label { display:grid; gap:8px; font-size:12px; font-weight:600; }
+.device-settings { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; }
+.device-settings label { display:grid; gap:8px; margin:0; font-size:12px; }
+.local-preview > .toggle-row { display:flex; }
+.device-heading h2 { margin:0; font-size:24px; }
+.device-heading p { color:#6e7973; font-size:12px; line-height:1.7; }
+.preview-screen { aspect-ratio:16/10; max-height:260px; display:grid; place-items:center; background:#eff4ef; color:#6e7973; overflow:hidden; border-radius:18px; }
 .preview-screen video { width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
 .toggle-row,.consent { display:flex; align-items:flex-start; gap:8px; line-height:1.5; }
 .toggle-row input,.consent input { width:auto; margin-top:4px; }
@@ -272,5 +278,5 @@ onBeforeUnmount(() => {
 .speaker-check,.mic-check { border-bottom:1px solid var(--line); padding:8px 0 14px; }
 .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
 .footer-actions { justify-content:flex-end; margin-top:14px; }
-@media(max-width:760px) { .device-layout { grid-template-columns:1fr; } }
+@media(max-width:760px) { .device-layout { grid-template-columns:1fr; }.local-preview,.checklist { padding:22px; }.device-heading { flex-wrap:wrap; }.preflight-action { padding:20px; } }
 </style>

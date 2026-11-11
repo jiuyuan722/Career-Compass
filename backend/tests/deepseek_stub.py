@@ -31,7 +31,7 @@ class Handler(BaseHTTPRequestHandler):
         prompt = request['messages'][0]['content']
         context = json.loads(request['messages'][1]['content'])
         source = context.get('resume', '')
-        interview_schema = any(f'"title": "{title}"' in prompt for title in ('QuestionDecision', 'Assessment', 'CoachReview'))
+        interview_schema = any(f'"title": "{title}"' in prompt for title in ('QuestionDecision', 'Assessment', 'CoachReview', 'InterviewPlan', 'Question', 'EvidenceAssessment', 'ReverseResponse'))
         if 'DS_UI_' not in source and 'zhang@example.com' not in source and '"title": "Feedback"' not in prompt and not interview_schema:
             return self.reply(503, {'error': 'Synthetic test documents only'})
         if '"title": "Extraction"' in prompt:
@@ -64,6 +64,20 @@ class Handler(BaseHTTPRequestHandler):
                      'fact_to_confirm': '实际承担的工作'}]}
         elif '"title": "Questions"' in prompt:
             value = {'questions': ['项目目标是什么？', '采用了什么方法？', '如何验证结果？']}
+        elif '"title": "InterviewPlan"' in prompt:
+            value = {'adaptations': [], 'focus': ['经历', '专业']}
+        elif '"title": "Question"' in prompt:
+            value = ({'action': 'finish'} if len(context['recent_turns']) >= 2 else
+                     {'action': 'ask', 'question': '你如何验证项目成果？', 'module': '简历经历深挖', 'topic': '项目成果',
+                      'indicator_ids': ['result'], 'reference_answer': '以真实验证过程和数据说明结果',
+                      'reference_points': ['验证方法'], 'anchors': ['关键错误', '需指导', '基本完成', '独立完成', '复杂权衡']})
+        elif '"title": "EvidenceAssessment"' in prompt:
+            turn = ({'id': context['turn_id'], 'answer': context['answer']} if 'turn_id' in context else context['turns'][0])
+            key = context.get('question_snapshot', {}).get('indicator_ids', ['introduction'])[0]
+            value = {'scores': [{'indicator_id': key, 'raw_score': 3, 'reason': '能说明个人经历',
+                                'evidence': [{'turn_id': turn['id'], 'quote': turn['answer'][:10]}]}], 'suggestion': '补充验证过程'}
+        elif '"title": "ReverseResponse"' in prompt:
+            value = {'answer': '岗位信息没有提供相关安排。'}
         elif '"title": "QuestionDecision"' in prompt:
             turns = context['recent_turns']
             value = ({'action': 'ask', 'question': '请介绍一个与岗位相关的项目。', 'module': '简历经历深挖', 'topic': '项目经历'} if not turns else

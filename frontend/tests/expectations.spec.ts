@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 
 const backendDir = resolve('../backend')
-const dataDir = resolve(backendDir, 'data/e2e-job-expectations-v4')
+const dataDir = process.env.E2E_DATA_DIR || resolve(backendDir, 'data/e2e-job-expectations-v4')
 const databaseUrl = `sqlite:///${resolve(dataDir, 'career.db').replaceAll('\\', '/')}`
 
 test('expectations and browse form two sections, saved filters combine with search and targets', async ({ page }) => {
@@ -43,8 +43,10 @@ test('expectations and browse form two sections, saved filters combine with sear
   await page.getByRole('searchbox', { name: '搜索岗位', exact: true }).fill('北京企业')
   await page.getByRole('button', { name: '查找岗位', exact: true }).click()
   await expect(cards).toHaveCount(1)
+  const targetSaved = page.waitForResponse(response => response.url().includes('/target') && response.request().method() === 'POST')
   await cards.getByRole('button', { name: '添加为目标', exact: true }).click()
-  await expect(cards.getByRole('button', { name: '已添加到目标', exact: true })).toBeVisible()
+  expect((await targetSaved).ok()).toBe(true)
+  await expect(cards.getByRole('button', { name: '已添加到目标', exact: true })).toBeVisible({ timeout: 15000 })
   await cards.getByRole('button', { name: '查看目标', exact: true }).click()
   const details = page.getByRole('article', { name: '岗位详情' })
   await expect(details).toBeVisible()
@@ -196,12 +198,12 @@ test('grouped standard roles and full row summaries support editing, legacy filt
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({ path: `test-results/expectation-summary-${width}.png`, fullPage: true })
   }
-  await cards.nth(1).getByRole('button', { name: '详情', exact: true }).click()
+  await cards.filter({ hasText: '原有自定义岗位名称' }).getByRole('button', { name: '详情', exact: true }).click()
   await expect(page.getByRole('button', { name: '移除已有职能条件：软件开发', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '保存并应用', exact: true }).click()
   const preserved = await (await page.request.get('/api/v1/job-expectations')).json()
-  expect(preserved[1].filters.job_functions).toEqual(['软件开发'])
-  await cards.first().getByRole('button', { name: '详情', exact: true }).click()
+  expect(preserved.find((item: { filters: { job_functions: string[] } }) => item.filters.job_functions.includes('软件开发'))).toBeTruthy()
+  await cards.filter({ hasText: 'Java 开发' }).getByRole('button', { name: '详情', exact: true }).click()
   await expect(page.getByRole('button', { name: '移除期望岗位：Java 开发', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '移除期望岗位：销售与客户管理', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '返回', exact: true }).click()

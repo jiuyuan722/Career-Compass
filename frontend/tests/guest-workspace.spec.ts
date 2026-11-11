@@ -19,8 +19,8 @@ test('visitors can explore every tool and public jobs without personal API calls
   await expect(page.getByRole('button', { name: '登录', exact: true })).toHaveCount(0)
   await page.screenshot({ path: 'test-results/guest-home-desktop.png', fullPage: true })
   const nav = page.getByRole('navigation', { name: '主导航' })
-  await expect(nav.getByRole('button')).toHaveText(['总览', '我的简历', '简历诊断', '岗位推荐', '目标岗位', '模拟面试', '就业材料'])
-  for (const name of ['我的简历', '就业材料', '目标岗位', '简历诊断', '模拟面试']) {
+  await expect(nav.getByRole('button')).toHaveText(['总览', '我的简历', '简历诊断', '岗位推荐', '模拟面试', '就业材料'])
+  for (const name of ['我的简历', '就业材料', '简历诊断', '模拟面试']) {
     await nav.getByRole('button', { name, exact: true }).click()
     await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
     await expect(page.getByLabel('密码', { exact: true })).toHaveCount(0)
@@ -38,11 +38,11 @@ test('visitors can explore every tool and public jobs without personal API calls
   await expect(page.getByLabel('密码', { exact: true })).toBeVisible()
   await expect(page.getByRole('status')).toContainText('登录后可开始模拟面试')
   await page.getByRole('button', { name: '← 返回浏览' }).click()
-  await expect(page.getByRole('heading', { name: '面试准备' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '准备好，开始对话。' })).toBeVisible()
   expect(privateCalls).toEqual([])
   expect(errors).toEqual([])
   await page.setViewportSize({ width: 390, height: 844 })
-  for (const name of ['总览', '我的简历', '岗位推荐', '目标岗位', '简历诊断', '模拟面试', '就业材料']) {
+  for (const name of ['总览', '我的简历', '岗位推荐', '简历诊断', '模拟面试', '就业材料']) {
     await nav.getByRole('button', { name, exact: true }).click()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }

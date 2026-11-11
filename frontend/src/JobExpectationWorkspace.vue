@@ -27,6 +27,8 @@ const emit = defineEmits<{
   chooseVersion: [id: string];
   targetAdded: [job: Job];
   viewTarget: [id: string];
+  matchTarget: [];
+  removeTarget: [job: Job];
 }>();
 const defaults = (): ExpectationFilters => ({
   locations: [],
@@ -237,7 +239,7 @@ async function loadWorkspace() {
       api<JobExpectation[]>("/job-expectations"),
       api<FilterOptions>("/shared-jobs/options"),
     ]);
-    expectations.value = saved;
+    expectations.value = [...saved].sort((a, b) => b.created_at.localeCompare(a.created_at));
     options.value = choices;
     error.value = "";
     if (applyLatestOnLoad) {
@@ -352,7 +354,7 @@ async function saveExpectation() {
     );
     expectations.value = editId.value
       ? expectations.value.map((item) => (item.id === saved.id ? saved : item))
-      : [...expectations.value, saved];
+      : [saved, ...expectations.value];
     activeId.value = saved.id;
     editing.value = false;
     await searchJobs();
@@ -431,6 +433,10 @@ function viewEntryTarget(entry: Entry) {
   if (!targetId) return;
   closeDetails();
   emit('viewTarget', targetId);
+}
+function removeEntryTarget(entry: Entry) {
+  const target = props.targets.find(item => item.id === entry.targetId);
+  if (target) emit('removeTarget', target);
 }
 function setListing(targetsOnly: boolean) {
   showingTargets.value = targetsOnly;
@@ -597,12 +603,11 @@ function closeDetails() { selected.value = null; }
           <div class="section-heading"><div><h2 id="expectation-heading">求职期望</h2><small>{{ expectations.length }}/5</small></div><button type="button" class="secondary" :disabled="loading || initializationFailed || expectations.length >= 5" @click="openEditor()">添加期望</button></div>
           <div v-if="expectations.length" class="expectation-list">
             <article v-for="item in expectations" :key="item.id" class="expectation-chip" :aria-current="activeId === item.id || activeId === 'all' ? 'true' : undefined">
-              <div class="expectation-title"><strong>{{ label(item) }}</strong><div class="expectation-actions"><span v-if="activeId === item.id" class="expectation-state">已应用</span><button type="button" class="primary" :aria-label="`应用求职期望：${label(item)}`" :disabled="searching || !enabled" @click="activeId === item.id || activeId === 'all' ? unlimited() : applyExpectation(item)">{{ activeId === item.id || activeId === 'all' ? '取消应用' : '应用' }}</button><button type="button" class="link" @click="openEditor(item)">详情</button></div></div>
+              <div class="expectation-title"><strong>{{ label(item) }}</strong><div class="expectation-actions"><span v-if="activeId === item.id" class="expectation-state">已应用</span><button type="button" class="primary expectation-apply" :aria-label="`应用求职期望：${label(item)}`" :disabled="searching || !enabled" @click="activeId === item.id || activeId === 'all' ? unlimited() : applyExpectation(item)">{{ activeId === item.id || activeId === 'all' ? '取消应用' : '应用' }}</button><button type="button" class="link" @click="openEditor(item)">详情</button></div></div>
               <div class="expectation-summary"><span v-for="text in overview(item)" :key="text">{{ text }}</span></div>
             </article>
           </div>
           <p v-else-if="!loading && !initializationFailed" class="empty expectation-empty">请上传求职期望</p>
-          <p v-if="expectations.length >= 5" class="muted">已保存五个期望；需要新增时，请先删除一个。</p>
         </section>
         <section class="tool-panel" aria-labelledby="resume-match-heading">
           <div class="section-heading"><h2 id="resume-match-heading">根据简历匹配</h2><small v-if="result">匹配已开启</small></div>
@@ -619,7 +624,7 @@ function closeDetails() { selected.value = null; }
         <p v-if="stale" class="note" role="status">条件已变更，请重新查找或匹配。</p>
         <p v-if="searching" role="status" class="muted">正在查找符合条件的岗位…</p>
         <div v-if="!entries.length && !searching && enabled" class="card empty"><h3>{{ showingTargets ? '还没有目标岗位' : searched ? '没有符合条件的岗位' : '暂时没有可浏览的岗位' }}</h3><p>{{ showingTargets ? '在浏览岗位中添加目标岗位后，会显示在这里。' : searched ? '试试清空关键词，或调整求职期望。' : '暂无已发布岗位。' }}</p></div>
-        <div class="job-catalog-grid"><JobCatalogCard v-for="entry in visibleEntries" :key="entry.targetId || entry.job.id" :job="entry.job" :match="entry.match" :added="!!entry.targetId || targets.has(entry.job.id)" :adding="adding.includes(entry.job.id)" @details="openDetails(entry)" @add="addTarget(entry.job)" @view-target="viewEntryTarget(entry)" /></div>
+        <div class="job-catalog-grid"><JobCatalogCard v-for="entry in visibleEntries" :key="entry.targetId || entry.job.id" :job="entry.job" :target-mode="showingTargets" :match="entry.match" :added="!!entry.targetId || targets.has(entry.job.id)" :adding="adding.includes(entry.job.id)" @details="openDetails(entry)" @add="addTarget(entry.job)" @view-target="viewEntryTarget(entry)" @match-target="emit('matchTarget')" @remove-target="removeEntryTarget(entry)" /></div>
         <div v-if="pages > 1" class="actions job-pagination" aria-label="岗位分页"><button class="secondary" :disabled="page <= 1" @click="page--">上一页</button><span>第 {{ page }} / {{ pages }} 页 · 共 {{ entries.length }} 个岗位</span><button class="secondary" :disabled="page >= pages" @click="page++">下一页</button></div>
       </section>
     </template>

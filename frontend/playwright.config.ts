@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 
 const backendDir = resolve('../backend')
-const dataDir = resolve(backendDir, 'data/e2e-job-expectations-v4')
+const dataDir = process.env.E2E_DATA_DIR || resolve(backendDir, 'data/e2e-job-expectations-v4')
 const databaseUrl = `sqlite:///${resolve(dataDir, 'career.db').replaceAll('\\', '/')}`
 const stubPort = Number(process.env.E2E_STUB_PORT || 8012)
 const apiPort = Number(process.env.E2E_API_PORT || 8001)

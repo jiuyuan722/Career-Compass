@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 
 const backendDir = resolve('../backend')
-const dataDir = resolve(backendDir, 'data/e2e-job-expectations-v4')
+const dataDir = process.env.E2E_DATA_DIR || resolve(backendDir, 'data/e2e-job-expectations-v4')
 const databaseUrl = `sqlite:///${resolve(dataDir, 'career.db').replaceAll('\\', '/')}`
 
 test('new account completes and restores the job preparation workflow', async ({ page }) => {
@@ -42,10 +42,10 @@ test('new account completes and restores the job preparation workflow', async ({
   await expect(page.getByRole('article', { name: '岗位详情' }).locator('.overview > div')).toHaveCount(3)
   await expect(page.getByRole('link', { name: '查看原始岗位' })).toHaveAttribute('href', 'https://job.zzu.edu.cn/job/view/id/123')
   await page.getByRole('article', { name: '岗位详情' }).getByRole('button', { name: '返回' }).click()
-  await nav.getByRole('button', { name: '目标岗位', exact: true }).click()
+  await page.goto('/?section=jobs')
   expect((await page.request.post('/api/v1/jobs', { data: { title: '数据分析岗', company: '测试公司', description: 'SQL；用户访谈', confirmed: true } })).ok()).toBe(true)
   await page.reload()
-  await nav.getByRole('button', { name: '目标岗位', exact: true }).click()
+  await page.goto('/?section=jobs')
   await page.locator('.target-job-card').getByRole('button', { name: '查看详细信息', exact: true }).click()
   const targetDetails = page.getByRole('article', { name: '岗位详情' })
   await expect(targetDetails.getByRole('button', { name: '核对岗位要求', exact: true })).toHaveCount(0)

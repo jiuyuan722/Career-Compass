@@ -8,6 +8,9 @@ import ResumePaper from './ResumePaper.vue'
 import HomeIntroduction from './HomeIntroduction.vue'
 import JobCatalogCard from './JobCatalogCard.vue'
 import StyledSelect from './StyledSelect.vue'
+import InterviewAvatar from './InterviewAvatar.vue'
+const guestInterviewMinutes = ref(40)
+const interviewDurations = [15, 20, 30, 40, 45, 60].map(value => ({ value, label: `${value} 分钟` }))
 const props = defineProps<{ section: string }>()
 const emit = defineEmits<{ navigate: [section: string]; login: [reason: string] }>()
 const features = [
@@ -83,10 +86,34 @@ onBeforeUnmount(() => controller?.abort())
     <template v-else>
       <header class="heading"><div><span class="section-kicker">求职成长工具</span><h1>{{ features.find(item => item.key === section)?.title || '个人记录' }}</h1><p>{{ features.find(item => item.key === section)?.text }}</p></div></header>
       <div v-if="section === 'resume'" class="guest-dual"><article class="card feature-action"><span class="feature-number">↑</span><h2>上传已有简历</h2><p>支持 PDF、Word、图片与文本文件。</p><button class="primary" @click="emit('login', '登录后可上传和保存简历')">上传简历</button></article><article class="card feature-action"><span class="feature-number">＋</span><h2>没有简历？自己填写</h2><p>从个人信息、教育和项目经历开始。</p><button class="secondary" @click="emit('login', '登录后可填写和保存简历')">立即填写</button></article></div>
-      <section v-else-if="section === 'interview'" class="card guest-interview"><div class="interview-intro"><span class="interview-avatar">AI</span><h2>面试准备</h2><p>围绕简历、项目与岗位专业能力动态提问。</p><div class="job-tags"><span>实时语音</span><span>项目深挖</span><span>面试复盘</span></div></div><div><label>简历版本<button class="guest-select" @click="emit('login', '登录后可选择个人简历')">选择已保存的简历 <span>⌄</span></button></label><label>目标岗位<button class="guest-select" @click="emit('login', '登录后可选择目标岗位')">选择目标岗位 <span>⌄</span></button></label><div class="actions"><button class="primary" @click="emit('login', '登录后可开始模拟面试')">开始面试</button><button class="secondary" @click="emit('login', '登录后可查看面试历史记录')">历史记录</button></div></div></section>
+      <section v-else-if="section === 'interview'" class="guest-studio">
+        <aside class="guest-story"><h2>把经历讲清楚，<br>让实力被看见。</h2><p>一场围绕你的经历展开的面试。</p><div class="story-bottom"><ul><li v-for="(item, index) in ['自我介绍', '简历与项目深挖', '岗位专业能力', '行为与通用能力', '情境与案例分析']" :key="item"><span>0{{ index + 1 }}</span>{{ item }}</li></ul><InterviewAvatar /></div></aside>
+        <div class="guest-preparation"><h2>准备好，开始对话。</h2><div class="guest-fields"><label>简历版本<button class="guest-select" @click="emit('login', '登录后可选择个人简历')">选择已保存的简历 <span>⌄</span></button></label><label>目标岗位<button class="guest-select" @click="emit('login', '登录后可选择目标岗位')">选择目标岗位 <span>⌄</span></button></label><label>预计练习时长<StyledSelect v-model="guestInterviewMinutes" label="预计练习时长" :options="interviewDurations" /></label></div><button class="primary" @click="emit('login', '登录后可开始模拟面试')">开始面试<span aria-hidden="true"> →</span></button><button class="link guest-history" @click="emit('login', '登录后可查看面试历史记录')">历史记录</button></div>
+      </section>
       <section v-else-if="section === 'diagnosis'" class="card feature-action"><span class="feature-number">↗</span><h2>让经历表达得更清楚</h2><p>根据简历内容检查表达、结构与证据，不需要选择岗位。</p><div class="actions"><button class="primary" @click="emit('login', '登录后可选择简历并开始诊断')">选择简历并诊断</button><button class="secondary" @click="emit('login', '登录后可查看诊断记录')">诊断记录</button></div></section>
       <section v-else-if="section === 'materials'" class="card feature-action"><span class="feature-number">▤</span><h2>就业材料识别</h2><label>上传材料类型<StyledSelect v-model="materialType" label="上传材料类型" :options="materialOptions" /></label><p>识别文字后对照原件核对；识别结果不代表材料真伪。</p><button class="primary" @click="emit('login', '登录后可上传和保存就业材料')">上传材料</button></section>
       <section v-else class="card feature-action"><span class="feature-number">☆</span><h2>为感兴趣的机会做好准备</h2><p>登录后查看你保存的目标岗位。</p><div class="actions"><button class="primary" @click="emit('login', '登录后可查看个人目标岗位')">查看我的目标岗位</button><button class="secondary" @click="emit('navigate', 'recommend')">先浏览岗位</button></div></section>
     </template>
   </div>
 </template>
+
+<style scoped>
+.guest-studio { display:grid; grid-template-columns:minmax(0,1.12fr) minmax(0,1fr); gap:24px; max-width:1216px; margin:0 auto; }
+.guest-story { padding:38px; border-radius:30px; background:var(--mint-wash); min-height:535px; display:flex; flex-direction:column; }
+.guest-story h2 { margin:0; font-size:44px; line-height:1.2; letter-spacing:-1.2px; }
+.guest-story > p { color:#56705f; font-size:14px; margin-top:16px; }
+.story-bottom { display:flex; justify-content:space-between; align-items:flex-end; gap:20px; margin-top:auto; padding-top:42px; }
+.story-bottom ul { list-style:none; margin:0; padding:0; display:grid; gap:13px; }
+.story-bottom li { display:flex; align-items:center; gap:13px; font-size:13px; color:#263e2e; }
+.story-bottom li span { font-size:10px; color:#688574; }
+.guest-preparation { min-width:0; display:flex; flex-direction:column; padding:34px; border:1px solid #e1e8e3; border-radius:26px; background:white; }
+.guest-preparation h2 { font-size:25px; margin:0; }
+.guest-fields { display:grid; gap:22px; margin:24px 0; }
+.guest-fields label { margin:0; gap:9px; font-size:12px; font-weight:650; }
+.guest-fields .guest-select,.guest-fields :deep(.styled-select > button) { min-height:44px; padding:10px 12px; background:#f8faf8; border:1px solid #e1e8e3; border-radius:9px; }
+.guest-fields :deep(.styled-select > button[aria-expanded=true]) { border-color:var(--focus); }
+.guest-preparation > .primary { margin-top:auto; min-height:50px; gap:10px; }
+.guest-history { align-self:center; font-size:12px; margin-top:8px; }
+@media(max-width:1000px) { .guest-story { padding:28px; }.guest-story h2 { font-size:35px; }.story-bottom :deep(.interview-orb) { width:98px; height:98px; } }
+@media(max-width:700px) { .guest-studio { grid-template-columns:1fr; gap:18px; }.guest-story { min-height:310px; padding:26px; }.guest-story h2 { font-size:32px; }.story-bottom { padding-top:28px; }.story-bottom ul { gap:8px; }.guest-preparation { padding:25px; } }
+</style>

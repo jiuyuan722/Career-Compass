@@ -57,6 +57,7 @@ test('dropdowns use custom panels matching expectation controls across pages', a
   await expect(switcher).toHaveAttribute('aria-expanded','false')
   await nav.getByRole('button', { name: '就业材料', exact: true }).click()
   const material = page.getByRole('combobox', { name:'上传材料类型', exact:true })
+  await expect(material).toBeEnabled()
   await material.focus()
   await material.press('ArrowDown')
   await material.press('ArrowDown')

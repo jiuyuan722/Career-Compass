@@ -16,7 +16,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
-from . import adaptive_interview, llm, speech
+from . import adaptive_interview, interview_v2, llm, speech
 from .database import LoginSession, Resource, User, VoiceSession, VoiceSubmission, now
 
 LEASE_SECONDS = 8
@@ -54,6 +54,8 @@ def settle(data, stamp):
 
 
 def view(record):
+    if interview_v2.enabled(record):
+        return interview_v2.public(record)
     result = deepcopy(record)
     if result['status'] != 'completed':
         result['turns'] = [{'id': turn['id'], 'question': turn['question'], 'answer': turn['answer'],
@@ -70,9 +72,10 @@ class Coordinator:
 
     def candidates(self):
         with self.sessions() as session:
-            return [r.id for r in session.scalars(select(Resource).join(
-                VoiceSession, Resource.id == VoiceSession.interview_id).where(
-                    Resource.payload['status'].as_string() != 'completed'))]
+            return list(session.scalars(select(Resource.id).where(
+                Resource.kind == 'interview', Resource.payload['status'].as_string() != 'completed',
+                (Resource.id.in_(select(VoiceSession.interview_id))) |
+                (Resource.payload['scoring_version'].as_string() == interview_v2.VERSION))))
 
     async def run(self):
         try:
@@ -87,6 +90,78 @@ class Coordinator:
             self.stopping = True
             await asyncio.gather(*self.jobs.values(), return_exceptions=True)
 
+    def work_v2(self, rid, role, current):
+        """One durable stage per call. Successful stages survive provider failures."""
+        turns = current['turns']
+        if current.get('voice_error') or current['status'] == 'completed':
+            return
+        index = next((i for i, t in enumerate(turns) if t.get('assessment_status') == 'pending'), None)
+        if role == 'assess' and index is None:
+            return
+        if role == 'question' and (not current.get('pending_question') or index is not None
+                or current['status'] != 'active' or current.get('pending_finish')):
+            return
+        if role == 'summary' and (not current.get('pending_finish') or index is not None):
+            return
+        try:
+            config = llm.resolve({'provider': current['provider'], 'model': current['model']})
+            if role == 'assess':
+                result = interview_v2.assess(current, index, config)
+            elif role == 'question':
+                result = interview_v2.ask(current, current['target_minutes'] * 60 - current['elapsed_seconds'], config)
+            elif 'final_assessment' not in current:
+                result = interview_v2.final_assessment(current, config)
+            else:
+                result = interview_v2.summary(current, config)
+            if self.stopping:
+                return
+            for _ in range(4):
+                try:
+                    with self.sessions() as session:
+                        record = session.get(Resource, rid)
+                        if not record:
+                            return
+                        latest = deepcopy(record.payload)
+                        # Never let an old provider response revive or replace newer work.
+                        if latest['turns'] != turns or latest['status'] != current['status']:
+                            return
+                        if role == 'assess':
+                            latest['turns'][index].update(feedback=result, assessment_status='done', weight=1)
+                        elif role == 'question':
+                            if not latest.get('pending_question') or latest.get('pending_finish'):
+                                return
+                            latest['pending_question'] = False
+                            if result['action'] == 'finish':
+                                if latest.get('interaction') == 'voice':
+                                    latest.update(pending_closing=True, completion_reason='natural', early_end=False,
+                                                  reverse_response=result.get('reverse_response', ''))
+                                else:
+                                    latest.update(status='reviewing', pending_finish=True, early_end=False,
+                                                  reverse_response=result.get('reverse_response', ''))
+                            else:
+                                latest['question_snapshots'].append(result)
+                                for key, field in [('questions', 'question'), ('topics', 'topic'), ('modules', 'module')]:
+                                    latest[key].append(result[field])
+                        else:
+                            if not latest.get('pending_finish'):
+                                return
+                            if 'final_assessment' not in current:
+                                latest['final_assessment'] = result
+                            else:
+                                latest.update(summary=result, status='completed', pending_finish=False)
+                        record.payload = latest
+                        session.commit()
+                    return
+                except StaleDataError:
+                    continue
+        except Exception:
+            with self.sessions() as session:
+                record = session.get(Resource, rid)
+                if record and record.payload['turns'] == turns and record.payload['status'] == current['status']:
+                    record.payload = {**record.payload, 'voice_error': f'{role}_failed'}
+                    with suppress(StaleDataError):
+                        session.commit()
+
     def work(self, rid, role):
         try:
             with self.sessions() as session:
@@ -95,7 +170,9 @@ class Coordinator:
                     return
                 current = deepcopy(record.payload)
                 voice = session.get(VoiceSession, rid)
-                elapsed = voice.payload['elapsed_seconds']
+                elapsed = voice.payload['elapsed_seconds'] if voice else current.get('elapsed_seconds', 0)
+            if interview_v2.enabled(current):
+                return self.work_v2(rid, role, current)
             turns = current['turns']
             if current.get('voice_error'):
                 return
@@ -246,7 +323,7 @@ def install(app, current_user, db):
             data['completion_reason'] = None
             record.payload = data
             return view(data)
-        data.update(status='reviewing', pending_finish=True, pending_closing=False,
+        data.update(status='reviewing', pending_finish=True, pending_question=False, pending_closing=False,
                     completion_reason='user', early_end=True, resumable=False,
                     elapsed_seconds=checkpoint['elapsed_seconds'])
         record.payload = data
@@ -255,6 +332,8 @@ def install(app, current_user, db):
     @app.patch('/api/v1/interviews/{rid}/turns/{turn_id}/transcript')
     def revise(rid: UUID, turn_id: UUID, payload: dict, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         record = owned(session, user.id, rid)
+        if interview_v2.enabled(record.payload):
+            raise HTTPException(409, '已提交回答不可修改，请在提交前暂停编辑当前转写。')
         row = session.get(VoiceSession, str(rid))
         if not row or row.payload['state'] != 'paused' or record.payload['status'] != 'active' or record.payload.get('pending_question'):
             raise HTTPException(409, '请在下一道问题准备完成后暂停，再修正上一条转写。')
@@ -411,7 +490,7 @@ def install(app, current_user, db):
                 await emit('heartbeat', elapsed_seconds=data['elapsed_seconds'], state=data['state'])
                 return
             if kind == 'play':
-                if data['state'] not in {'paused', 'ready'} or current.get('pending_question') or current['status'] != 'active':
+                if data['state'] not in {'paused', 'ready', 'generating'} or current.get('pending_question') or current.get('pending_closing') or current['status'] != 'active':
                     raise HTTPException(409, '当前不能播报问题。')
                 if event.get('question_index') != current['question_index']:
                     raise HTTPException(409, '当前问题已更新。')
@@ -441,10 +520,28 @@ def install(app, current_user, db):
                         await ws.send_bytes(chunk)
                 access(lambda d, r: d.update(audio_duration=total / 32000, audio_complete=True))
                 await emit('audio_end', purpose=purpose)
+            elif kind == 'text_closing':
+                if not current.get('pending_closing') or current['status'] != 'active':
+                    raise HTTPException(409, '当前面试尚未进入自然结束。')
+                text = current.get('reverse_response', '') + '感谢你参加职途领航模拟面试。本次面试已结束，请查看复盘与建议。'
+                access(lambda d, r: d.update(state='ready', playback_purpose='closing_text'))
+                await emit('question_text', purpose='closing', question=text)
+            elif kind == 'text_closing_finished':
+                if not current.get('pending_closing') or data.get('playback_purpose') != 'closing_text':
+                    raise HTTPException(409, '结束语尚未显示。')
+                def finish_text(d, record):
+                    d.update(state='finished', playback_purpose='')
+                    record.payload = {**record.payload, 'status': 'reviewing', 'pending_finish': True,
+                                      'pending_closing': False, 'completion_reason': 'natural', 'early_end': False,
+                                      'elapsed_seconds': d['elapsed_seconds']}
+                _, current = access(finish_text)
+                await emit('interview', interview=view(current))
             elif kind == 'play_closing':
                 if not current.get('pending_closing') or current['status'] != 'active':
                     raise HTTPException(409, '当前面试尚未进入自然结束。')
                 closing_text = '感谢你参加本次职途领航模拟面试。本场面试到此结束，你可以查看本次回答的复盘与建议。'
+                if interview_v2.enabled(current) and current.get('reverse_response'):
+                    closing_text = current['reverse_response'] + '。' + closing_text
                 def begin_closing(d, r):
                     d.update(state='synthesizing', audio_complete=False)
                     d['usage']['tts_characters'] += len(closing_text)
@@ -472,7 +569,7 @@ def install(app, current_user, db):
                 access(lambda d, r: d.update(audio_duration=total / 32000, audio_complete=True))
                 await emit('audio_end', purpose='closing')
             elif kind == 'text_question':
-                if data['state'] not in {'paused', 'ready'} or current.get('pending_question') or current.get('pending_closing') or current['status'] != 'active':
+                if data['state'] not in {'paused', 'ready', 'generating'} or current.get('pending_question') or current.get('pending_closing') or current['status'] != 'active':
                     raise HTTPException(409, '当前不能显示问题。')
                 if event.get('question_index') != current['question_index']:
                     raise HTTPException(409, '当前问题已更新。')
@@ -570,6 +667,8 @@ def install(app, current_user, db):
                         'module': (updated.get('modules') or ['未分类'] * len(updated['questions']))[index],
                         'topic': updated['topics'][index], 'answer': draft_transcript.strip(),
                         'assessment_status': 'pending', 'weight': 1, 'revision': 1})
+                    if interview_v2.enabled(updated):
+                        updated['turns'][-1]['kind'] = updated['question_snapshots'][index].get('kind', 'question')
                     updated.update(question_index=index + 1, pending_question=True, elapsed_seconds=d['elapsed_seconds'])
                     record.payload = updated
                     d.update(state='generating', transcript='', audio_bytes=0, receipts=(d['receipts'] + [submission])[-200:])

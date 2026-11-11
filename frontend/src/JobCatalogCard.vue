@@ -8,9 +8,10 @@ const props = defineProps<{
   job: SharedJob
   match?: Recommendation['jobs'][number]
   added?: boolean
+  targetMode?: boolean
   adding?: boolean
 }>()
-defineEmits<{ details: []; add: []; viewTarget: [] }>()
+defineEmits<{ details: []; add: []; viewTarget: []; matchTarget: []; removeTarget: [] }>()
 const evidence = computed(() => [...new Set(props.match?.items
   .filter(item => item.resume_evidence?.trim())
   .map(item => item.resume_evidence.trim()) || [])].slice(0, 2))
@@ -42,9 +43,11 @@ const workSummary = computed(() => {
       <small>{{ job.source || '岗位来源' }}</small><small>{{ job.published_at || '发布日期未提供' }}</small>
     </div>
     <div class="target-actions">
-      <button type="button" class="target-button" :class="{ added }" :disabled="added || adding" @click="$emit('add')">{{ added ? '已添加到目标' : adding ? '添加中…' : '添加为目标' }}</button>
+      <button v-if="targetMode" type="button" class="target-button" @click="$emit('matchTarget')">岗位匹配</button>
+      <button v-else type="button" class="target-button" :class="{ added }" :disabled="added || adding" @click="$emit('add')">{{ added ? '已添加到目标' : adding ? '添加中…' : '添加为目标' }}</button>
       <button type="button" class="detail-button" @click="$emit('details')">查看详细信息</button>
-      <button v-if="added" type="button" class="link" @click="$emit('viewTarget')">查看目标</button>
+      <button v-if="targetMode" type="button" class="link danger-text" @click="$emit('removeTarget')">删除</button>
+      <button v-else-if="added" type="button" class="link" @click="$emit('viewTarget')">查看目标</button>
     </div>
   </article>
 </template>

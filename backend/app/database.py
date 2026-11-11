@@ -84,6 +84,15 @@ class VoiceSubmission(Base):
     question_index: Mapped[int]
     turn_id: Mapped[str] = mapped_column(String(36))
 
+class InterviewQuestion(Base):
+    __tablename__ = 'interview_questions'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    created_at: Mapped[str] = mapped_column(String(40), default=now)
+    updated_at: Mapped[str] = mapped_column(String(40), default=now)
+    payload: Mapped[dict] = mapped_column(JSON)
+    revision: Mapped[int] = mapped_column(default=1)
+    __mapper_args__ = {'version_id_col': revision}
+
 def database(url=None):
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     url = url or os.getenv('DATABASE_URL', f"sqlite:///{(DATA_DIR / 'career.db').as_posix()}")

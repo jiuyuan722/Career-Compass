@@ -148,8 +148,7 @@ def test_interview_can_use_selected_unconfirmed_resume_and_job(signed, monkeypat
     assert job['status'] == 'needs_confirmation'
     monkeypatch.setattr(llm, 'resolve', lambda selection=None, required=True:
                         llm.ModelConfig('deepseek', 'test-model', 'http://127.0.0.1:1', 'test-key'))
-    monkeypatch.setattr(llm, 'generate', lambda schema, *args, **kwargs: schema(
-        action='ask', question='请介绍简历中的 Java 项目。', module='简历经历深挖', topic='Java 项目'))
+    monkeypatch.setattr(llm, 'generate', lambda schema, *args, **kwargs: schema(adaptations=[], focus=['经历']))
     response = signed.post('/api/v1/interviews', json={
         'resume_version_id': resume['versions'][0]['id'], 'job_id': job['id'], 'mode': 'model',
     })
@@ -193,7 +192,18 @@ def test_interview_dynamic_followup_completion_and_restore(signed):
     assert signed.get(f'/api/v1/interviews/{iid}/export').json() == session
 
 
-def test_ai_interview_adapts_hides_feedback_and_restores(signed, monkeypatch):
+@pytest.fixture()
+def legacy_model(monkeypatch):
+    """Exercise stored V1 behavior without requesting the new V2 planner."""
+    from app import interview_v2
+    def prepare(job, resume, minutes, config):
+        first = adaptive_interview.question(job, resume, [], minutes * 60, config)
+        return {'scoring_version': adaptive_interview.SCORING_VERSION,
+                'question_snapshots': [first.model_dump()], 'prompt_version': adaptive_interview.PROMPT_VERSION}
+    monkeypatch.setattr(interview_v2, 'prepare', prepare)
+
+
+def test_ai_interview_adapts_hides_feedback_and_restores(signed, monkeypatch, legacy_model):
     _, version, job = inputs(signed)
     config = llm.ModelConfig('deepseek', 'test-model', 'http://127.0.0.1:1', 'test-key')
     monkeypatch.setattr(llm, 'resolve', lambda selection=None, required=True: config)
@@ -253,7 +263,7 @@ def test_ai_interview_adapts_hides_feedback_and_restores(signed, monkeypatch):
     assert signed.get(f'/api/v1/interviews/{iid}').json() == state
 
 
-def test_ai_interview_can_extend_and_finish_early_without_unanswered_scores(signed, monkeypatch):
+def test_ai_interview_can_extend_and_finish_early_without_unanswered_scores(signed, monkeypatch, legacy_model):
     _, version, job = inputs(signed)
     config = llm.ModelConfig('deepseek', 'test-model', 'http://127.0.0.1:1', 'test-key')
     monkeypatch.setattr(llm, 'resolve', lambda selection=None, required=True: config)
@@ -288,7 +298,7 @@ def test_ai_interview_can_extend_and_finish_early_without_unanswered_scores(sign
     assert signed.post(f'/api/v1/interviews/{iid}/finish', json={'question_index': 1}).status_code == 409
 
 
-def test_ai_interview_target_time_does_not_force_completion(signed, monkeypatch):
+def test_ai_interview_target_time_does_not_force_completion(signed, monkeypatch, legacy_model):
     _, version, job = inputs(signed)
     monkeypatch.setattr(llm, 'resolve', lambda selection=None, required=True:
                         llm.ModelConfig('deepseek', 'test-model', 'http://127.0.0.1:1', 'test-key'))
@@ -489,7 +499,7 @@ def test_initial_migration_matches_models_and_supports_app(tmp_path, monkeypatch
     config = Config(str(backend / 'alembic.ini'))
     command.upgrade(config, 'head')
     engine = create_engine(url)
-    assert set(inspect(engine).get_table_names()) == {'users', 'login_sessions', 'resources', 'shared_jobs', 'job_sync_runs', 'job_expectations', 'voice_sessions', 'voice_submissions', 'alembic_version'}
+    assert set(inspect(engine).get_table_names()) == {'users', 'login_sessions', 'resources', 'shared_jobs', 'job_sync_runs', 'job_expectations', 'voice_sessions', 'voice_submissions', 'interview_questions', 'alembic_version'}
     assert 'is_admin' in {column['name'] for column in inspect(engine).get_columns('users')}
     with TestClient(create_app(url, tmp_path / 'migration-files')) as client:
         register(client)

@@ -138,7 +138,7 @@ function updateSession(session: Interview) {
   } else if (session.pending_closing && connected.value && closingRequestedFor !== session.id) {
     closingRequestedFor = session.id
     state.value = 'synthesizing'
-    send('play_closing')
+    send(props.textOnly ? 'text_closing' : 'play_closing')
   } else if (session.pending_question) {
     state.value = 'generating'
   }
@@ -207,6 +207,10 @@ async function connect() {
             emit('announcement', event.question)
             if (openingTimer) clearTimeout(openingTimer)
             openingTimer = setTimeout(() => { openingTimer = undefined; send('opening_finished', { text_mode: true }) }, 4000)
+          } else if (event.purpose === 'closing') {
+            emit('announcement', event.question)
+            if (openingTimer) clearTimeout(openingTimer)
+            openingTimer = setTimeout(() => { openingTimer = undefined; send('text_closing_finished') }, 4000)
           } else if (event.purpose === 'question') {
             emit('announcement', '')
           }
@@ -244,7 +248,7 @@ async function connect() {
           if (event.interview.pending_closing && closingRequestedFor !== event.interview.id) {
             closingRequestedFor = event.interview.id
             state.value = 'synthesizing'
-            send('play_closing')
+            send(props.textOnly ? 'text_closing' : 'play_closing')
           } else if (event.interview.status === 'active' && !event.interview.pending_question && !event.interview.pending_closing &&
             (event.interview.question_index > previousIndex || state.value === 'generating')) requestQuestion()
         } else if (event.type === 'closing_skipped') {
@@ -293,7 +297,7 @@ function toggleMute() {
 }
 async function answerEnd() {
   try {
-    if (muted.value) {
+    if (muted.value || state.value === 'paused') {
       if (!transcript.value.trim()) { error.value = '请填写回答。'; return }
       send('text_answer', { text: transcript.value, submission_id: crypto.randomUUID(), question_index: props.session.question_index })
       state.value = 'finalizing'
@@ -315,6 +319,11 @@ async function saveCorrection() {
   } catch (cause) { error.value = cause instanceof Error ? cause.message : '修正失败' }
   finally { revisionBusy.value = false }
 }
+function skipReverse() {
+  stopCapture()
+  send('text_answer', { text: '跳过反向提问', submission_id: crypto.randomUUID(), question_index: props.session.question_index })
+  state.value = 'finalizing'
+}
 function visibility() { if (document.visibilityState === 'hidden' && connected.value) pause() }
 document.addEventListener('visibilitychange', visibility)
 onMounted(() => { if (props.autoConnect) void connect() })
@@ -323,6 +332,7 @@ onBeforeUnmount(() => { destroyed = true; if (openingTimer) clearTimeout(opening
 
 <template>
   <section class="voice-panel" aria-label="实时语音面试">
+    <header class="response-heading"><h2>实时语音回答</h2><div class="voice-wave" :class="{ active: state === 'listening' && !muted }" aria-hidden="true"><i v-for="n in 9" :key="n" :style="{ '--n': n }" /></div></header>
     <div class="voice-status" role="status"><span :class="['voice-dot', { live: state === 'listening' && !muted }]" />{{ label }}</div>
     <p v-if="error" class="banner error" role="alert">{{ error }}</p>
     <template v-if="!connected">
@@ -330,18 +340,20 @@ onBeforeUnmount(() => { destroyed = true; if (openingTimer) clearTimeout(opening
       <button v-if="!connecting" type="button" class="primary" @click="connect">重新连接</button>
     </template>
     <template v-else>
-      <div v-if="session.status === 'active'" class="voice-controls">
-        <button type="button" class="primary" :disabled="state !== 'listening'" @click="answerEnd">回答结束</button>
+      <Teleport v-if="session.status === 'active'" to="#interview-room-controls" defer><div class="voice-controls">
+        <button v-if="session.modules?.[session.question_index] === '反向提问'" type="button" class="secondary" :disabled="!['listening', 'paused'].includes(state)" @click="skipReverse">跳过反向提问</button>
+        <button type="button" class="primary" :disabled="!['listening', 'paused'].includes(state)" @click="answerEnd">回答结束</button>
         <button type="button" class="secondary" :disabled="!['listening', 'paused'].includes(state)" @click="toggleMute">{{ muted ? '打开麦克风' : '关闭麦克风' }}</button>
         <button v-if="state === 'paused'" type="button" class="secondary" :disabled="session.pending_question || !!session.voice_error" @click="resume">继续回答</button>
         <button v-else type="button" class="secondary" :disabled="['generating', 'finalizing'].includes(state)" @click="pause">暂停面试</button>
         <button type="button" class="danger" :disabled="!!session.pending_question || !!session.pending_closing || state === 'finalizing'" @click="emit('exitRequest')">结束面试</button>
-      </div>
+      </div></Teleport>
       <button v-if="session.voice_error" type="button" class="secondary" @click="error = ''; send('retry')">重试 AI 处理</button>
-      <label v-if="session.status === 'active'">实时转写
+      <label v-if="session.status === 'active'" class="transcript-field"><span class="sr-only">实时转写</span>
         <textarea v-model="transcript" rows="9" maxlength="10000" :readonly="state !== 'paused' && !muted" @change="state === 'paused' && send('revise_draft', { text: transcript })" placeholder="回答内容会实时显示；点击“回答结束”后才会提交。" />
       </label>
-      <button v-if="state === 'paused' && lastTurn?.id" type="button" class="link" @click="editing = !editing; correction = lastTurn.answer">修正上一条转写</button>
+      <div v-if="session.status === 'active'" class="transcript-footer"><span>{{ transcript.length }} 字</span><button v-if="state === 'listening'" type="button" class="link" @click="pause">暂停并编辑</button><span v-else-if="state === 'paused'">可编辑当前回答</span></div>
+      <button v-if="session.scoring_version !== 'evidence-v2' && state === 'paused' && lastTurn?.id" type="button" class="link" @click="editing = !editing; correction = lastTurn.answer">修正上一条转写</button>
       <form v-if="editing" @submit.prevent="saveCorrection">
         <label>修正上一条回答<textarea v-model="correction" rows="4" required maxlength="10000" /></label>
         <button type="submit" class="secondary" :disabled="revisionBusy || !correction.trim()">保存并重新评价</button>
@@ -351,7 +363,19 @@ onBeforeUnmount(() => { destroyed = true; if (openingTimer) clearTimeout(opening
 </template>
 
 <style scoped>
-.voice-panel { display: grid; gap: 14px; margin-top: 18px; }
+.voice-panel { display:flex; flex:1; flex-direction:column; gap:16px; min-width:0; }
+.response-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.response-heading h2 { margin:0; font-size:16px; }
+.voice-wave { display:flex; align-items:center; gap:3px; height:26px; }
+.voice-wave i { width:3px; height:calc(6px + mod(var(--n), 4) * 5px); border-radius:4px; background:#00be80; }
+.voice-wave.active i { animation:wave 1s ease-in-out infinite alternate; animation-delay:calc(var(--n) * -100ms); }
+@keyframes wave { to { transform:scaleY(.4); } }
+@media(prefers-reduced-motion:reduce) { .voice-wave.active i { animation:none; } }
+.transcript-field { display:flex; flex:1; margin:0; }
+.transcript-field textarea { min-height:220px; flex:1; resize:vertical; border:0; border-radius:0; padding:8px 0; background:transparent; font-size:16px; line-height:1.9; box-shadow:none; }
+.transcript-field textarea:focus-visible { outline:2px solid #00be80; outline-offset:5px; border-radius:6px; }
+.transcript-footer { display:flex; align-items:center; justify-content:space-between; gap:10px; padding-top:14px; border-top:1px solid #e1e8e3; color:#6e7973; font-size:11px; }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .voice-status { display: flex; gap: 8px; align-items: center; font-weight: 600; color: #334155; }
 .voice-dot { width: 10px; height: 10px; border-radius: 50%; background: #94a3b8; }
 .voice-dot.live { background: #16a34a; box-shadow: 0 0 0 4px #dcfce7; }

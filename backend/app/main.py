@@ -22,7 +22,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 from .database import Base, DATA_DIR, JobExpectation, JobSyncRun, LoginSession, Resource, SharedJob, User, VoiceSession, VoiceSubmission, database, now
 from . import adaptive_interview, analysis, documents, job_filters, job_roles, local_env, materials, llm, resume_diagnosis, smart_resume
-from . import speech, voice_interview
+from . import speech, voice_interview, interview_v2, interview_questions
 from .sources import zzu
 from .storage import file_store
 from .resume_content import ResumeContent, render as render_resume
@@ -98,7 +98,7 @@ class ResumeDiagnosisInput(BaseModel):
     resume_version_id: UUID
     mode: Literal['rules', 'model'] = 'model'
 class InterviewStart(MatchInput):
-    target_minutes: int = Field(default=20, ge=5, le=90)
+    target_minutes: int = Field(default=40, ge=5, le=90)
     interaction: Literal['text', 'voice'] = 'text'
     voice_consent: bool = False
     @model_validator(mode='after')
@@ -950,21 +950,21 @@ def create_app(database_url=None, storage_path=None):
         version, job = interview_inputs(session, user, payload)
         model_config = llm.resolve() if payload.mode == 'model' else None
         if payload.mode == 'model':
-            first = (adaptive_interview.QuestionDecision(action='ask', question='请做一个简短的自我介绍。', module='自我介绍与求职动机', topic='自我介绍')
-                     if payload.interaction == 'voice' else
-                     adaptive_interview.question(job, version, [], payload.target_minutes * 60, model_config))
-            return put(session, user, 'interview', {
+            policy = interview_v2.prepare(job, version, payload.target_minutes, model_config)
+            first = policy['question_snapshots'][0]
+            record = put(session, user, 'interview', {
                 'resume_version_id': version['id'], 'job_id': job['id'], 'resume_snapshot': version, 'job_snapshot': job,
                 'interview_version': adaptive_interview.INTERVIEW_VERSION, 'status': 'active', 'question_index': 0,
-                'questions': [first.question], 'topics': [first.topic], 'modules': [first.module], 'turns': [], 'target_minutes': payload.target_minutes,
-                'elapsed_seconds': 0, 'summary': None,
-                'interaction': payload.interaction,
-                **analysis.metadata(payload.mode, model_config),
-                'prompt_version': adaptive_interview.PROMPT_VERSION,
-                'scoring_version': adaptive_interview.SCORING_VERSION,
-            }).payload
+                'questions': [first['question']], 'topics': [first['topic']], 'modules': [first['module']],
+                'turns': [], 'target_minutes': payload.target_minutes, 'elapsed_seconds': 0, 'summary': None,
+                'interaction': payload.interaction, **analysis.metadata(payload.mode, model_config), **policy,
+                'bank_snapshots': interview_questions.matching(session, job),
+            })
+            return interview_v2.public(record.payload)
         return put(session, user, 'interview', {'resume_version_id': version['id'], 'job_id': job['id'], 'resume_snapshot': version, 'job_snapshot': job, 'status': 'active', 'question_index': 0, 'questions': analysis.questions(job, version, payload.mode, model_config), 'turns': [], 'followup_used': False, **analysis.metadata(payload.mode, model_config)}).payload
     def interview_view(payload):
+        if interview_v2.enabled(payload):
+            return interview_v2.public(payload)
         if payload.get('interaction') == 'voice':
             return voice_interview.view(payload)
         if payload.get('interview_version') == adaptive_interview.INTERVIEW_VERSION and payload['status'] == 'active':
@@ -979,6 +979,8 @@ def create_app(database_url=None, storage_path=None):
     @app.get('/api/v1/interviews/{interview_id}/review')
     def review_interview(interview_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         current = resource(session, user, interview_id, 'interview').payload
+        if interview_v2.enabled(current):
+            return interview_v2.public(current, review=True)
         turns = [{**turn} for turn in current['turns']]
         for turn in turns:
             if turn.get('assessment_status') not in (None, 'done'):
@@ -1010,6 +1012,22 @@ def create_app(database_url=None, storage_path=None):
             raise HTTPException(409, '当前问题已处理，请刷新会话')
         if not payload.answer.strip():
             raise HTTPException(422, '回答不能为空')
+        if interview_v2.enabled(current):
+            if current.get('pending_question') or current['question_index'] >= len(current['questions']):
+                raise HTTPException(409, '请等待下一题准备完成')
+            index = current['question_index']
+            question = current['question_snapshots'][index]
+            turn = {'id': str(uuid4()), 'question': question['question'], 'module': question['module'],
+                    'topic': question['topic'], 'kind': question.get('kind', 'question'),
+                    'answer': payload.answer.strip(), 'assessment_status': 'pending', 'revision': 1, 'weight': 1}
+            record.payload = {**current, 'turns': current['turns'] + [turn], 'question_index': index + 1,
+                              'pending_question': True, 'elapsed_seconds': current['elapsed_seconds'] + payload.active_seconds}
+            try:
+                session.commit()
+            except StaleDataError:
+                session.rollback()
+                raise HTTPException(409, '当前问题已提交，请刷新会话') from None
+            return interview_view(record.payload)
         q = current['questions'][current['question_index']]
         model_config = llm.resolve({'provider': current.get('provider', 'ollama'), 'model': current.get('model')}) if current['engine'] == 'model' else None
         if current.get('interview_version') == adaptive_interview.INTERVIEW_VERSION:
@@ -1059,6 +1077,11 @@ def create_app(database_url=None, storage_path=None):
             raise HTTPException(409, '请在语音会话内结束面试。')
         if current.get('interview_version') != adaptive_interview.INTERVIEW_VERSION or current['status'] != 'active' or current['question_index'] != payload.question_index:
             raise HTTPException(409, '当前面试已更新，请刷新会话')
+        if interview_v2.enabled(current):
+            record.payload = {**current, 'status': 'reviewing', 'pending_finish': True, 'pending_question': False, 'early_end': True,
+                              'elapsed_seconds': current['elapsed_seconds'] + payload.active_seconds}
+            session.commit()
+            return interview_view(record.payload)
         elapsed = round(current['elapsed_seconds'] + payload.active_seconds, 1)
         config = llm.resolve({'provider': current['provider'], 'model': current['model']}) if current['turns'] else None
         review = adaptive_interview.summary(current['turns'], current['job_snapshot'], current['resume_snapshot'], config,
@@ -1092,6 +1115,17 @@ def create_app(database_url=None, storage_path=None):
         session.execute(delete(Resource).where(Resource.owner_id == user.id))
         session.execute(delete(LoginSession).where(LoginSession.owner_id == user.id))
         session.delete(user)
+    @app.post('/api/v1/interviews/{interview_id}/retry')
+    def retry_interview(interview_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, interview_id, 'interview')
+        if not interview_v2.enabled(record.payload) or record.payload['status'] == 'completed':
+            raise HTTPException(409, '当前面试无需重试')
+        data = dict(record.payload)
+        data.pop('voice_error', None)
+        record.payload = data
+        session.flush()
+        return interview_view(data)
+    interview_questions.install(app, require_admin, db)
     voice_interview.install(app, current_user, db)
     return app
 
