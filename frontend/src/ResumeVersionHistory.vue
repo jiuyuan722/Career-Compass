@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
-import { statusName } from './api'
+import { resumeVersionStatus } from './api'
 import type { Resume, Version } from './api'
 
 defineProps<{ resumes: Resume[]; busy: boolean }>()
@@ -27,12 +27,12 @@ function edit() {
     <div v-for="resume in resumes" :key="resume.id" class="resume-history-group">
       <div class="resume-history-title"><h3>{{ resume.name }}</h3><button type="button" class="link danger-text" :disabled="busy" @click="emit('remove', resume)">删除简历</button></div>
       <button v-for="version in resume.versions" :key="version.id" class="job" :aria-label="`查看 ${resume.name} 第 ${version.number} 版`" :disabled="busy" @click="preview(version)">
-        <span><strong>{{ version.name }} · v{{ version.number }}</strong><small>{{ statusName(version.status) }} · {{ version.created_at ? new Date(version.created_at).toLocaleString() : '' }}</small></span><span>查看</span>
+        <span><strong>{{ version.name }} · v{{ version.number }}</strong><small>{{ resumeVersionStatus(version) }} · {{ version.created_at ? new Date(version.created_at).toLocaleString() : '' }}</small></span><span>查看</span>
       </button>
     </div>
   </section>
   <dialog ref="dialog" class="resume-history-dialog" aria-label="历史简历预览" @close="selected = null">
-    <template v-if="selected"><header><div><h2>{{ selected.name }}</h2><small>v{{ selected.number }} · {{ statusName(selected.status) }}</small></div><button class="secondary" @click="dialog?.close()">关闭</button></header><pre>{{ selected.text || '此版本尚未提取到正文。' }}</pre><footer><p class="muted">已有草稿会保留，保存修改将生成新版本。</p><button class="primary" :disabled="busy" @click="edit">编辑此版本</button></footer></template>
+    <template v-if="selected"><header><div><h2>{{ selected.name }}</h2><small>v{{ selected.number }} · {{ resumeVersionStatus(selected) }}</small></div><button class="secondary" @click="dialog?.close()">关闭</button></header><pre>{{ selected.text || '此版本尚未提取到正文。' }}</pre><footer><p class="muted">已有草稿会保留，保存修改将生成新版本。</p><button class="primary" :disabled="busy" @click="edit">编辑此版本</button></footer></template>
   </dialog>
 </template>
 

@@ -8,6 +8,7 @@ import warnings
 from pathlib import Path
 
 from fastapi import HTTPException
+from PIL import Image, ImageOps
 from .database import DATA_DIR
 
 MAX_PIXELS = 12_000_000
@@ -22,8 +23,11 @@ class OCRError(Exception):
 def model_dir():
     return Path(os.getenv('OCR_MODEL_DIR', str(DATA_DIR / 'ocr-models'))).resolve()
 
+def check_image_size(width, height):
+    if width * height > MAX_PIXELS:
+        raise OCRError('图片超过 1200 万像素，请缩小后上传')
+
 def image_data(raw, suffix=None):
-    from PIL import Image, ImageOps
     try:
         with warnings.catch_warnings():
             warnings.simplefilter('error', Image.DecompressionBombWarning)
@@ -31,8 +35,7 @@ def image_data(raw, suffix=None):
                 expected = {'.png': 'PNG', '.jpg': 'JPEG', '.jpeg': 'JPEG'}
                 if image.format not in {'PNG', 'JPEG'} or (suffix and image.format != expected[suffix]):
                     raise OCRError('图片内容与 PNG/JPEG 格式不一致')
-                if image.width * image.height > MAX_PIXELS:
-                    raise OCRError('图片超过 1200 万像素，请缩小后上传')
+                check_image_size(*image.size)
                 image.load()
                 return ImageOps.exif_transpose(image).convert('RGB')
     except OCRError:
@@ -60,9 +63,13 @@ def local_params():
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise OCRError('本地 OCR 模型未准备好，请在 backend 目录运行 python -m app.prepare_ocr 后重试；也可手动录入。') from exc
 
-def recognize(raw):
+def recognize(source: bytes | Image.Image):
     global _engine, _engine_dir
-    image = image_data(raw)
+    if isinstance(source, Image.Image):
+        check_image_size(*source.size)
+        image = source
+    else:
+        image = image_data(source)
     if not _lock.acquire(blocking=False):
         raise OCRError('OCR 正在处理其他文件，请稍后重试或手动录入。')
     try:

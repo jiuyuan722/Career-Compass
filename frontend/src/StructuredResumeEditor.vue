@@ -2,6 +2,8 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { ResumeDraft, ResumePersonal, ResumeSection, Version } from './api'
 import { clone, emptyContent, hasResumeContent, newEntry, sectionNames } from './resumeContent'
+import { matchBirthplace } from './birthplace'
+import BirthplaceSelect from './BirthplaceSelect.vue'
 import ResumeExpectations from './ResumeExpectations.vue'
 import ExtractionDetails from './ExtractionDetails.vue'
 import StyledSelect from './StyledSelect.vue'
@@ -12,7 +14,9 @@ const editorId = props.editorId
 const local = ref<ResumeDraft>({ ...clone(props.draft), content: clone(props.draft.content || emptyContent()) })
 const content = computed(() => local.value.content!)
 content.value.other = ''
+if (!matchBirthplace(content.value.personal.birthplace)) content.value.personal.birthplace = ''
 const title = computed(() => props.manual ? '填写简历内容' : '核对并补充简历')
+const parsedVersion = computed(() => props.version?.status !== 'confirmed' || props.version?.auto_saved ? props.version : undefined)
 const hasContent = computed(() => hasResumeContent(content.value))
 const editing = ref('')
 const before = ref<unknown>(null)
@@ -71,12 +75,13 @@ const fields = (key: ResumeSection) => {
       <section class="resume-section" aria-label="个人信息">
         <div class="section-heading"><h3>个人信息</h3></div>
         <div class="field-grid">
-          <label v-for="(label, key) in personalLabels" :key="key">{{ label }}
+          <template v-for="(label, key) in personalLabels" :key="key"><BirthplaceSelect v-if="key === 'birthplace'" v-model="content.personal.birthplace" @update:model-value="touch('personal.birthplace')" /><label v-else>{{ label }}
             <StyledSelect v-if="key === 'gender'" v-model="content.personal[key]" :label="label" :options="genderOptions" :disabled="busy" @change="touch('personal.' + key)" />
             <StyledSelect v-else-if="key === 'identity'" v-model="content.personal[key]" :label="label" :options="identityOptions" :disabled="busy" @change="touch('personal.' + key)" />
             <template v-else-if="key === 'birth_date'"><input v-model="birthMonth" type="month"><small v-if="content.personal.birth_date && !birthMonth">识别值：{{ content.personal.birth_date }}，请选择年月核对。</small></template>
             <input v-else v-model="content.personal[key]" maxlength="500" @input="touch('personal.' + key)">
-          </label>
+          </label></template>
+
         </div>
       </section>
       <section class="resume-section" aria-label="个人优势">
@@ -84,7 +89,7 @@ const fields = (key: ResumeSection) => {
         <template v-if="editing === 'advantages'"><label>个人优势<textarea v-model="content.advantages" rows="5" maxlength="10000" @input="touch('advantages')" /></label><div class="actions"><button class="secondary" @click="cancel">取消</button><button class="primary" @click="editing = ''">完成</button></div></template>
         <p v-else class="section-text">{{ content.advantages || '补充你的优势与能力。' }}</p>
       </section>
-      <ResumeExpectations :expectation-conflict-revision="expectationConflictRevision" :state="local.preferences" :parsed="version?.status === 'confirmed' ? undefined : version?.parsed_profile?.fields" :parsed-groups="version?.status === 'confirmed' ? undefined : local.suggestedExpectations" :busy="busy" :active="active" :defer-save="manual" @update:state="local.preferences = $event" @saved="emit('saved', $event)" @ready="expectationsReady = $event" />
+      <ResumeExpectations :expectation-conflict-revision="expectationConflictRevision" :state="local.preferences" :parsed="parsedVersion?.parsed_profile?.fields" :parsed-groups="parsedVersion ? local.suggestedExpectations : undefined" :busy="busy" :active="active" :defer-save="manual" @update:state="local.preferences = $event" @saved="emit('saved', $event)" @ready="expectationsReady = $event" />
       <section v-for="key in visibleSections" :key="key" class="resume-section" :aria-label="sectionNames[key]">
         <div class="section-heading"><h3>{{ sectionNames[key] }}</h3><button v-if="editing !== key" class="link" @click="edit(key, !content[key].length)">{{ content[key].length ? '编辑' : '添加' }}{{ sectionNames[key] }}</button></div>
         <template v-if="editing === key">

@@ -31,6 +31,74 @@ test('personal fields edit directly while section cancelling and confirmation pe
   await expect(submitted.getByRole('button', { name: '保存简历' })).toBeVisible()
 })
 
+test('birthplace preselects parsed levels, resets descendants and saves a partial path', async ({ page }) => {
+  await start(page, '姓名：李明\n出生地：河南郑州')
+  const province = page.getByRole('combobox', { name: '出生地省份' })
+  const city = page.getByRole('combobox', { name: '出生地市级' })
+  const county = page.getByRole('combobox', { name: '出生地区县' })
+  await expect(province).toHaveValue('410000')
+  await expect(city).toHaveValue('410100')
+  await expect(county).toHaveValue('')
+  await county.selectOption({ label: '金水区' })
+  await city.selectOption({ label: '洛阳市' })
+  await expect(county).toHaveValue('')
+  await expect(county.locator('option', { hasText: '金水区' })).toHaveCount(0)
+  await province.selectOption({ label: '广东省' })
+  await expect(city).toHaveValue('')
+  await expect(county).toBeDisabled()
+  await city.selectOption({ label: '东莞市' })
+  await expect(county).toBeDisabled()
+
+  await page.getByRole('button', { name: '保存简历' }).click()
+  await expect(resumeList(page)).toBeVisible()
+  const saved = (await (await page.request.get('/api/v1/resumes')).json())[0].versions[0]
+  expect(saved.content.personal.birthplace).toBe('广东省东莞市')
+  await page.reload()
+  await openResume(page, 'structured')
+  await expect(province).toHaveValue('440000')
+  await expect(city).toHaveValue('441900')
+})
+
+test('birthplace shows only empty dropdowns for an unmatched address', async ({ page }) => {
+  await start(page, '姓名：李明\n出生地：日本东京')
+  const birthplace = page.getByRole('group', { name: '出生地', exact: true })
+  await expect(birthplace.getByRole('combobox')).toHaveCount(3)
+  await expect(birthplace.getByRole('combobox', { name: '出生地省份' })).toHaveValue('')
+  await expect(birthplace.getByRole('combobox', { name: '出生地市级' })).toBeDisabled()
+  await expect(birthplace.getByRole('combobox', { name: '出生地区县' })).toBeDisabled()
+  await expect(birthplace.getByRole('button')).toHaveCount(0)
+  await expect(birthplace.getByRole('textbox')).toHaveCount(0)
+  await expect(birthplace).not.toContainText('日本东京')
+  await page.getByRole('button', { name: '保存简历' }).click()
+  await expect(resumeList(page)).toBeVisible()
+  const saved = (await (await page.request.get('/api/v1/resumes')).json())[0].versions[0]
+  expect(saved.content.personal.birthplace).toBe('')
+  expect(saved.source_text).toContain('日本东京')
+})
+
+test('birthplace allows selecting a municipality district when creating a resume on mobile', async ({ page }) => {
+  const response = await page.request.post('/api/v1/auth/register', { data: { username: `birthplace-${Date.now()}`, password: 'workflow-test-123' } })
+  expect(response.ok()).toBe(true)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await page.getByRole('button', { name: '立即填写' }).click()
+  const form = page.getByRole('region', { name: '填写简历内容' })
+  const province = form.getByRole('combobox', { name: '出生地省份' })
+  const city = form.getByRole('combobox', { name: '出生地市级' })
+  const county = form.getByRole('combobox', { name: '出生地区县' })
+  await expect(city).toBeDisabled()
+  await expect(county).toBeDisabled()
+  await province.selectOption({ label: '北京市' })
+  await expect(city).toHaveCount(0)
+  await county.selectOption({ label: '海淀区' })
+  await expect(county).toHaveValue('110108')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await form.getByRole('button', { name: '保存简历' }).click()
+  await expect(resumeList(page)).toBeVisible()
+  const saved = (await (await page.request.get('/api/v1/resumes')).json())[0].versions[0]
+  expect(saved.content.personal.birthplace).toBe('北京市海淀区')
+})
+
 test('completing expectations syncs every field before confirming the resume and applies all groups', async ({ page }) => {
   await start(page, '个人优势\n熟悉 Java 和 SQL', [
     { positions: ['Java工程师'], locations: ['北京'], categories: ['full_time'], min_salary: 10000 },
@@ -55,7 +123,8 @@ test('completing expectations syncs every field before confirming the resume and
   expect(saved).toHaveLength(2)
   expect(saved[0].filters).toMatchObject({ positions: ['Java工程师'], locations: ['郑州'], categories: ['full_time'], min_salary: 15000 })
   const versions = await (await page.request.get('/api/v1/resumes')).json()
-  expect(versions[0].versions[0].status).toBe('needs_confirmation')
+  expect(versions[0].versions).toHaveLength(1)
+  expect(versions[0].versions[0]).toMatchObject({ status: 'confirmed', auto_saved: true })
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '岗位推荐', exact: true }).click()
   await expect(page.locator('.expectation-chip')).toHaveCount(2)
 })
@@ -99,7 +168,7 @@ test('repeated experience and all custom modules save current content without de
   expect(saved.source_text).toContain('旧项目专属事实')
 })
 
-test('lost save responses can be retried without duplicate expectations or confirmed versions', async ({ page }) => {
+test('lost save responses can be retried without duplicate expectations or edit versions', async ({ page }) => {
   await start(page, '姓名：赵同学\n个人优势\n熟悉 Java\n求职意向\n期望岗位：Java工程师\n意向城市：郑州')
   const expectations = page.getByRole('region', { name: '期望职位', exact: true })
   await expectations.getByRole('button', { name: '编辑期望职位' }).click()
@@ -125,7 +194,10 @@ test('lost save responses can be retried without duplicate expectations or confi
   await page.getByRole('button', { name: '保存简历' }).click()
   await expect(resumeList(page)).toBeVisible()
   const versions = (await (await page.request.get('/api/v1/resumes')).json())[0].versions
-  expect(versions.filter((item: { status: string }) => item.status === 'confirmed')).toHaveLength(1)
+  expect(versions).toHaveLength(2)
+  const [edited, initial] = versions
+  expect(initial).toMatchObject({ number: 1, status: 'confirmed', auto_saved: true })
+  expect(edited).toMatchObject({ number: 2, status: 'confirmed', based_on: initial.id })
 })
 
 test('returning from recommendations refreshes clean shared expectations without changing resume history', async ({ page }) => {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { api, json, statusName } from './api'
+import { api, json, resumeVersionStatus } from './api'
 import type { Resume, ResumeDiagnosis } from './api'
 import StyledSelect from './StyledSelect.vue'
 
@@ -16,7 +16,7 @@ const modelFailed = ref(false)
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 let automaticRetries = 0
 const versions = computed(() => props.resumes.flatMap(resume => resume.versions.map(version => ({ ...version, resumeName: resume.name }))))
-const versionOptions = computed(() => versions.value.map(version => ({ value: version.id, label: `${version.resumeName} · v${version.number} · ${statusName(version.status)}` })))
+const versionOptions = computed(() => versions.value.map(version => ({ value: version.id, label: `${version.resumeName} · v${version.number} · ${resumeVersionStatus(version)}` })))
 const selectedVersion = computed(() => versions.value.find(version => version.id === selectedVersionId.value))
 const visibleIssues = computed(() => selectedReport.value?.issues.slice(0, expanded.value ? undefined : 5) || [])
 
@@ -77,6 +77,7 @@ onUnmounted(() => { if (retryTimer) clearTimeout(retryTimer) })
       <div class="diagnosis-controls">
         <label for="diagnosis-version">简历版本</label>
         <StyledSelect id="diagnosis-version" v-model="selectedVersionId" label="简历版本" :options="versionOptions" />
+
         <span v-if="selectedVersion?.parse_error" class="diagnosis-warning">解析提示：{{ selectedVersion.parse_error }}</span>
         <span v-if="selectedVersion && !selectedVersion.text?.trim()" class="diagnosis-warning">{{ selectedVersion.parse_error || '此版本没有可读内容，请先补充简历。' }}</span>
         <div class="diagnosis-actions">

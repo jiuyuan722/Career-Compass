@@ -6,6 +6,7 @@ import { clone, emptyContent, hasExpectationFilters, hasResumeContent } from './
 import JobExpectationWorkspace from './JobExpectationWorkspace.vue'
 import AiInterviewWorkspace from './AiInterviewWorkspace.vue'
 import ResumeOnboarding from './ResumeOnboarding.vue'
+import ResumeUploadWait from './ResumeUploadWait.vue'
 import ResumeDocument from './ResumeDocument.vue'
 import StructuredResumeEditor from './StructuredResumeEditor.vue'
 import ResumeVersionHistory from './ResumeVersionHistory.vue'
@@ -65,7 +66,8 @@ window.addEventListener('popstate', restoreLocation)
 onBeforeUnmount(() => window.removeEventListener('popstate', restoreLocation))
 const busy = ref(false)
 const initializing = ref(true)
-const busyText = ref('正在处理，请稍候…')
+const busyText = ref<string | null>(null)
+const showResumeUploadWait = ref(false)
 const error = ref('')
 const notice = ref('')
 const resumes = ref<Resume[]>([])
@@ -112,6 +114,8 @@ const manualEditor = computed(() => !!manualDraftId.value || !!editorResume.valu
 const completionRequests = new Map<string, { signature: string; id: string }>()
 const expectationConflictRevision = ref(0)
 const resumeScreen = ref<'home' | 'entry' | 'structured' | 'legacy'>('home')
+const resumeDeleteCandidate = ref('')
+watch([section, resumeScreen], () => { resumeDeleteCandidate.value = '' })
 function latestVersion(resume: Resume) {
   return resume.versions.filter(item => item.status !== 'parse_failed').reduce<Version | undefined>((latest, item) => !latest || item.number > latest.number ? item : latest, undefined)
 }
@@ -149,7 +153,7 @@ function updateResumeDraft(draft: ResumeDraft) {
 function updateStructuredDraft(draft: ResumeDraft, sourceId: string) {
   if (sourceId === editorId.value && section.value === 'resume' && resumeScreen.value === 'structured') updateResumeDraft(draft)
 }
-function backResume() { resumeScreen.value = 'home' }
+function backResume() { resumeDeleteCandidate.value = ''; resumeScreen.value = 'home' }
 function newResume() { resumeScreen.value = 'entry' }
 function navigate(destination: string, push = true) {
   authVisible.value = false; menuOpen.value = false
@@ -170,12 +174,31 @@ function openResume(id: string) {
     if (saved) void editHistoricalVersion(saved)
   }
 }
-function removeResume(id: string) {
+async function requestResumeDeletion(id: string) {
+  if (busy.value) return
+  resumeDeleteCandidate.value = id
+  await nextTick()
+  document.getElementById(`cancel-resume-delete-${id}`)?.focus()
+}
+async function cancelResumeDeletion() {
+  if (busy.value) return
+  const id = resumeDeleteCandidate.value
+  resumeDeleteCandidate.value = ''
+  await nextTick()
+  document.getElementById(`resume-delete-${id}`)?.focus()
+}
+function removeResume(id: string, source: 'list' | 'history' = 'list') {
   const item = resumes.value.find(resume => resume.id === id)
   const saved = item && latestVersion(item)
-  if (!saved || busy.value || !window.confirm(`删除「${saved.name}」及其所有版本、诊断记录、相关报告和面试记录？`)) return
+  if (!saved || busy.value) return
+  const confirmed = source === 'history'
+    ? window.confirm(`删除「${saved.name}」及其所有版本、诊断记录、相关报告和面试记录？`)
+    : resumeDeleteCandidate.value === id
+  if (!confirmed) return
   return run(async () => {
     await api(`/resumes/${id}`, json('DELETE'))
+    resumeDeleteCandidate.value = ''
+    resumes.value = resumes.value.filter(resume => resume.id !== id)
     await load()
     notice.value = '简历及关联记录已删除。'
   })
@@ -207,7 +230,7 @@ const mode = ref<'rules' | 'model'>('rules')
 const config = ref({ model_configured: false, model: '', shared_jobs_enabled: false, zzu_publication_enabled: false })
 const nav = computed(() => user.value?.is_admin ? [{ key: 'admin', label: '岗位审核' }] : [{ key: 'overview', label: '总览' }, { key: 'resume', label: '我的简历' }, { key: 'diagnosis', label: '简历诊断' }, { key: 'recommend', label: '岗位推荐' }, { key: 'interview', label: '模拟面试' }, { key: 'materials', label: '就业材料' }])
 
-async function run(task: () => Promise<void>, message = '正在处理，请稍候…', authentication = false) {
+async function run(task: () => Promise<void>, message: string | null = '正在处理，请稍候…', authentication = false) {
   if (busy.value || initializing.value) return
   if (!user.value && !authentication) { requestLogin(); return }
   busyText.value = message; busy.value = true; error.value = ''; notice.value = ''
@@ -215,6 +238,10 @@ async function run(task: () => Promise<void>, message = '正在处理，请稍�
 }
 function chooseVersion(id: string) {
   versionId.value = id
+}
+function syncSelectedVersion() {
+  const next = version.value || resumes.value.flatMap(item => item.versions).find(item => item.status === 'confirmed') || resumes.value[0]?.versions[0]
+  chooseVersion(next?.id || '')
 }
 function chooseEditor(id: string) {
   expectationConflictRevision.value = 0
@@ -245,8 +272,7 @@ async function load() {
     if (!knownVersions.has(id)) { resumeDrafts.delete(id); completionRequests.delete(id) }
   }
   if (editorRemoved) { chooseEditor(''); backResume() }
-  const next = currentVersion(r, versionId.value) || r.flatMap(x => x.versions).find(v => v.status === 'confirmed') || r[0]?.versions[0]
-  chooseVersion(next?.id || '')
+  syncSelectedVersion()
   if (!j.some(x => x.id === jobId.value)) jobId.value = j.find(x => x.status === 'confirmed')?.id || j[0]?.id || ''
   if (!match.value || !p.some(x => x.id === match.value?.id)) match.value = p[0] || null
   interview.value = i.find(x => x.id === interview.value?.id) || null
@@ -296,14 +322,22 @@ function uploadFile(file: File) {
     if (!file.size || file.size > 5 * 1024 * 1024) throw new Error('文件不能为空，且不得超过 5 MB。')
     const origin = resumeScreen.value
     const form = new FormData(); form.append('file', file); form.append('name', file.name.replace(/\.[^.]+$/, ''))
-    const result = await api<Resume>('/resumes', { method: 'POST', body: form })
-    await load()
-    if (section.value === 'resume' && resumeScreen.value === origin) {
-      chooseEditor(result.versions[0]?.id || '')
-      resumeScreen.value = 'structured'
+    const waitTimer = window.setTimeout(() => { showResumeUploadWait.value = true }, 300)
+    try {
+      const result = await api<Resume>('/resumes', { method: 'POST', body: form })
+      const initialVersion = result.versions[0]
+      resumes.value = [result, ...resumes.value]
+      syncSelectedVersion()
+      if (section.value === 'resume' && resumeScreen.value === origin) {
+        chooseEditor(initialVersion?.id || '')
+        resumeScreen.value = 'structured'
+      }
+      notice.value = initialVersion?.auto_saved ? '简历已自动保存，可继续核对和修改。' : '简历已解析，请核对内容并补充求职期望。'
+    } finally {
+      window.clearTimeout(waitTimer)
+      showResumeUploadWait.value = false
     }
-    notice.value = '简历已解析，请核对内容并补充求职期望。'
-  }, '正在上传并解析简历…')
+  }, null)
 }
 function manualResume() {
   chooseEditor('')
@@ -463,7 +497,7 @@ onMounted(async () => {
   </header>
   <div v-if="error" class="banner error" role="alert">{{ error }}<button aria-label="关闭错误" @click="error=''">×</button></div>
   <div v-if="notice" class="banner success" role="status">{{ notice }}<button aria-label="关闭提示" @click="notice=''">×</button></div>
-  <div v-if="busy" class="busy" role="status">{{ busyText }}</div>
+  <div v-if="busy && busyText" class="busy" role="status">{{ busyText }}</div>
   <main v-if="initializing" class="main"><p class="muted" role="status">正在加载工作台…</p></main>
   <main v-else-if="authVisible && !user" class="auth-shell">
     <div class="auth-intro"><button type="button" class="link" @click="backFromLogin">← 返回浏览</button><span class="pill">求职准备工作台</span><h1>从你的经历出发，<br>找到前进的方向。</h1><p>整理简历、核对岗位要求、查看证据匹配，<br>再通过模拟面试检验自己的表达。</p><ol><li>上传并确认简历</li><li>保存目标岗位</li><li>分析、修改与练习</li></ol></div>
@@ -485,24 +519,35 @@ onMounted(async () => {
     <main class="main">
       <div v-if="!user.is_admin" v-show="section === 'resume'">
         <div class="resume-workspace">
-          <section v-if="resumeScreen === 'home' && resumeRows.length" class="card resume-list" aria-label="简历列表">
+          <ResumeUploadWait v-if="showResumeUploadWait" />
+          <section v-else-if="resumeScreen === 'home' && resumeRows.length" class="card resume-list" aria-label="简历列表">
             <div class="resume-list-heading"><div><span class="section-kicker">简历管理</span><h1>让经历有迹可循。</h1><p>查看并整理你已保存的简历。</p></div><div class="resume-heading-actions"><label class="resume-switch">切换简历<StyledSelect label="切换简历" :model-value="displayedRow?.id || ''" :options="resumeRowOptions" :disabled="busy" @update:model-value="displayedResumeId = String($event)" /></label><button class="primary" type="button" :disabled="busy" @click="newResume">上传简历</button></div></div>
+
             <ul class="resume-list-items">
               <li v-for="item in displayedRow ? [displayedRow] : []" :key="item.id" class="resume-list-item">
                 <button class="resume-list-open" type="button" :aria-label="`打开 ${item.name}`" :disabled="busy" @click="openResume(item.id)">
                   <strong>{{ item.name }}</strong><time v-if="item.updatedAt" :datetime="item.updatedAt">{{ item.status === '已确认' ? '已保存' : item.status }} · v{{ rowVersion(item.id)?.number || 1 }} · {{ new Date(item.updatedAt).toLocaleDateString('zh-CN') }}</time>
                 </button>
                 <div class="resume-card-sections"><section v-for="part in rowSections(item.id)" :key="part.label" class="resume-card-section"><h2>{{ part.label }}</h2><article v-for="(entry, index) in part.entries" :key="index" class="resume-card-entry"><div><h3 v-if="entry.title">{{ entry.title }}</h3><time v-if="entry.dates">{{ entry.dates }}</time></div><p v-if="entry.description">{{ entry.description }}</p></article><p v-if="!part.entries.length" class="muted">尚未填写</p></section><section v-if="rowVersion(item.id)?.text && !rowVersion(item.id)?.content" class="resume-card-section"><h2>简历原文</h2><p>{{ rowVersion(item.id)?.text }}</p></section></div>
-                <div v-if="item.status === '已确认'" class="resume-list-actions">
+                <div v-if="item.status === '已确认' && resumeDeleteCandidate !== item.id" class="resume-list-actions">
                   <button class="secondary" type="button" :aria-label="`简历详情 ${item.name}`" :disabled="busy" @click="openResume(item.id)">简历详情</button>
-                  <button class="danger" type="button" :aria-label="`删除 ${item.name}`" :disabled="busy" @click="removeResume(item.id)">删除</button>
+                  <button :id="`resume-delete-${item.id}`" class="danger" type="button" :aria-label="`删除 ${item.name}`" :disabled="busy" @click="requestResumeDeletion(item.id)">删除</button>
+
                   <button class="secondary" type="button" :aria-label="`简历诊断 ${item.name}`" :disabled="busy" @click="openResumeDiagnosis(item.id)">简历诊断</button>
                 </div>
-                <span v-else class="pill">{{ item.status }}</span>
+                <span v-else-if="item.status !== '已确认'" class="pill">{{ item.status }}</span>
+                <div v-if="resumeDeleteCandidate === item.id" class="resume-delete-confirm" role="group" :aria-label="`删除 ${item.name}确认`" @keydown.esc.prevent="cancelResumeDeletion">
+                  <strong>确认删除这份简历？</strong>
+                  <p>将删除原文件、全部版本及关联的诊断、报告和面试记录，删除后无法恢复。</p>
+                  <div class="resume-list-actions">
+                    <button :id="`cancel-resume-delete-${item.id}`" class="secondary" type="button" :disabled="busy" @click="cancelResumeDeletion">取消</button>
+                    <button class="danger" type="button" :disabled="busy" @click="removeResume(item.id)">{{ busy ? '正在删除…' : '确认删除' }}</button>
+                  </div>
+                </div>
               </li>
             </ul>
           </section>
-          <ResumeOnboarding v-if="resumeScreen === 'entry' || (resumeScreen === 'home' && !resumeRows.length)" :busy="busy" :show-back="!!resumeRows.length" @upload="uploadFile" @manual="manualResume" @back="backResume" />
+          <ResumeOnboarding v-else-if="resumeScreen === 'entry' || (resumeScreen === 'home' && !resumeRows.length)" :busy="busy" :show-back="!!resumeRows.length" @upload="uploadFile" @manual="manualResume" @back="backResume" />
           <StructuredResumeEditor v-if="editorId && (manualEditor || editorResume?.filename)" v-show="resumeScreen === 'structured'" :key="editorId"
             :editor-id="editorId" :version="editorVersion" :manual="manualEditor" :back-label="resumeRows.length ? '返回列表' : '返回选择'"
             :expectation-conflict-revision="expectationConflictRevision" :active="section === 'resume' && resumeScreen === 'structured'" :busy="busy" :draft="resumeDraft"
@@ -557,7 +602,7 @@ onMounted(async () => {
       <ResumeDiagnosisWorkspace v-else-if="section === 'diagnosis'" :resumes="confirmedResumes" :initial-version-id="versionId" :model-configured="config.model_configured" />
       <template v-else-if="section === 'history'">
         <div class="heading"><div><h1>历史记录</h1><p>查看简历版本、匹配报告和面试记录。</p></div><button class="secondary" :disabled="busy" @click="run(load)">刷新记录</button></div>
-        <ResumeVersionHistory :resumes="resumes" :busy="busy" @edit="editHistoricalVersion" @remove="removeResume($event.id)" />
+        <ResumeVersionHistory :resumes="resumes" :busy="busy" @edit="editHistoricalVersion" @remove="removeResume($event.id, 'history')" />
         <div class="split"><div class="card"><h2>匹配报告</h2><p v-if="!reports.length" class="empty">暂无报告</p><button v-for="r in reports" :key="r.id" class="job" @click="viewReport(r)"><span><strong>{{ r.job_snapshot.title }} · {{ r.score }} 分</strong><small>{{ new Date(r.created_at).toLocaleString() }} · {{ r.engine === 'rules' ? '文本证据匹配' : 'AI 辅助分析' }}</small></span><span>查看 →</span></button></div><div class="card"><h2>面试练习</h2><p v-if="!interviews.length" class="empty">暂无面试</p><button v-for="i in interviews" :key="i.id" class="job" @click="interview=i; section='interview'; answer=''"><span><strong>{{ i.job_snapshot.title }}</strong><small>{{ i.turns.length }} 轮已保存 · {{ statusName(i.status) }}</small></span><span>继续 / 复盘 →</span></button></div></div>
         <div class="account-settings"><span class="muted">{{ user.username }} · 数据会保留至你主动删除。</span><button class="link danger-text" :disabled="busy" @click="removeAccount">删除账号及全部数据</button></div>
       </template>
@@ -583,4 +628,10 @@ onMounted(async () => {
 .resume-card-sections { display:grid; gap:28px; padding:28px 0 32px; }.resume-card-section h2 { margin:0 0 14px; font-size:18px; }.resume-card-section p { margin:0; color:var(--body); line-height:1.8; white-space:pre-wrap; overflow-wrap:anywhere; }.resume-card-section > .muted { color:var(--muted); }.resume-card-entry + .resume-card-entry { margin-top:18px; }.resume-card-entry > div { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:6px; }.resume-card-entry h3 { margin:0; font-size:15px; }.resume-card-entry time { font-size:12px; margin:0; }
 .resume-list-actions { display:flex; flex-wrap:wrap; gap:14px; }.resume-list-actions button:last-child { background:var(--mint); border-color:var(--ink); color:var(--ink); }
 @media(max-width:760px) { .resume-list-heading { flex-direction:column; align-items:stretch; padding-top:28px; }.resume-heading-actions { flex-wrap:wrap; }.resume-switch { flex:1; max-width:none; }.resume-switch .styled-select { width:100%; }.resume-list-item { padding:24px; }.resume-list-item strong { font-size:24px; }.resume-list-actions { gap:8px; }.resume-list-actions button { padding:9px 14px; } }
+
+.resume-delete-confirm { flex-basis: 100%; min-width: 0; padding: 16px; border: 1px solid #f1d4d7; border-radius: 10px; background: #fff6f6; }
+.resume-delete-confirm strong { color: #a82c36; }
+.resume-delete-confirm p { margin: 8px 0 16px; font-size: 13px; line-height: 1.7; }
+.resume-delete-confirm .resume-list-actions { justify-content: flex-end; }
+
 </style>

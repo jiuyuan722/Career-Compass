@@ -42,6 +42,7 @@ test('resume showcase switches complete cards and keeps edit and diagnosis actio
   await page.getByRole('navigation').getByRole('button', { name: '我的简历', exact: true }).click()
   page.on('dialog', dialog => dialog.accept())
   await list.getByRole('button', { name: `删除 ${versions[1].name}`, exact: true }).click()
+  await list.getByRole('group', { name: `删除 ${versions[1].name}确认`, exact: true }).getByRole('button', { name: '确认删除', exact: true }).click()
   await switcher.click()
   await expect(page.getByRole('option')).toHaveCount(1)
   await page.keyboard.press('Escape')

@@ -46,12 +46,10 @@ test('resume list diagnosis opens its own latest version and delete preserves th
   await page.getByRole('button', { name: '简历诊断 简历甲', exact: true }).click()
   await expect(page.getByRole('combobox', { name: '简历版本' })).toHaveAttribute('aria-valuetext', versions[0]!)
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的简历', exact: true }).click()
-  const dialog = page.waitForEvent('dialog')
-  const deletion = page.getByRole('button', { name: '删除 简历甲', exact: true }).click()
-  const confirmation = await dialog
-  expect(confirmation.message()).toContain('诊断记录')
-  await confirmation.accept()
-  await deletion
+  await page.getByRole('button', { name: '删除 简历甲', exact: true }).click()
+  const confirmation = page.getByRole('group', { name: '删除 简历甲确认', exact: true })
+  await expect(confirmation).toContainText('诊断')
+  await confirmation.getByRole('button', { name: '确认删除', exact: true }).click()
   await expect(page.getByRole('button', { name: '打开 简历甲', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '打开 简历乙', exact: true })).toBeVisible()
 })

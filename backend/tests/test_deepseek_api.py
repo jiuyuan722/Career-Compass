@@ -173,6 +173,7 @@ def test_upload_semantically_fills_grounded_sections_and_keeps_unassigned_text(c
     response = client.post('/api/v1/resumes', files={'file': ('unlabelled.txt', SOURCE.encode(), 'text/plain')})
     assert response.status_code == 201, response.text
     draft = response.json()['versions'][0]
+    assert draft['status'] == 'confirmed' and draft['auto_saved'] is True
     assert draft['ai_status']['status'] == 'partial'
     assert draft['content']['personal']['name'] == '张华'
     assert draft['content']['personal']['email'] == 'zhang@example.com'
@@ -343,6 +344,7 @@ def test_upload_keeps_source_when_deepseek_cannot_fill(client, deepseek, status,
     assert response.status_code == 201, response.text
     resume = response.json()
     draft = resume['versions'][0]
+    assert draft['status'] == 'confirmed' and draft['auto_saved'] is True
     assert draft['ai_status']['status'] == 'fallback' and draft['ai_status']['code'] == expected
     assert draft['content']['personal']['name'] == '李明'
     assert draft['source_text'] == '姓名：李明\n真实内容'

@@ -458,7 +458,7 @@ def create_app(database_url=None, storage_path=None):
         storage.put(filename, raw)
         record.payload = {**record.payload, 'file_key': filename, 'filename': (file.filename or '简历').replace('\\', '/').split('/')[-1]}
         try:
-            put(session, user, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': 1, 'status': 'parse_failed' if error else 'needs_confirmation', 'parse_error': error, 'extraction_pages': extracted['pages'], **structured}, record.id)
+            put(session, user, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': 1, 'status': 'confirmed', 'auto_saved': True, 'parse_error': None, 'extraction_pages': extracted['pages'], **structured}, record.id)
             session.commit()
         except Exception:
             storage.delete(filename)
