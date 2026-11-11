@@ -4,6 +4,7 @@ import type { ResumeDraft, ResumePersonal, ResumeSection, Version } from './api'
 import { clone, emptyContent, hasResumeContent, newEntry, sectionNames } from './resumeContent'
 import ResumeExpectations from './ResumeExpectations.vue'
 import ExtractionDetails from './ExtractionDetails.vue'
+import StyledSelect from './StyledSelect.vue'
 
 const props = defineProps<{ version?: Version; editorId: string; manual: boolean; backLabel: string; draft: ResumeDraft; busy: boolean; active: boolean; expectationConflictRevision?: number }>()
 const emit = defineEmits<{ 'update:draft': [draft: ResumeDraft, editorId: string]; complete: [editorId: string]; back: []; saved: [id: string] }>()
@@ -23,6 +24,12 @@ const canSavePreferences = computed(() => expectationsReady.value || (props.manu
 const personalLabels: Record<keyof ResumePersonal, string> = { name: '姓名', gender: '性别', birth_date: '出生年月', identity: '当前身份', phone: '电话', wechat: '微信号（选填）', email: '邮箱（选填）', birthplace: '出生地' }
 const standardSections: ResumeSection[] = ['work', 'projects', 'education']
 const customSections: ResumeSection[] = ['certificates', 'organizations', 'volunteering', 'skills']
+const genderOptions = [{ value: '', label: '未填写' }, { value: '男', label: '男' }, { value: '女', label: '女' }, { value: '不便透露', label: '不便透露' }]
+const identityOptions = computed(() => {
+  const standard = ['学生', '应届生', '在职', '其他']
+  const current = content.value.personal.identity
+  return [{ value: '', label: '未填写' }, ...standard.map(value => ({ value, label: value })), ...(current && !standard.includes(current) ? [{ value: current, label: current }] : [])]
+})
 const visibleSections = computed(() => [...standardSections, ...customSections.filter(key => content.value[key].length || editing.value === key)])
 watch(local, value => emit('update:draft', clone(value), editorId), { deep: true, immediate: true })
 function edit(key: 'advantages' | ResumeSection, add = false) {
@@ -65,8 +72,8 @@ const fields = (key: ResumeSection) => {
         <div class="section-heading"><h3>个人信息</h3></div>
         <div class="field-grid">
           <label v-for="(label, key) in personalLabels" :key="key">{{ label }}
-            <select v-if="key === 'gender'" v-model="content.personal[key]" @change="touch('personal.' + key)"><option value="">未填写</option><option>男</option><option>女</option><option>不便透露</option></select>
-            <select v-else-if="key === 'identity'" v-model="content.personal[key]" @change="touch('personal.' + key)"><option value="">未填写</option><option>学生</option><option>应届生</option><option>在职</option><option>其他</option><option v-if="content.personal[key] && !['学生','应届生','在职','其他'].includes(content.personal[key])">{{ content.personal[key] }}</option></select>
+            <StyledSelect v-if="key === 'gender'" v-model="content.personal[key]" :label="label" :options="genderOptions" :disabled="busy" @change="touch('personal.' + key)" />
+            <StyledSelect v-else-if="key === 'identity'" v-model="content.personal[key]" :label="label" :options="identityOptions" :disabled="busy" @change="touch('personal.' + key)" />
             <template v-else-if="key === 'birth_date'"><input v-model="birthMonth" type="month"><small v-if="content.personal.birth_date && !birthMonth">识别值：{{ content.personal.birth_date }}，请选择年月核对。</small></template>
             <input v-else v-model="content.personal[key]" maxlength="500" @input="touch('personal.' + key)">
           </label>

@@ -31,6 +31,7 @@ button { transition: background-color .15s, border-color .15s, color .15s, trans
 .danger { color: #a32331; }
 .pill { border-radius: 18px; }
 input:not([type=checkbox]),select,textarea { border-color: var(--line); border-radius: 12px; min-height: 44px; color: var(--ink); }
+.guest-select { min-height:44px; border-radius:9px; }
 input:focus,textarea:focus,select:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
 .card { border-color: var(--line); border-radius: 24px; box-shadow: none; }
 

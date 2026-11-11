@@ -10,12 +10,14 @@ test('all resume selectors show only current saved resumes from my resumes', asy
   ] }))
   await page.goto('/?section=diagnosis')
   const nav = page.getByRole('navigation', { name: '主导航' })
-  for (const [section, label] of [['简历诊断', '简历版本'], ['模拟面试', '简历版本'], ['岗位推荐', '排序依据']]) {
+  for (const [section, label] of [['简历诊断', '简历版本'], ['模拟面试', '简历版本'], ['岗位推荐', '选择已保存简历']]) {
     await nav.getByRole('button', { name: section, exact: true }).click()
     const select = page.getByRole('combobox', { name: label, exact: true })
-    await expect(select.locator('option[value="saved-current"]')).toHaveCount(1)
-    for (const id of ['saved-old', 'pending', 'failed']) await expect(select.locator(`option[value="${id}"]`)).toHaveCount(0)
-    await select.selectOption('saved-current')
-    await expect(select).toHaveValue('saved-current')
+    const optionLabel = section === '简历诊断' ? '已保存开发简历 · v2 · 已确认' : section === '模拟面试' ? 'v2 · 已保存开发简历' : '已保存开发简历'
+    await select.click()
+    await expect(page.getByRole('option', { name: optionLabel, exact: true })).toBeVisible()
+    for (const name of ['旧版本', '待确认', '失败']) await expect(page.getByRole('option').filter({ hasText: name })).toHaveCount(0)
+    await page.getByRole('option', { name: optionLabel, exact: true }).click()
+    await expect(select).toHaveAttribute('aria-valuetext', 'saved-current')
   }
 })

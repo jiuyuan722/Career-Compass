@@ -44,7 +44,7 @@ test('expectations and browse form two sections, saved filters combine with sear
   await page.getByRole('button', { name: '查找岗位', exact: true }).click()
   await expect(cards).toHaveCount(1)
   await cards.getByRole('button', { name: '添加为目标', exact: true }).click()
-  await expect(cards.getByRole('button', { name: '已添加', exact: true })).toBeVisible()
+  await expect(cards.getByRole('button', { name: '已添加到目标', exact: true })).toBeVisible()
   await cards.getByRole('button', { name: '查看目标', exact: true }).click()
   const details = page.getByRole('article', { name: '岗位详情' })
   await expect(details).toBeVisible()
@@ -120,6 +120,7 @@ test('each expectation card applies its own filters without leaving the page', a
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '岗位推荐', exact: true }).click()
   const firstCard = page.locator('.expectation-chip').filter({ hasText: 'Java 工程师' })
   const secondCard = page.locator('.expectation-chip').filter({ hasText: '产品经理' })
+  await firstCard.getByRole('button', { name: '应用求职期望：Java 工程师' }).click()
   await expect(page.locator('.job-catalog-card')).toContainText('郑州 Java 工程师')
   await secondCard.getByRole('button', { name: '应用求职期望：产品经理' }).click()
   await expect(secondCard).toHaveAttribute('aria-current', 'true')
@@ -219,7 +220,7 @@ test('expectation details show styled actions and bold titles, support multiple 
   const card = page.locator('.expectation-chip')
   const details = card.getByRole('button', { name: '详情', exact: true })
   await expect(details).toBeVisible()
-  await expect(details).toHaveCSS('border-top-style', 'solid')
+  await expect(details).toHaveCSS('cursor', 'pointer')
   await card.locator('strong').click()
   await expect(page.getByRole('form', { name: '求职期望筛选' })).toHaveCount(0)
   await card.locator('.expectation-summary').click()
@@ -334,7 +335,7 @@ test('newer searches win and typing during a request remains unapplied', async (
   await input.fill('原关键词'); await search.click(); await typingSeen
   await input.fill('尚未提交的新关键词'); releaseTyping()
   await expect(page.locator('.job-catalog-card')).toContainText('原关键词')
-  await expect(page.getByText('关键词或排序依据已变更，请重新查找岗位。')).toBeVisible()
+  await expect(page.getByText('条件已变更，请重新查找或匹配。')).toBeVisible()
 })
 
 test('large filter catalog stays responsive and keyboard accessible on desktop and mobile', async ({ page }, testInfo) => {

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { chooseFilter, openResume, resumeList } from './helpers'
+import { chooseFilter, openResume, resumeList, selectStyled } from './helpers'
 import { resolve } from 'node:path'
 
 test('plain save commits current sections and expectations and returns to the list', async ({ page }) => {
@@ -52,7 +52,7 @@ test('analysis selection cannot retarget an edited resume and unsaved drafts do 
   const nav = page.getByRole('navigation', { name: '主导航' })
   await nav.getByRole('button', { name: '总览', exact: true }).click()
   await nav.getByRole('button', { name: '简历诊断', exact: true }).click()
-  await page.getByRole('combobox', { name: '简历版本', exact: true }).selectOption(otherVersion.id)
+  await selectStyled(page, '简历版本', `${otherVersion.name} · v${otherVersion.number} · 已确认`)
   await nav.getByRole('button', { name: '我的简历', exact: true }).click()
   await openResume(page, 'editable')
   await expect(advantages.getByLabel('个人优势', { exact: true })).toHaveValue('仍在编辑的真实经历')

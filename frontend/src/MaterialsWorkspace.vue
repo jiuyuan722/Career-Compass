@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api, json, statusName } from './api'
+import StyledSelect from './StyledSelect.vue'
 
 type OCRPage = { page: number; method: string; lines: { text: string; confidence: number }[] }
 type Material = { id: string; name: string; filename: string; category: string; text: string; status: string; parse_error: string | null; revision: number; fields: { label: string; value: string; source: string }[]; extraction_pages: OCRPage[] }
@@ -12,6 +13,7 @@ const busy = ref(false)
 const error = ref('')
 const notice = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
+const categoryOptions = [{ value: 'certificate', label: '证书' }, { value: 'agreement', label: '协议' }, { value: 'other', label: '其他' }]
 function select(item: Material) { selected.value = item; draft.value = { name: item.name, text: item.text, category: item.category } }
 async function run(action: () => Promise<void>) {
   busy.value = true; error.value = ''; notice.value = ''
@@ -64,7 +66,7 @@ onMounted(() => run(load))
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="busy" role="status">正在处理，请稍候…</p>
     <div class="card material-upload">
-      <label>上传材料类型<select v-model="category" :disabled="busy"><option value="certificate">证书</option><option value="agreement">协议</option><option value="other">其他</option></select></label>
+      <label>上传材料类型<StyledSelect v-model="category" label="上传材料类型" :options="categoryOptions" :disabled="busy" /></label>
       <button class="primary" :disabled="busy" @click="fileInput?.click()">上传材料</button>
       <input ref="fileInput" class="material-file" type="file" accept=".pdf,.png,.jpg,.jpeg" aria-label="选择就业材料文件" :disabled="busy" @change="upload">
       <small>PDF、PNG、JPEG，最大 5 MB；每份最多 10 个扫描页面。</small>
@@ -79,7 +81,7 @@ onMounted(() => run(load))
         <p v-if="selected.parse_error" class="error-text">{{ selected.parse_error }}</p>
         <form @submit.prevent="save">
           <label>材料名称<input v-model="draft.name" required maxlength="120" :disabled="busy"></label>
-          <label>材料类型<select v-model="draft.category" :disabled="busy"><option value="certificate">证书</option><option value="agreement">协议</option><option value="other">其他</option></select></label>
+          <label>材料类型<StyledSelect v-model="draft.category" label="材料类型" :options="categoryOptions" :disabled="busy" /></label>
           <label>材料文字<textarea v-model="draft.text" required maxlength="40000" rows="14" :disabled="busy" placeholder="请核对识别结果；未识别的内容可手动补充。" /></label>
           <div class="actions"><button class="primary" :disabled="busy || !draft.text.trim() || !draft.name.trim()">确认并保存材料</button><a class="secondary" :href="`/api/v1/materials/${selected.id}/file`" target="_blank" rel="noopener">查看原文件</a><button v-if="selected.status !== 'confirmed'" type="button" class="secondary" :disabled="busy" @click="retry">重新识别</button><button type="button" class="danger" :disabled="busy" @click="remove">删除材料</button></div>
         </form>

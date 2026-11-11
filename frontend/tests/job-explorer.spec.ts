@@ -1,0 +1,106 @@
+import { test, expect } from '@playwright/test'
+import { selectStyled } from './helpers'
+
+test('search, expectations and explicit resume matching compose without automatic matching', async ({ page }) => {
+  await page.request.post('/api/v1/auth/register', { data: { username: `explorer-${Date.now()}`, password: 'workflow-test-123' } })
+  await page.request.post('/api/v1/jobs', { data: { title: '已保存目标岗位', company: '目标企业', location: '北京', description: '目标岗位工作内容。', confirmed: true } })
+  const filters = { locations: ['郑州'], positions: ['Java'], categories: [], industries: [], majors: [], job_functions: [], education: '', min_salary: 0, published_days: 0 }
+  await page.request.post('/api/v1/job-expectations', { data: { filters } })
+  const version = { id: 'explorer-resume', resume_id: 'explorer', name: 'Java 开发简历', number: 1, status: 'confirmed', text: 'Java、MySQL；校园服务平台开发', parse_error: null }
+  await page.route('**/api/v1/resumes', route => route.fulfill({ json: [{ id: 'explorer', name: version.name, versions: [version] }] }))
+  const job = { id: 'explorer-job', title: 'Java 开发工程师', company: '测试企业', location: '郑州', salary: '8–12k', education: '本科', category: 'full_time', description: '岗位职责：1、参与 Java 业务系统开发；2、编写 SQL 并维护 MySQL 数据库。任职要求：1、具备 Java 基础；2、熟悉 MySQL。', published_at: '2026-11-10', description_quality: 'plain', source_url: 'https://example.com/jobs/explorer' }
+  const searches: URLSearchParams[] = []
+  const matching: Record<string, unknown>[] = []
+  await page.route('**/api/v1/shared-jobs', route => route.fulfill({ json: Array.from({ length: 4 }, (_, index) => ({ ...job, id: `${job.id}-${index}`, title: index ? `岗位 ${index + 1}` : job.title })) }))
+  await page.route('**/api/v1/shared-jobs?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    searches.push(params)
+    return route.fulfill({ json: params.get('keyword') === '空结果' ? [] : [job] })
+  })
+  await page.route('**/api/v1/recommendations', route => {
+    const criteria = route.request().postDataJSON()
+    matching.push(criteria)
+    return route.fulfill({ json: { id: 'match-demo', criteria, engine: 'rules', note: '', jobs: [{ job, priority_score: 80, priority: '优先关注', coverage: 0.8, items: [{ requirement: 'Java', status: 'supported', resume_evidence: '校园服务平台使用 Java 和 MySQL', explanation: '', job_evidence: 'Java' }] }] } })
+  })
+  await page.goto('/?section=recommend')
+  const workspace = page.locator('.job-workspace')
+  const cards = workspace.locator('.job-catalog-card')
+  await expect(cards).toHaveCount(4)
+  await page.screenshot({ path: 'test-results/job-explorer-card-grid.png', fullPage: true })
+  for (const width of [1280, 1920]) {
+    await page.setViewportSize({ width, height: 900 })
+    const boxes = await cards.evaluateAll(elements => elements.map(element => {
+      const box = element.getBoundingClientRect()
+      return { x: box.x, y: box.y, width: box.width }
+    }))
+    expect(new Set(boxes.map(box => box.y)).size).toBe(2)
+    expect(new Set(boxes.map(box => box.x)).size).toBe(3)
+    expect(boxes[0]!.width).toBeGreaterThan(200)
+  }
+  await page.screenshot({ path: 'test-results/job-explorer-three-columns.png', fullPage: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  const mobileRows = await cards.evaluateAll(elements => elements.map(element => element.getBoundingClientRect().y))
+  expect(new Set(mobileRows).size).toBe(4)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(workspace.locator('.expectation-chip')).toHaveCount(1)
+  await expect(workspace.locator('.expectation-chip[aria-current=true]')).toHaveCount(0)
+  await expect(workspace.locator('.match-evidence')).toHaveCount(0)
+  expect(matching).toHaveLength(0)
+  const layout = await workspace.evaluate(element => ({
+    tools: element.querySelector('.explorer-tools')!.getBoundingClientRect().bottom,
+    search: element.querySelector('.explorer-search')!.getBoundingClientRect().toJSON(),
+    browse: element.querySelector('.job-browser')!.getBoundingClientRect().top,
+  }))
+  expect(layout.search.top).toBeGreaterThan(layout.tools)
+  expect(layout.browse).toBeGreaterThan(layout.search.bottom)
+  await page.getByRole('searchbox', { name: '搜索岗位', exact: true }).fill('Java')
+  await page.getByRole('button', { name: '查找岗位', exact: true }).click()
+  await expect.poll(() => searches.at(-1)?.get('keyword')).toBe('Java')
+  expect(searches.at(-1)?.has('expectation_id')).toBe(false)
+  await page.getByRole('button', { name: '应用求职期望：Java' }).click()
+  await expect.poll(() => searches.at(-1)?.get('expectation_id')).toBeTruthy()
+  const expectationId = searches.at(-1)!.get('expectation_id')
+  expect(searches.at(-1)?.get('keyword')).toBe('Java')
+  await selectStyled(page, '选择已保存简历', version.name)
+  expect(matching).toHaveLength(0)
+  await page.getByRole('button', { name: '开始匹配', exact: true }).click()
+  await expect(cards.locator('.match-evidence')).toContainText('校园服务平台使用 Java 和 MySQL')
+  expect(matching.at(-1)).toMatchObject({ keyword: 'Java', expectation_id: expectationId, resume_version_id: version.id })
+  await page.getByRole('button', { name: '取消匹配', exact: true }).click()
+  await expect(cards.locator('.match-evidence')).toHaveCount(0)
+  await page.getByRole('button', { name: '清除期望筛选', exact: true }).click()
+  await expect.poll(() => searches.at(-1)?.has('expectation_id')).toBe(false)
+  expect(searches.at(-1)?.get('keyword')).toBe('Java')
+  await page.getByRole('button', { name: '清空关键词', exact: true }).click()
+  await expect(page.getByRole('searchbox', { name: '搜索岗位', exact: true })).toHaveValue('')
+  await expect(cards.locator('.company-symbol,.company-logo')).toHaveCount(0)
+  await expect(workspace).not.toContainText('不代表录用概率')
+  await expect(workspace).not.toContainText('来源样式演示')
+  await expect(cards.locator('.job-salary')).toContainText('8–12k')
+  await expect(cards.locator('.job-heading,.job-excerpt')).toHaveCount(0)
+  await expect(cards.first().getByLabel('工作内容概括')).toContainText('参与 Java 业务系统开发')
+  await expect(cards.first().getByLabel('工作内容概括')).not.toContainText('具备 Java 基础')
+  await expect(cards.locator('.target-actions').getByRole('button', { name: '查看详细信息', exact: true })).toBeVisible()
+  await expect(cards.locator('.target-actions').getByRole('button', { name: '添加为目标', exact: true })).toBeVisible()
+  await cards.getByRole('button', { name: '查看详细信息', exact: true }).click()
+  const details = page.getByRole('article', { name: '岗位详情' })
+  await expect(details).toContainText('参与 Java 业务系统开发')
+  await expect(details).toContainText('具备 Java 基础')
+  await expect(details.getByLabel('工作内容概括')).toHaveCount(0)
+  await page.getByRole('article', { name: '岗位详情' }).getByRole('button', { name: '返回', exact: true }).click()
+  await expect(cards).toHaveCount(1)
+  await workspace.getByRole('button', { name: '目标岗位', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '目标岗位（1）', exact: true })).toBeVisible()
+  await expect(cards).toContainText('已保存目标岗位')
+  await expect(cards.getByRole('button', { name: '已添加到目标', exact: true })).toBeDisabled()
+  await workspace.getByRole('button', { name: '浏览岗位', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '浏览岗位（1）', exact: true })).toBeVisible()
+  await page.screenshot({ path: 'test-results/job-explorer-desktop.png', fullPage: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({ path: 'test-results/job-explorer-mobile.png', fullPage: true })
+  await page.getByRole('searchbox', { name: '搜索岗位', exact: true }).fill('空结果')
+  await page.getByRole('searchbox', { name: '搜索岗位', exact: true }).press('Enter')
+  await expect(page.getByRole('heading', { name: '没有符合条件的岗位', exact: true })).toBeVisible()
+})

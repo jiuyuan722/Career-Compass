@@ -44,3 +44,13 @@ export function formatJobDescription(description: string): DescriptionBlock[] {
     return { heading: section.heading, text: items.length ? '' : section.text, items }
   })
 }
+
+export function summarizeJobWork(description: string, limit = 3): string[] {
+  const blocks = formatJobDescription(description)
+  const duties = blocks.filter(block => /岗位职责|工作职责|工作内容|职位描述|职位职责/.test(block.heading))
+  const source = duties.length ? duties : blocks.slice(0, 1)
+  return source.flatMap(block => block.items.length ? block.items : block.text ? [block.text] : [])
+    .map(item => item.trim())
+    .filter(Boolean)
+    .slice(0, limit)
+}

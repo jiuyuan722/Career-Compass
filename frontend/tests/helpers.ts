@@ -2,11 +2,15 @@ import type { Page } from '@playwright/test'
 
 export const resumeList = (page: Page) => page.getByRole('region', { name: '简历列表', exact: true })
 
+export async function selectStyled(page: Page, label: string, value: string) {
+  await page.getByRole('combobox', { name: label, exact: true }).click()
+  await page.getByRole('option', { name: value, exact: true }).click()
+}
+
 export async function openResume(page: Page, name: string) {
-  const switcher = resumeList(page).getByRole('combobox', { name: '切换简历' })
-  const option = switcher.locator('option').filter({ hasText: name }).first()
-  const value = await option.getAttribute('value')
-  if (value) await switcher.selectOption(value)
+  await page.getByRole('combobox', { name: '切换简历', exact: true }).click()
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  await page.getByRole('option', { name: new RegExp(`^${escapedName}(?: · (?:待确认|未保存))?$`) }).click()
   await resumeList(page).getByRole('button', { name: `打开 ${name}`, exact: true }).click()
 }
 

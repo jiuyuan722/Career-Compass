@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { selectStyled } from './helpers'
 
 test('resume diagnosis history survives reload and follows resume deletion', async ({ page }) => {
   const username = `diagnosis-${Date.now()}`
@@ -12,7 +13,7 @@ test('resume diagnosis history survives reload and follows resume deletion', asy
   await page.goto('/')
   const nav = page.getByRole('navigation', { name: '主导航' })
   await nav.getByRole('button', { name: '简历诊断', exact: true }).click()
-  await expect(page.getByRole('combobox', { name: '简历版本' })).toHaveValue(saved.id)
+  await expect(page.getByRole('combobox', { name: '简历版本' })).toHaveAttribute('aria-valuetext', saved.id)
   await page.getByRole('button', { name: '基础检查' }).click()
   await expect(page.getByText('项待处理')).toBeVisible()
   await page.getByText('查看诊断时的简历快照').click()
@@ -41,9 +42,9 @@ test('resume list diagnosis opens its own latest version and delete preserves th
     versions.push(confirmed.id)
   }
   await page.goto('/')
-  await page.getByRole('combobox', { name: '切换简历' }).selectOption({ label: '简历甲' })
+  await selectStyled(page, '切换简历', '简历甲')
   await page.getByRole('button', { name: '简历诊断 简历甲', exact: true }).click()
-  await expect(page.getByRole('combobox', { name: '简历版本' })).toHaveValue(versions[0]!)
+  await expect(page.getByRole('combobox', { name: '简历版本' })).toHaveAttribute('aria-valuetext', versions[0]!)
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的简历', exact: true }).click()
   const dialog = page.waitForEvent('dialog')
   const deletion = page.getByRole('button', { name: '删除 简历甲', exact: true }).click()

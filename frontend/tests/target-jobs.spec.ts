@@ -89,7 +89,7 @@ test('add target opens the union of current expectations and retries loading fai
   const nav = page.getByRole('navigation', { name: '主导航' })
   await nav.getByRole('button', { name: '岗位推荐', exact: true }).click()
   await expect(page.locator('.expectation-chip')).toHaveCount(2)
-  await expect(page.locator('.expectation-chip[aria-current=true]')).toHaveCount(2)
+  await expect(page.locator('.expectation-chip[aria-current=true]')).toHaveCount(0)
   await page.getByRole('searchbox', { name: '搜索岗位', exact: true }).fill('之前未应用的关键词')
   await nav.getByRole('button', { name: '目标岗位', exact: true }).click()
   const request = page.waitForRequest(request => request.url().includes('/api/v1/shared-jobs?') && new URL(request.url()).searchParams.getAll('expectation_ids').includes(first.id))

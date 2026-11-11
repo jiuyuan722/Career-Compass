@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from './api'
+import StyledSelect from './StyledSelect.vue'
 
 export type InterviewDevices = { microphoneId: string; cameraId: string; speakerId: string; cameraStream: MediaStream | null; textOnly: boolean }
 const emit = defineEmits<{ ready: [devices: InterviewDevices]; back: [] }>()
@@ -14,6 +15,9 @@ const speakerId = ref('')
 const cameras = ref<MediaDeviceInfo[]>([])
 const microphones = ref<MediaDeviceInfo[]>([])
 const speakers = ref<MediaDeviceInfo[]>([])
+const cameraOptions = computed(() => cameras.value.map((item, index) => ({ value: item.deviceId, label: item.label || `摄像头 ${index + 1}` })).concat(cameras.value.length ? [] : [{ value: '', label: '未检测到摄像头（可继续）' }]))
+const microphoneOptions = computed(() => microphones.value.map((item, index) => ({ value: item.deviceId, label: item.label || `麦克风 ${index + 1}` })).concat(microphones.value.length ? [] : [{ value: '', label: '未检测到麦克风' }]))
+const speakerOptions = computed(() => speakers.value.map((item, index) => ({ value: item.deviceId, label: item.label || `扬声器 ${index + 1}` })).concat(canChooseSpeaker ? [] : [{ value: '', label: '使用系统默认扬声器（浏览器不支持选择）' }]))
 const checking = ref(false)
 const networkOk = ref(false)
 const speechConfigured = ref(false)
@@ -221,9 +225,9 @@ onBeforeUnmount(() => {
           <span v-else>{{ cameraEnabled ? '摄像头未开启' : '摄像头已关闭' }}</span>
         </div>
         <label class="toggle-row"><input v-model="cameraEnabled" type="checkbox">开启摄像头本地预览</label>
-        <label>摄像头<select v-model="cameraId" :disabled="!cameraEnabled || !cameras.length" @change="useCamera"><option v-for="(item, index) in cameras" :key="item.deviceId" :value="item.deviceId">{{ item.label || `摄像头 ${index + 1}` }}</option><option v-if="!cameras.length" value="">未检测到摄像头（可继续）</option></select></label>
-        <label>麦克风<select v-model="microphoneId" :disabled="!microphones.length" @change="refreshDevices"><option v-for="(item, index) in microphones" :key="item.deviceId" :value="item.deviceId">{{ item.label || `麦克风 ${index + 1}` }}</option><option v-if="!microphones.length" value="">未检测到麦克风</option></select></label>
-        <label>扬声器<select v-model="speakerId" :disabled="!speakers.length || !canChooseSpeaker"><option v-for="(item, index) in speakers" :key="item.deviceId" :value="item.deviceId">{{ item.label || `扬声器 ${index + 1}` }}</option><option v-if="!canChooseSpeaker" value="">使用系统默认扬声器（浏览器不支持选择）</option></select></label>
+        <label>摄像头<StyledSelect v-model="cameraId" label="摄像头" :options="cameraOptions" :disabled="!cameraEnabled || !cameras.length" @change="useCamera" /></label>
+        <label>麦克风<StyledSelect v-model="microphoneId" label="麦克风" :options="microphoneOptions" :disabled="!microphones.length" @change="refreshDevices" /></label>
+        <label>扬声器<StyledSelect v-model="speakerId" label="扬声器" :options="speakerOptions" :disabled="!speakers.length || !canChooseSpeaker" /></label>
       </div>
       <div class="checklist">
         <p class="check-line"><span>网络与语音服务</span><strong :class="networkOk && speechConfigured ? 'ok' : ''">{{ networkOk && speechConfigured ? '可用' : '待检查' }}</strong></p>

@@ -6,6 +6,7 @@ test('overview guides the student to resume, job search and interview entry poin
   })).ok()).toBe(true)
   await page.goto('/')
   const nav = page.getByRole('navigation', { name: '主导航' })
+  await expect(nav.getByRole('button')).toHaveText(['总览', '我的简历', '简历诊断', '岗位推荐', '目标岗位', '模拟面试', '就业材料'])
   await nav.getByRole('button', { name: '总览', exact: true }).click()
 
   const workflow = page.getByRole('region', { name: '求职准备', exact: true })

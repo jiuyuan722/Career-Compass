@@ -5,6 +5,7 @@ import type { Interview, Job, Resume } from './api'
 import InterviewDeviceCheck, { type InterviewDevices } from './InterviewDeviceCheck.vue'
 import VoiceInterviewPanel from './VoiceInterviewPanel.vue'
 import InterviewReview from './InterviewReview.vue'
+import StyledSelect from './StyledSelect.vue'
 
 const props = defineProps<{
   session: Interview | null
@@ -44,6 +45,12 @@ const interviewerAnnouncement = ref('')
 const voiceAutoConnect = ref(false)
 const selectedVersion = computed(() => currentVersion(props.resumes, props.versionId))
 const selectedJob = computed(() => props.jobs.find(job => job.id === props.jobId))
+const resumeOptions = computed(() => [
+  { value: '', label: '请选择' },
+  ...props.resumes.flatMap(resume => resume.versions.map(version => ({ value: version.id, label: `v${version.number} · ${version.name}`, group: resume.name }))),
+])
+const jobOptions = computed(() => [{ value: '', label: '请选择' }, ...props.jobs.map(job => ({ value: job.id, label: `${job.title} · ${job.company}` }))])
+const durationOptions = [15, 20, 30, 45].map(value => ({ value, label: `${value} 分钟` }))
 const ready = computed(() => selectedVersion.value?.status === 'confirmed' && !!selectedVersion.value.text?.trim() && !!selectedJob.value?.description?.trim())
 const historySessions = computed(() => props.interviews || [])
 const targetLabel = computed(() => `${targetMinutes.value} 分钟（仅用于安排提问节奏）`)
@@ -227,15 +234,9 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); stopCameraDrag(); relea
       <span class="section-kicker">设置本场练习</span>
       <h2>面试准备</h2>
       <div class="setup-fields">
-        <label>简历版本<select :value="versionId" @change="emit('chooseVersion', ($event.target as HTMLSelectElement).value)">
-          <option value="">请选择</option><optgroup v-for="resume in resumes" :key="resume.id" :label="resume.name">
-            <option v-for="version in resume.versions" :key="version.id" :value="version.id">v{{ version.number }} · {{ version.name }}</option>
-          </optgroup>
-        </select></label>
-        <label>目标岗位<select :value="jobId" @change="emit('chooseJob', ($event.target as HTMLSelectElement).value)">
-          <option value="">请选择</option><option v-for="job in jobs" :key="job.id" :value="job.id">{{ job.title }} · {{ job.company }}</option>
-        </select></label>
-        <label>预计练习时长<select v-model.number="targetMinutes"><option :value="15">15 分钟</option><option :value="20">20 分钟</option><option :value="30">30 分钟</option><option :value="45">45 分钟</option></select></label>
+        <label>简历版本<StyledSelect label="简历版本" :model-value="versionId" :options="resumeOptions" @update:model-value="emit('chooseVersion', String($event))" /></label>
+        <label>目标岗位<StyledSelect label="目标岗位" :model-value="jobId" :options="jobOptions" @update:model-value="emit('chooseJob', String($event))" /></label>
+        <label>预计练习时长<StyledSelect v-model="targetMinutes" label="预计练习时长" :options="durationOptions" /></label>
       </div>
       <div v-if="!ready" class="setup-guidance">
         <p v-if="!selectedVersion">请选择简历版本。</p>

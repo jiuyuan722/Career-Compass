@@ -45,8 +45,10 @@ test('completing expectations syncs every field before confirming the resume and
   await page.getByRole('option', { name: '郑州', exact: true }).click()
   await page.keyboard.press('Escape')
   await first.getByRole('combobox', { name: '最低月薪', exact: true }).click()
-  await page.getByRole('searchbox', { name: '搜索最低月薪', exact: true }).fill('15000')
-  await page.getByRole('option', { name: '15,000 元/月', exact: true }).click()
+  await page.getByRole('searchbox', { name: '搜索最低月薪', exact: true }).fill('15,000')
+  await expect(page.locator('.virtual-option')).toHaveCount(1)
+  await expect(page.getByRole('option', { name: '15,000 元/月', exact: true })).toBeVisible()
+  await page.getByRole('searchbox', { name: '搜索最低月薪', exact: true }).press('Enter')
   await section.getByRole('button', { name: '完成', exact: true }).click()
   await expect(section.getByRole('status')).toContainText('已同步到岗位推荐')
   const saved = await (await page.request.get('/api/v1/job-expectations')).json()
@@ -55,7 +57,7 @@ test('completing expectations syncs every field before confirming the resume and
   const versions = await (await page.request.get('/api/v1/resumes')).json()
   expect(versions[0].versions[0].status).toBe('needs_confirmation')
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '岗位推荐', exact: true }).click()
-  await expect(page.locator('.expectation-chip[aria-current="true"]')).toHaveCount(2)
+  await expect(page.locator('.expectation-chip')).toHaveCount(2)
 })
 
 test('repeated experience and all custom modules save current content without deleted source facts', async ({ page }) => {
@@ -156,5 +158,5 @@ test('saving a separate upload applies the union after saving a manual resume', 
   await page.getByRole('button', { name: '保存简历' }).click()
   await expect(resumeList(page)).toBeVisible()
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '岗位推荐', exact: true }).click()
-  await expect(page.locator('.expectation-chip[aria-current="true"]')).toHaveCount(2)
+  await expect(page.locator('.expectation-chip')).toHaveCount(2)
 })
