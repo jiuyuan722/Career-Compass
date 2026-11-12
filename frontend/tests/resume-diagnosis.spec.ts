@@ -1,6 +1,61 @@
 import { test, expect } from '@playwright/test'
 import { selectStyled } from './helpers'
 
+test('diagnosis links original evidence and suggestions on desktop and mobile', async ({ page }) => {
+  await page.request.post('/api/v1/auth/register', { data: { username: `annotation-${Date.now()}`, password: 'workflow-test-123' } })
+  const created = await (await page.request.post('/api/v1/resumes/structured', { data: { request_id: crypto.randomUUID(), resume: {
+    name: '开发简历', content: {
+      personal: { name: '林予安', email: 'lin@example.com' }, advantages: '学习能力强，善于团队协作。',
+      education: [{ organization: '郑州大学', major: '计算机科学', degree: '本科' }],
+      projects: [{ title: '校园交易平台', role: '后端开发', description: '参与后端开发，负责用户模块。通过 Redis 优化系统性能，大幅提高了接口响应速度。' }],
+      work: [{ organization: '软件科技', role: '开发实习生', description: '协助团队修复缺陷。' }],
+    },
+  } } })).json()
+  const saved = created.version
+  const issues = [
+    { priority: '优先处理', category: '个人贡献', location: '项目经历', quote: '参与后端开发，负责用户模块。', reason: '个人工作范围不够具体。', suggestion: '补充一个真实难点和你的处理方式。', fact_to_confirm: '核实独立完成的功能。' },
+    { priority: '建议优化', category: '结果依据', location: '项目经历', quote: '大幅提高了接口响应速度。', reason: '缺少验证依据。', suggestion: '补充真实测量条件，不要虚构数据。', fact_to_confirm: '' },
+    { priority: '可选改进', category: '完整性', location: '其他信息', quote: '无法匹配的引用', reason: '信息待核对。', suggestion: '核对后再修改。', fact_to_confirm: '' },
+  ]
+  const report = { id: 'annotation-report', created_at: new Date().toISOString(), resume_version_id: saved.id, resume_snapshot: saved, mode: 'model', model: 'test', issues, note: '' }
+  let hasReport = false
+  await page.route('**/api/v1/resume-diagnoses', async route => {
+    if (route.request().method() === 'POST') { hasReport = true; await route.fulfill({ json: report }) }
+    else await route.fulfill({ json: hasReport ? [report] : [] })
+  })
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/?section=diagnosis')
+  const resume = page.getByRole('article', { name: '简历正文' })
+  await expect(resume).toContainText('校园交易平台')
+  await expect(resume.locator('.diagnosis-mark')).toHaveCount(0)
+  await page.getByRole('button', { name: '开始诊断', exact: true }).click()
+  await expect(page.getByText('项待处理', { exact: true })).toBeVisible()
+  await expect(resume.locator('.diagnosis-mark')).toHaveCount(2)
+  const tabs = page.locator('.issue-tab')
+  await tabs.nth(1).click()
+  await expect(resume.locator('.diagnosis-mark').nth(1)).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('region', { name: '当前修改建议' })).toContainText('缺少验证依据')
+  await resume.locator('.diagnosis-mark').first().click()
+  await expect(tabs.first()).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('region', { name: '当前修改建议' })).toContainText('核实独立完成的功能')
+  await page.screenshot({ path: 'test-results/diagnosis-workspace-desktop.png', fullPage: true })
+  await tabs.nth(2).click()
+  await expect(page.getByRole('region', { name: '当前修改建议' })).toContainText('未能准确定位原文')
+  await expect(resume).not.toContainText('无法匹配的引用')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await resume.locator('.diagnosis-mark').nth(1).click()
+  await expect(tabs.nth(1)).toHaveAttribute('aria-pressed', 'true')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({ path: 'test-results/diagnosis-workspace-mobile.png', fullPage: true })
+  await page.reload()
+  await page.getByRole('button', { name: '诊断记录', exact: true }).click()
+  await page.locator('.diagnosis-history-open').first().click()
+  await expect(resume).toContainText('校园交易平台')
+  await expect(resume.locator('.diagnosis-mark')).toHaveCount(2)
+  await page.getByText('查看诊断时的简历快照').click()
+  await expect(page.locator('.diagnosis-snapshot pre')).toContainText('负责用户模块')
+})
+
 test('resume diagnosis history survives reload and follows resume deletion', async ({ page }) => {
   const username = `diagnosis-${Date.now()}`
   expect((await page.request.post('/api/v1/auth/register', { data: { username, password: 'workflow-test-123' } })).ok()).toBe(true)
@@ -21,6 +76,7 @@ test('resume diagnosis history survives reload and follows resume deletion', asy
   await page.reload()
   await nav.getByRole('button', { name: '简历诊断', exact: true }).click()
   await expect(page.getByRole('region', { name: '诊断记录' })).toContainText('诊断专用简历')
+  await page.getByRole('button', { name: '诊断记录', exact: true }).click()
   page.on('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: '删除 诊断专用简历 的诊断记录' }).click()
   await expect(page.getByRole('region', { name: '诊断记录' })).toContainText('暂无诊断记录')

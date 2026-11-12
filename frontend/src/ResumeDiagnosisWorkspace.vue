@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, json, resumeVersionStatus } from './api'
-import type { Resume, ResumeDiagnosis } from './api'
+import type { Resume, ResumeDiagnosis, ResumeSection } from './api'
 import StyledSelect from './StyledSelect.vue'
+import DiagnosisAnnotatedText from './DiagnosisAnnotatedText.vue'
+import { annotationSegments } from './diagnosisAnnotations'
 
 const props = defineProps<{ resumes: Resume[]; initialVersionId?: string; modelConfigured: boolean }>()
 const selectedVersionId = ref(props.initialVersionId || '')
 const selectedReport = ref<ResumeDiagnosis | null>(null)
 const reports = ref<ResumeDiagnosis[]>([])
-const expanded = ref(false)
+const activeIssue = ref(0)
+const showHistory = ref(false)
 const loading = ref(false)
 const error = ref('')
 const historyUnavailable = ref(false)
@@ -18,12 +21,52 @@ let automaticRetries = 0
 const versions = computed(() => props.resumes.flatMap(resume => resume.versions.map(version => ({ ...version, resumeName: resume.name }))))
 const versionOptions = computed(() => versions.value.map(version => ({ value: version.id, label: `${version.resumeName} · v${version.number} · ${resumeVersionStatus(version)}` })))
 const selectedVersion = computed(() => versions.value.find(version => version.id === selectedVersionId.value))
-const visibleIssues = computed(() => selectedReport.value?.issues.slice(0, expanded.value ? undefined : 5) || [])
+const displayVersion = computed(() => selectedReport.value?.resume_snapshot || selectedVersion.value)
+const issues = computed(() => selectedReport.value?.issues || [])
+const currentIssue = computed(() => issues.value[activeIssue.value])
+const urgentCount = computed(() => issues.value.filter(issue => issue.priority === '优先处理').length)
+const blocks = computed(() => {
+  const version = displayVersion.value
+  const content = version?.content
+  const result: { title: string; lines: string[] }[] = []
+  if (content) {
+    if (content.advantages) result.push({ title: '个人优势', lines: [content.advantages] })
+    const sections: [ResumeSection, string][] = [['education', '教育经历'], ['projects', '项目经历'], ['work', '工作 / 实习经历'], ['skills', '专业能力'], ['certificates', '荣誉与证书'], ['organizations', '社团 / 组织经历'], ['volunteering', '志愿者经历']]
+    for (const [key, title] of sections) {
+      const lines = (content[key] || []).flatMap(entry => [
+        [entry.title, entry.organization, entry.role, entry.major, entry.degree].filter(Boolean).join(' · '),
+        [entry.start, entry.end].filter(Boolean).join(' — '), entry.description,
+      ]).filter(Boolean)
+      if (lines.length) result.push({ title, lines })
+    }
+    if (content.other) result.push({ title: '其他信息', lines: [content.other] })
+  }
+  if (!result.length && version?.text) result.push({ title: '简历原文', lines: [version.text] })
+  else if (issues.value.some((_, index) => annotationSegments(version?.text || '', issues.value).some(segment => segment.issues.includes(index)) && !result.some(block => block.lines.some(line => annotationSegments(line, issues.value).some(segment => segment.issues.includes(index)))))) {
+    if (version?.text) result.push({ title: '完整简历原文', lines: [version.text] })
+  }
+  return result
+})
+const locatedIssues = computed(() => new Set(blocks.value.flatMap(block => block.lines.flatMap(line => annotationSegments(line, issues.value).flatMap(segment => segment.issues)))))
+const contacts = computed(() => {
+  const personal = displayVersion.value?.content?.personal
+  return personal ? [personal.phone, personal.email, personal.wechat].filter(Boolean).join(' · ') : ''
+})
+function selectIssue(index: number, locate = false) {
+  activeIssue.value = index
+  if (locate) {
+    const marks = document.querySelectorAll<HTMLElement>('.diagnosis-workspace [data-issues]')
+    Array.from(marks).find(mark => mark.dataset.issues?.split(',').includes(String(index)))?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  } else if (window.innerWidth <= 760) {
+    document.querySelector('.diagnosis-suggestion')?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }
+}
+
 
 watch(versions, all => {
   if (!all.some(version => version.id === selectedVersionId.value)) selectedVersionId.value = all.find(version => version.text?.trim())?.id || all[0]?.id || ''
 }, { immediate: true })
-watch(selectedVersionId, () => { modelFailed.value = false; error.value = '' })
+watch(selectedVersionId, () => { modelFailed.value = false; error.value = ''; selectedReport.value = null; activeIssue.value = 0 }, { flush: 'sync' })
 
 async function refresh() {
   if (retryTimer) clearTimeout(retryTimer)
@@ -48,7 +91,7 @@ async function runDiagnosis(mode: 'rules' | 'model') {
   loading.value = true; error.value = ''; modelFailed.value = false
   try {
     const report = await api<ResumeDiagnosis>('/resume-diagnoses', json('POST', { resume_version_id: selectedVersionId.value, mode }))
-    reports.value.unshift(report); selectedReport.value = report; expanded.value = false
+    reports.value.unshift(report); selectedReport.value = report; activeIssue.value = 0; showHistory.value = false
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '诊断失败'
     modelFailed.value = mode === 'model'
@@ -64,50 +107,53 @@ async function removeReport(report: ResumeDiagnosis) {
   } catch (cause) { error.value = cause instanceof Error ? cause.message : '删除失败' }
   finally { loading.value = false }
 }
-function openReport(report: ResumeDiagnosis) { selectedReport.value = report; expanded.value = false; error.value = '' }
+function openReport(report: ResumeDiagnosis) {
+  if (versions.value.some(version => version.id === report.resume_version_id)) selectedVersionId.value = report.resume_version_id
+  selectedReport.value = report; activeIssue.value = 0; showHistory.value = false; error.value = ''
+}
 onMounted(refresh)
 onUnmounted(() => { if (retryTimer) clearTimeout(retryTimer) })
 </script>
 
 <template>
   <div class="diagnosis-workspace">
-    <div class="heading"><h1>简历诊断</h1></div>
+    <header class="diagnosis-heading"><div><span class="diagnosis-kicker">RESUME REVIEW</span><h1>简历诊断</h1></div><button type="button" class="secondary" @click="showHistory = !showHistory">{{ showHistory ? '返回简历' : '诊断记录' }}</button></header>
     <div v-if="error" class="diagnosis-error" role="alert">{{ error }}<button v-if="historyUnavailable" type="button" class="secondary" @click="refresh">重试加载诊断记录</button></div>
-    <section v-if="!selectedReport" class="diagnosis-main">
-      <div class="diagnosis-controls">
-        <label for="diagnosis-version">简历版本</label>
-        <StyledSelect id="diagnosis-version" v-model="selectedVersionId" label="简历版本" :options="versionOptions" />
-
-        <span v-if="selectedVersion?.parse_error" class="diagnosis-warning">解析提示：{{ selectedVersion.parse_error }}</span>
-        <span v-if="selectedVersion && !selectedVersion.text?.trim()" class="diagnosis-warning">{{ selectedVersion.parse_error || '此版本没有可读内容，请先补充简历。' }}</span>
-        <div class="diagnosis-actions">
-          <button type="button" class="primary" :disabled="loading || !selectedVersion?.text?.trim() || !modelConfigured" @click="runDiagnosis('model')">AI 诊断</button>
-          <button type="button" class="secondary" :disabled="loading || !selectedVersion?.text?.trim()" @click="runDiagnosis('rules')">基础检查</button>
-        </div>
-        <span v-if="!modelConfigured" class="diagnosis-warning">AI 暂不可用，可运行基础检查。</span>
-        <span v-if="modelFailed" class="diagnosis-warning">AI 诊断失败。可自行选择基础检查。</span>
-      </div>
-      <section class="diagnosis-history" aria-label="诊断记录">
-        <h2>诊断记录</h2>
-        <p v-if="!reports.length" class="muted">暂无诊断记录</p>
-        <div v-for="report in reports" :key="report.id" class="diagnosis-history-row">
-          <button type="button" class="diagnosis-history-open" @click="openReport(report)"><strong>{{ report.resume_snapshot.name }} · v{{ report.resume_snapshot.number }}</strong><small>{{ new Date(report.created_at).toLocaleString() }} · {{ report.mode === 'model' ? 'AI 诊断' : '基础检查' }} · {{ report.issues.length }} 项</small></button>
-          <button type="button" class="diagnosis-delete" :disabled="loading" :aria-label="`删除 ${report.resume_snapshot.name} 的诊断记录`" title="删除记录" @click="removeReport(report)">删除</button>
-        </div>
-      </section>
+    <section class="diagnosis-toolbar" aria-label="简历诊断操作">
+      <div class="diagnosis-choice"><label for="diagnosis-version">简历版本</label><StyledSelect id="diagnosis-version" v-model="selectedVersionId" label="简历版本" :options="versionOptions" :disabled="loading" /></div>
+      <div class="diagnosis-actions"><span v-if="loading" role="status">诊断中…</span><button type="button" class="primary" :disabled="loading || !selectedVersion?.text?.trim() || !modelConfigured" @click="runDiagnosis('model')">{{ selectedReport ? '重新诊断' : '开始诊断' }}</button><button type="button" class="secondary" :disabled="loading || !selectedVersion?.text?.trim()" @click="runDiagnosis('rules')">基础检查</button></div>
     </section>
-    <section v-else class="diagnosis-report">
-      <button type="button" class="secondary" @click="selectedReport = null">返回诊断记录</button>
-      <div class="diagnosis-report-heading"><div><h2>{{ selectedReport.resume_snapshot.name }} · v{{ selectedReport.resume_snapshot.number }}</h2><span>{{ new Date(selectedReport.created_at).toLocaleString() }} · {{ selectedReport.mode === 'model' ? 'AI 诊断' : '基础检查' }}</span></div><strong>{{ selectedReport.issues.length }} 项待处理</strong></div>
-      <p v-if="!selectedReport.issues.length" class="diagnosis-empty">本次未发现可确定的问题。</p>
-      <ol v-else class="diagnosis-issues"><li v-for="issue in visibleIssues" :key="`${issue.location}-${issue.quote}-${issue.reason}`"><div class="diagnosis-issue-title"><span :class="{ urgent: issue.priority === '优先处理' }">{{ issue.priority }}</span><h3>{{ issue.location }}</h3><small>{{ issue.category }}</small></div><blockquote>{{ issue.quote }}</blockquote><p>{{ issue.reason }}</p><p><strong>建议</strong> {{ issue.suggestion }}</p><p v-if="issue.fact_to_confirm"><strong>待确认</strong> {{ issue.fact_to_confirm }}</p></li></ol>
-      <button v-if="selectedReport.issues.length > 5" type="button" class="secondary" @click="expanded = !expanded">{{ expanded ? '收起' : `查看其余 ${selectedReport.issues.length - 5} 项` }}</button>
-      <details class="diagnosis-snapshot"><summary>查看诊断时的简历快照</summary><pre>{{ selectedReport.resume_snapshot.text }}</pre></details>
-      <p class="muted">{{ selectedReport.note }}</p>
+    <p v-if="selectedVersion?.parse_error" class="diagnosis-warning">解析提示：{{ selectedVersion.parse_error }}</p>
+    <p v-if="!modelConfigured" class="diagnosis-warning">AI 暂不可用，可运行基础检查。</p>
+    <p v-if="modelFailed" class="diagnosis-warning">AI 诊断失败，可选择基础检查。</p>
+    <section v-if="showHistory" class="diagnosis-history" aria-label="诊断记录">
+      <h2>诊断记录</h2><p v-if="!reports.length" class="muted">暂无诊断记录</p>
+      <div v-for="report in reports" :key="report.id" class="diagnosis-history-row"><button type="button" class="diagnosis-history-open" @click="openReport(report)"><strong>{{ report.resume_snapshot.name }} · v{{ report.resume_snapshot.number }}</strong><small>{{ new Date(report.created_at).toLocaleString() }} · {{ report.mode === 'model' ? 'AI 诊断' : '基础检查' }} · {{ report.issues.length }} 项</small></button><button type="button" class="diagnosis-delete" :disabled="loading" :aria-label="`删除 ${report.resume_snapshot.name} 的诊断记录`" @click="removeReport(report)">删除</button></div>
     </section>
+    <div v-else class="diagnosis-layout">
+      <article class="diagnosis-resume" aria-label="简历正文">
+        <header class="resume-header"><div><h2>{{ displayVersion?.content?.personal.name || displayVersion?.name || '我的简历' }}</h2><p v-if="contacts">{{ contacts }}</p><p v-if="selectedReport" class="snapshot-caption">{{ new Date(selectedReport.created_at).toLocaleString() }} · 诊断时的简历</p></div><span class="resume-label">RESUME</span></header>
+        <p v-if="!displayVersion" class="empty-resume">请先在我的简历中保存一份简历。</p>
+        <section v-for="block in blocks" :key="block.title" class="resume-section"><h3>{{ block.title }}</h3><p v-for="(line, index) in block.lines" :key="index"><DiagnosisAnnotatedText :text="line" :issues="issues" :active="activeIssue" @select="selectIssue" /></p></section>
+        <details v-if="selectedReport" class="diagnosis-snapshot"><summary>查看诊断时的简历快照</summary><pre>{{ selectedReport.resume_snapshot.text }}</pre></details>
+      </article>
+      <aside class="diagnosis-sidebar" aria-label="诊断建议">
+        <template v-if="selectedReport">
+          <section class="diagnosis-summary"><div class="summary-heading"><h2>诊断完成</h2><span>{{ selectedReport.mode === 'model' ? 'AI 诊断' : '基础检查' }}</span></div><strong class="issue-total">{{ issues.length }} <small>项待处理</small></strong><div class="diagnosis-stats"><span>{{ urgentCount }} 项优先处理</span><span>{{ issues.length - urgentCount }} 项优化建议</span></div></section>
+          <p v-if="!issues.length" class="diagnosis-guide">本次未发现可确定的问题。</p>
+          <div v-else class="diagnosis-issue-list" aria-label="建议列表"><button v-for="(issue, index) in issues" :key="index" type="button" class="issue-tab" :aria-pressed="activeIssue === index" @click="selectIssue(index, true)"><span class="issue-index" :class="{ urgent: issue.priority === '优先处理' }">{{ index + 1 }}</span><span><strong>{{ issue.location || issue.category }}</strong><small>{{ issue.category }} · {{ issue.priority }}</small></span></button></div>
+          <section v-if="currentIssue" class="diagnosis-suggestion" aria-label="当前修改建议" aria-live="polite"><header><span>{{ currentIssue.priority }}</span><small>{{ activeIssue + 1 }} / {{ issues.length }}</small></header><h3>{{ currentIssue.location || currentIssue.category }}</h3><blockquote v-if="currentIssue.quote">{{ currentIssue.quote }}</blockquote><small v-if="!locatedIssues.has(activeIssue)" class="unlocated">未能准确定位原文</small><p>{{ currentIssue.reason }}</p><h4>修改建议</h4><p>{{ currentIssue.suggestion }}</p><template v-if="currentIssue.fact_to_confirm"><h4>待确认</h4><p class="confirm-fact">{{ currentIssue.fact_to_confirm }}</p></template><button v-if="issues.length > 1" type="button" class="secondary next-issue" @click="selectIssue((activeIssue + 1) % issues.length, true)">下一处建议 →</button></section>
+          <button type="button" class="secondary" @click="selectedReport = null; showHistory = true">返回诊断记录</button>
+        </template>
+        <template v-else><section class="diagnosis-guide"><span class="guide-icon" aria-hidden="true">↗</span><h2>从原文，找到改进方向。</h2><p>开始诊断后，在简历中查看标记，逐项阅读修改建议。</p></section><section class="recent-history" aria-label="诊断记录"><h2>最近诊断</h2><p v-if="!reports.length" class="muted">暂无诊断记录</p><button v-for="report in reports.slice(0, 3)" :key="report.id" type="button" class="diagnosis-history-open" @click="openReport(report)"><strong>{{ report.resume_snapshot.name }} · v{{ report.resume_snapshot.number }}</strong><small>{{ new Date(report.created_at).toLocaleString() }} · {{ report.issues.length }} 项建议</small></button><button v-if="reports.length" type="button" class="secondary" @click="showHistory = true">全部诊断记录</button></section></template>
+      </aside>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.diagnosis-workspace{max-width:1040px}.diagnosis-workspace .heading{margin-bottom:24px}.diagnosis-main{display:grid;gap:32px}.diagnosis-controls{display:grid;gap:12px;max-width:620px}.diagnosis-controls label{font-weight:700}.diagnosis-controls select{width:100%;padding:12px;border:1px solid var(--line);border-radius:16px;background:#fff}.diagnosis-actions{display:flex;gap:10px;flex-wrap:wrap}.diagnosis-warning{color:#9a4b12;font-size:14px}.diagnosis-error{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;margin-bottom:16px;background:#fff0ed;color:#a32b24;border-left:3px solid #d64b3b}.diagnosis-history{border-top:1px solid var(--line);padding-top:24px}.diagnosis-history h2{font-size:20px}.diagnosis-history-row{display:flex;align-items:center;gap:12px;border-bottom:1px solid #e3e9f0}.diagnosis-history-open{display:grid;gap:4px;flex:1;text-align:left;padding:16px 0;border:0;background:transparent;color:var(--ink);cursor:pointer}.diagnosis-history-open small{color:var(--muted)}.diagnosis-delete{border:0;background:transparent;color:#a33532;cursor:pointer;padding:10px}.diagnosis-report{display:grid;justify-items:start;gap:22px}.diagnosis-report-heading{display:flex;justify-content:space-between;align-items:center;gap:24px;width:100%;border-bottom:1px solid var(--line);padding-bottom:20px}.diagnosis-report-heading h2{margin:0 0 6px}.diagnosis-report-heading span{color:var(--muted)}.diagnosis-report-heading strong{white-space:nowrap}.diagnosis-issues{list-style:none;margin:0;padding:0;width:100%;display:grid;gap:12px}.diagnosis-issues li{padding:20px;border:1px solid var(--line);border-radius:16px;background:#fff}.diagnosis-issue-title{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.diagnosis-issue-title h3{margin:0;font-size:17px}.diagnosis-issue-title span{font-size:12px;color:var(--body);background:var(--surface);padding:4px 7px}.diagnosis-issue-title span.urgent{background:#fce7e0;color:#a13924}.diagnosis-issue-title small{color:var(--muted)}.diagnosis-issues blockquote{margin:14px 0;padding-left:12px;border-left:3px solid var(--mint-line);color:var(--body);overflow-wrap:anywhere}.diagnosis-issues p{margin:8px 0;line-height:1.7}.diagnosis-snapshot{width:100%;border-top:1px solid var(--line);padding-top:14px}.diagnosis-snapshot summary{cursor:pointer;color:var(--accent-ink);font-weight:600}.diagnosis-snapshot pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;font:inherit;max-height:45vh;overflow:auto}.diagnosis-empty{padding:32px 0}@media(max-width:600px){.diagnosis-report-heading{align-items:flex-start;flex-direction:column;gap:8px}.diagnosis-issues li{padding:16px}}
+.diagnosis-workspace{max-width:1280px;margin:0 auto;min-width:0}.diagnosis-heading{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:26px}.diagnosis-heading h1{margin:6px 0 0;font-size:30px}.diagnosis-kicker{font-size:10px;font-weight:750;letter-spacing:2px;color:#187150}.diagnosis-toolbar{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 22px;background:white;border:1px solid var(--line);border-radius:18px;margin-bottom:24px}.diagnosis-choice{display:flex;align-items:center;gap:16px;min-width:0}.diagnosis-choice label{font-size:13px;color:var(--muted);white-space:nowrap}.diagnosis-choice :deep(.styled-select){min-width:240px;max-width:380px}.diagnosis-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.diagnosis-layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;align-items:start}.diagnosis-resume{background:white;padding:36px 40px;border:1px solid #c2d0c7;border-radius:16px 40px 40px 40px;min-width:0}.resume-header{display:flex;justify-content:space-between;align-items:start;gap:20px;padding-bottom:24px;border-bottom:1px solid var(--line)}.resume-header h2{font-size:29px;margin:0 0 10px;overflow-wrap:anywhere}.resume-header p{font-size:12px;color:var(--muted);margin:6px 0;overflow-wrap:anywhere}.resume-label{font-size:10px;letter-spacing:2px;color:var(--muted)}.resume-section{padding-top:26px}.resume-section h3{display:flex;gap:12px;align-items:center;font-size:16px;margin:0 0 14px}.resume-section h3:before{content:'';width:4px;height:16px;background:#00cf8a;border-radius:3px;flex-shrink:0}.resume-section p{font-size:14px;line-height:2;color:var(--body);margin:8px 0;overflow-wrap:anywhere}.diagnosis-sidebar{display:grid;gap:16px;min-width:0}.diagnosis-summary,.diagnosis-guide,.diagnosis-suggestion,.recent-history{border:1px solid var(--line);border-radius:22px;padding:24px;background:white;min-width:0}.diagnosis-summary,.diagnosis-guide{background:#ecffe0}.summary-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.summary-heading h2,.diagnosis-guide h2,.recent-history h2{font-size:18px;margin:0}.summary-heading span{font-size:11px;color:#187150}.issue-total{display:block;font-size:36px;margin:18px 0}.issue-total small{font-size:13px;font-weight:500;color:#55705c}.diagnosis-stats{display:flex;gap:18px;font-size:12px;color:#55705c}.diagnosis-issue-list{display:grid;gap:6px;max-height:340px;overflow:auto}.issue-tab{display:flex;gap:12px;align-items:center;width:100%;padding:12px;text-align:left;border:1px solid transparent;border-radius:12px;background:transparent;cursor:pointer;color:var(--ink);min-width:0}.issue-tab[aria-pressed=true]{border-color:#bdd8c6;background:white}.issue-tab:hover{background:#f0f5f0}.issue-index{flex-shrink:0;background:#e8f7f0;color:#167453;width:25px;height:25px;border-radius:7px;display:grid;place-items:center;font-size:12px}.issue-index.urgent{background:#fff1d3;color:#986215}.issue-tab strong{display:block;font-size:13px;overflow-wrap:anywhere}.issue-tab small{display:block;font-size:11px;color:var(--muted);margin-top:5px}.diagnosis-suggestion{scroll-margin-top:24px;overflow-wrap:anywhere}.diagnosis-suggestion header{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--muted)}.diagnosis-suggestion header span{padding:5px 8px;border-radius:6px;background:#fff1d3;color:#976110}.diagnosis-suggestion h3{font-size:18px;margin:18px 0 14px}.diagnosis-suggestion blockquote{margin:0 0 16px;padding:12px 14px;background:#f6f8f6;border-left:2px solid #d5dfd8;border-radius:0 10px 10px 0;font-size:13px;line-height:1.9;white-space:pre-wrap;color:var(--body)}.diagnosis-suggestion p{font-size:13px;line-height:1.9;white-space:pre-wrap;margin:7px 0;color:var(--body)}.diagnosis-suggestion h4{font-size:13px;margin:20px 0 7px}.confirm-fact{background:#ecffe0;padding:14px;border-radius:12px}.next-issue{margin-top:20px}.guide-icon{display:grid;place-items:center;width:44px;height:44px;background:#00f0a0;border-radius:14px;font-size:26px;margin-bottom:28px}.diagnosis-guide p{font-size:13px;line-height:1.9;color:#55705c;margin:14px 0 0}.diagnosis-history{padding:24px;background:white;border:1px solid var(--line);border-radius:22px}.diagnosis-history-row{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line)}.diagnosis-history-open{display:grid;gap:5px;width:100%;min-width:0;text-align:left;padding:16px 0;background:transparent;border:0;cursor:pointer;color:var(--ink);overflow-wrap:anywhere}.diagnosis-history-open small{font-size:12px;color:var(--muted)}.diagnosis-delete{border:0;background:transparent;color:#a33532;padding:10px;cursor:pointer;flex-shrink:0}.diagnosis-snapshot{margin-top:28px;border-top:1px solid var(--line);padding-top:18px}.diagnosis-snapshot summary{cursor:pointer;font-size:13px;color:#187150}.diagnosis-snapshot pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px;line-height:1.9;max-height:45vh;overflow:auto}.diagnosis-warning,.unlocated{color:#9a4b12;font-size:13px}.diagnosis-error{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;margin-bottom:16px;background:#fff0ed;color:#a32b24}.empty-resume{color:var(--muted);padding:36px 0;line-height:1.8}
+@media(max-width:1050px){.diagnosis-layout{grid-template-columns:minmax(0,1fr) 300px;gap:18px}.diagnosis-resume{padding:28px}.diagnosis-toolbar{flex-wrap:wrap}}
+@media(max-width:760px){.diagnosis-heading h1{font-size:26px}.diagnosis-toolbar{padding:16px}.diagnosis-choice{width:100%;flex-wrap:wrap;gap:10px}.diagnosis-choice :deep(.styled-select){min-width:0;max-width:100%;width:100%}.diagnosis-actions{width:100%}.diagnosis-layout{grid-template-columns:minmax(0,1fr)}.diagnosis-resume{padding:24px 20px;border-radius:14px 28px 28px 28px}.resume-header h2{font-size:25px}.diagnosis-summary,.diagnosis-suggestion,.diagnosis-guide,.recent-history{padding:20px}.diagnosis-history{padding:18px}.diagnosis-history-open strong{font-size:14px}.diagnosis-stats{flex-wrap:wrap}.resume-label{font-size:9px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 </style>
