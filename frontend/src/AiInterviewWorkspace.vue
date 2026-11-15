@@ -6,6 +6,7 @@ import InterviewDeviceCheck, { type InterviewDevices } from './InterviewDeviceCh
 import VoiceInterviewPanel from './VoiceInterviewPanel.vue'
 import InterviewReview from './InterviewReview.vue'
 import InterviewAvatar from './InterviewAvatar.vue'
+import ProcessingIndicator from './ProcessingIndicator.vue'
 import StyledSelect from './StyledSelect.vue'
 
 const props = defineProps<{
@@ -29,6 +30,7 @@ const emit = defineEmits<{
 type Screen = 'setup' | 'history' | 'review' | 'preflight' | 'interview'
 const screen = ref<Screen>(props.session?.interaction === 'voice' && props.session.status === 'active' ? 'preflight' : props.session ? 'interview' : 'setup')
 const busy = ref(false)
+const creatingInterview = ref(false)
 const error = ref('')
 const exitDialog = ref(false)
 const reviewSession = ref<Interview | null>(null)
@@ -146,8 +148,8 @@ function deleteRecord() { return busyAction(async () => {
 async function deviceCheckPassed(selection: InterviewDevices) {
   devices.value = selection
   if (props.session) { voiceAutoConnect.value = true; screen.value = 'interview'; return }
-  if (!ready.value || !props.modelConfigured || busy.value) return
-  busy.value = true
+  if (!ready.value || !props.modelConfigured || busy.value || creatingInterview.value) return
+  creatingInterview.value = true
   error.value = ''
   try {
     const next = await api<Interview>('/interviews', json('POST', {
@@ -159,7 +161,7 @@ async function deviceCheckPassed(selection: InterviewDevices) {
     emit('updated', next)
     screen.value = 'interview'
   } catch (cause) { error.value = cause instanceof Error ? cause.message : '创建面试失败，请重试。' }
-  finally { busy.value = false }
+  finally { creatingInterview.value = false }
 }
 let refreshing = false
 let disposed = false
@@ -245,6 +247,7 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
       <button v-else class="secondary" type="button" @click="session?.status !== 'active' ? backFromPreflight() : exitDialog = true">{{ session?.status !== 'active' ? '返回面试首页' : '结束面试' }}</button>
     </div>
     <div v-if="error" class="banner error" role="alert">{{ error }}</div>
+    <ProcessingIndicator v-if="creatingInterview" card label="正在准备面试" />
 
     <section v-if="screen === 'setup'" class="setup-layout">
       <aside class="interview-introduction">
@@ -272,7 +275,13 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
     <section v-if="screen === 'history'" class="card interview-history" aria-label="面试历史记录">
       <p v-if="!historySessions.length" class="empty">暂无面试记录</p>
       <article v-for="saved in historySessions" :key="saved.id" class="saved-session">
-        <div><span class="session-badge" :class="{ pending: saved.status !== 'completed' }">{{ saved.status === 'completed' ? '已完成' : saved.status === 'reviewing' ? '评估中' : '未完成' }}</span><strong>{{ saved.job_snapshot.title }}</strong><small>{{ saved.job_snapshot.company }} · {{ saved.resume_snapshot.name }}</small><small>{{ saved.turns.length }} 道已提交问题 · {{ saved.status === 'active' ? '未完成' : saved.status === 'reviewing' ? '正在生成复盘' : '已完成' }}</small></div>
+        <div>
+          <span class="session-badge" :class="{ pending: saved.status !== 'completed' }">{{ saved.voice_error && saved.status === 'reviewing' ? '评估失败' : saved.status === 'completed' ? '已完成' : saved.status === 'reviewing' ? '评估中' : '未完成' }}</span>
+          <strong>{{ saved.job_snapshot.title }}</strong>
+          <small>{{ saved.job_snapshot.company }} · {{ saved.resume_snapshot.name }}</small>
+          <small>{{ saved.turns.length }} 道已提交问题</small>
+          <ProcessingIndicator v-if="saved.status === 'reviewing' && !saved.voice_error" label="正在生成复盘" />
+        </div>
         <div class="history-actions">
           <button v-if="saved.status === 'active'" class="primary" type="button" :disabled="busy" @click="emit('open', saved)">继续面试</button>
           <button class="secondary" type="button" :disabled="busy" @click="showReview(saved)">查看复盘</button><button v-if="saved.voice_error" class="secondary" type="button" :disabled="busy" @click="retryProcessing(saved)">重试 AI 处理</button>
@@ -285,7 +294,7 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
       <button v-if="reviewSession.voice_error" class="secondary" type="button" :disabled="busy" @click="retryProcessing(reviewSession)">重试 AI 处理</button>
       <InterviewReview :session="reviewSession" />
     </section>
-    <InterviewDeviceCheck v-else-if="screen === 'preflight' && !props.session" @ready="deviceCheckPassed" @back="backFromPreflight" />
+    <InterviewDeviceCheck v-else-if="screen === 'preflight' && !props.session" :entering="creatingInterview" @ready="deviceCheckPassed" @back="backFromPreflight" />
     <div v-else-if="screen === 'preflight' && props.session" class="resume-check">
       <p>恢复面试：{{ props.session.job_snapshot.title }} · {{ props.session.turns.length }} 道已提交问题</p>
       <p class="muted">简历与岗位沿用原场次快照；未提交的上一题转写不保留。</p>
@@ -300,7 +309,7 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
       <div v-if="session.status === 'active'" class="time-row"><span class="session-live"><i />{{ currentModule }}</span><span class="session-clock" aria-label="面试用时">{{ formatTime(elapsedSeconds) }}</span></div>
       <div class="interview-columns" :class="{ review: session.status === 'completed' || session.status === 'reviewing' }">
         <section class="card interviewer-stage">
-          <span v-if="session.status !== 'active'" class="pill">{{ session.status === 'reviewing' ? '正在生成复盘' : session.completion_reason === 'user' ? '用户主动结束' : '面试已完成' }}</span>
+          <span v-if="session.status === 'completed'" class="pill">{{ session.completion_reason === 'user' ? '用户主动结束' : '面试已完成' }}</span>
           <div class="interviewer-avatar" aria-label="AI 虚拟面试官"><InterviewAvatar /><small>职途面试官</small></div>
           <p v-if="interviewerAnnouncement && session.status === 'active'" class="opening-announcement">{{ interviewerAnnouncement }}</p>
           <p v-if="session.status === 'active' && session.question_index < session.questions.length" class="module-progress">问题 {{ String(session.question_index + 1).padStart(2, '0') }} · {{ currentModule }}</p>
@@ -311,7 +320,7 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
             <p class="eyebrow">面试复盘</p>
           </template>
           <p v-if="devices.textOnly && session.status === 'active'" class="note">扬声器检测未通过；面试官提示以文字显示。</p>
-          <p v-if="session.status === 'reviewing'" class="muted">正在整理已提交回答，请稍候。</p>
+          <ProcessingIndicator v-if="session.status === 'reviewing' && !session.voice_error" label="正在生成复盘" />
           <button v-if="session.voice_error" class="secondary" type="button" :disabled="busy" @click="retryProcessing(session)">重试 AI 处理</button>
           <div v-if="session.status === 'completed' && session.scoring_version !== 'evidence-v2'" class="review-summary">
             <h3>面试复盘</h3><p v-if="session.summary?.average != null" class="review-score">{{ session.summary.average }} <small>/ 100 · {{ session.summary.grade }}</small></p>

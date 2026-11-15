@@ -3,6 +3,7 @@ import hashlib
 import asyncio
 import base64
 import hmac
+import json
 import os
 import re
 import secrets
@@ -14,7 +15,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, select, update, func, or_
 from sqlalchemy.exc import IntegrityError
@@ -470,26 +471,54 @@ def create_app(database_url=None, storage_path=None):
     @app.get('/api/v1/resumes')
     def list_resumes(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         return [resume_data(session, user, r) for r in collection(session, user, 'resume')]
-    @app.post('/api/v1/resumes', status_code=201)
-    async def upload_resume(file: UploadFile = File(), name: str = Form('新简历'), user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
-        raw = await file.read(documents.MAX_UPLOAD + 1)
-        suffix = documents.check_upload(file.filename or '', file.content_type or '', raw, allow_doc=True)
+    def save_uploaded_resume(owner_id, name, original_name, raw, suffix, extracted, structured):
+        with sessions() as session:
+            owner = session.get(User, owner_id)
+            if owner is None:
+                raise HTTPException(401, '请先登录')
+            record = put(session, owner, 'resume', {'name': name.strip()[:120] or '新简历'})
+            filename = record.id + suffix
+            storage.put(filename, raw)
+            record.payload = {**record.payload, 'file_key': filename, 'filename': original_name.replace('\\', '/').split('/')[-1]}
+            try:
+                put(session, owner, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': 1, 'status': 'confirmed', 'auto_saved': True, 'parse_error': None, 'extraction_pages': extracted['pages'], **structured}, record.id)
+                result = resume_data(session, owner, record)
+                session.commit()
+            except Exception:
+                storage.delete(filename)
+                raise
+            return result
+
+    async def uploaded_resume_events(owner_id, name, original_name, raw, suffix):
+        yield {'progress': 25}
         extracted = await run_in_threadpool(documents.extract_detail, raw, suffix)
         text, error = extracted['text'], extracted['error']
         if error or not text.strip():
             raise HTTPException(422, error or '未提取到文字，请上传清晰文件或手动录入。')
+        yield {'progress': 50}
         structured = await run_in_threadpool(smart_resume.structure, text)
-        record = put(session, user, 'resume', {'name': name.strip()[:120] or '新简历'})
-        filename = record.id + suffix
-        storage.put(filename, raw)
-        record.payload = {**record.payload, 'file_key': filename, 'filename': (file.filename or '简历').replace('\\', '/').split('/')[-1]}
+        yield {'progress': 75}
+        resume = await run_in_threadpool(save_uploaded_resume, owner_id, name, original_name, raw, suffix, extracted, structured)
+        yield {'progress': 100, 'resume': resume}
+
+    async def stream_resume_upload(events):
         try:
-            put(session, user, 'version', {'resume_id': record.id, 'name': record.payload['name'], 'number': 1, 'status': 'confirmed', 'auto_saved': True, 'parse_error': None, 'extraction_pages': extracted['pages'], **structured}, record.id)
-            session.commit()
-        except Exception:
-            storage.delete(filename)
-            raise
-        return resume_data(session, user, record)
+            async for event in events:
+                yield json.dumps(event, ensure_ascii=False) + '\n'
+        except HTTPException as error:
+            yield json.dumps({'detail': error.detail}, ensure_ascii=False) + '\n'
+
+    @app.post('/api/v1/resumes', status_code=201)
+    async def upload_resume(request: Request, file: UploadFile = File(), name: str = Form('新简历'), user=Depends(current_user, scope='function')):
+        """Opt in with Accept: application/x-ndjson for completed-step updates and the saved resume."""
+        raw = await file.read(documents.MAX_UPLOAD + 1)
+        suffix = documents.check_upload(file.filename or '', file.content_type or '', raw, allow_doc=True)
+        events = uploaded_resume_events(user.id, name, file.filename or '简历', raw, suffix)
+        if request.headers.get('accept') == 'application/x-ndjson':
+            return StreamingResponse(stream_resume_upload(events), media_type='application/x-ndjson', headers={'X-Accel-Buffering': 'no'})
+        async for event in events:
+            if 'resume' in event:
+                return event['resume']
     @app.post('/api/v1/resumes/text', status_code=201)
     def manual_resume(payload: ResumeText, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         record = put(session, user, 'resume', {'name': payload.name})

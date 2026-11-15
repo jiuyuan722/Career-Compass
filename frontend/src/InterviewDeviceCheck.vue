@@ -4,6 +4,7 @@ import { api } from './api'
 import StyledSelect from './StyledSelect.vue'
 
 export type InterviewDevices = { microphoneId: string; cameraId: string; speakerId: string; cameraStream: MediaStream | null; textOnly: boolean }
+const props = defineProps<{ entering?: boolean }>()
 const emit = defineEmits<{ ready: [devices: InterviewDevices]; back: [] }>()
 const consent = ref(false)
 const cameraEnabled = ref(true)
@@ -201,7 +202,7 @@ async function finishRecording() {
 }
 function acceptTranscript() { if (transcript.value.trim()) { recognized.value = true; micError.value = '' } }
 function enterInterview() {
-  if (!canEnter.value) return
+  if (!canEnter.value || props.entering) return
   preserveCamera = true
   emit('ready', { microphoneId: microphoneId.value, cameraId: cameraId.value, speakerId: speakerId.value, cameraStream: cameraEnabled.value ? cameraStream.value : null, textOnly: textOnly.value })
 }
@@ -250,7 +251,7 @@ onBeforeUnmount(() => {
         <p v-if="textOnly" class="note">扬声器检测未通过。正式面试将显示面试官文字提示，语音回答和转写仍可使用。</p>
         <p v-if="error" class="banner error" role="alert">{{ error }}</p>
         <p v-if="micError" class="banner error" role="alert">{{ micError }}</p>
-        <div class="actions footer-actions"><button class="secondary" type="button" @click="emit('back')">返回修改选择</button><button class="primary" type="button" :disabled="!canEnter" @click="enterInterview">{{ canEnter ? '进入面试' : '完成必需检测后继续' }}</button></div>
+        <div class="actions footer-actions"><button class="secondary" type="button" :disabled="entering" @click="emit('back')">返回修改选择</button><button class="primary" type="button" :disabled="!canEnter || entering" @click="enterInterview">{{ canEnter ? '进入面试' : '完成必需检测后继续' }}</button></div>
       </div>
     </div>
   </section>

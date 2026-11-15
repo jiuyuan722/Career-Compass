@@ -46,7 +46,10 @@ def test_empty_review_does_not_invent_a_score(client):
 
 
 @pytest.mark.parametrize('status', ['active', 'completed'])
-def test_delete_history_cleans_voice_data_and_preserves_other_records(client, status):
+def test_delete_history_cleans_voice_data_and_preserves_other_records(client, status, monkeypatch):
+    # This fixture contains synthetic pending turns, not a running interview.
+    # Keep background assessment from racing the history deletion under test.
+    monkeypatch.setattr('app.voice_interview.Coordinator.candidates', lambda self: [])
     saved = saved_interview(client, status)
     root = f"/api/v1/interviews/{saved['id']}"
     assert client.get(root + '/review').json()['status'] == status

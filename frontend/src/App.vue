@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { api, json, canAnalyze, canStartInterview, currentVersion, categoryName, statusName, savedResumes } from './api'
+import { api, json, uploadResume, canAnalyze, canStartInterview, currentVersion, categoryName, statusName, savedResumes } from './api'
 import type { User, Resume, Version, Job, Report, Interview, SharedJob, ResumeDraft, JobExpectation } from './api'
 import { clone, emptyContent, hasExpectationFilters, hasResumeContent } from './resumeContent'
 import JobExpectationWorkspace from './JobExpectationWorkspace.vue'
 import AiInterviewWorkspace from './AiInterviewWorkspace.vue'
 import ResumeOnboarding from './ResumeOnboarding.vue'
-import ResumeUploadWait from './ResumeUploadWait.vue'
+import ProcessingIndicator from './ProcessingIndicator.vue'
 import ResumeDocument from './ResumeDocument.vue'
 import StructuredResumeEditor from './StructuredResumeEditor.vue'
 import ResumeVersionHistory from './ResumeVersionHistory.vue'
@@ -27,8 +27,16 @@ const loginRole = ref<'student' | 'admin'>('student')
 const loginAccount = ref({ username: '', password: '', name: '' })
 const registrationAccount = ref({ username: '', password: '', name: '' })
 const account = computed(() => authMode.value === 'register' ? registrationAccount.value : loginAccount.value)
-const destinations = ['overview', 'resume', 'materials', 'recommend', 'jobs', 'diagnosis', 'interview', 'history', 'admin']
-const urlSection = new URLSearchParams(location.search).get('section') || ''
+const destinations = ['overview', 'resume', 'materials', 'recommend', 'jobs', 'interview', 'history', 'admin']
+function readLocationSection() {
+  const url = new URL(location.href)
+  const destination = url.searchParams.get('section') || ''
+  if (destination !== 'diagnosis') return destination
+  url.searchParams.set('section', 'resume')
+  history.replaceState(history.state, '', url)
+  return 'resume'
+}
+const urlSection = readLocationSection()
 const section = ref(destinations.includes(urlSection) ? urlSection : 'overview')
 const authVisible = ref(new URLSearchParams(location.search).get('view') === 'login')
 const authReason = ref('')
@@ -58,7 +66,7 @@ function backFromLogin() {
 }
 function restoreLocation() {
   const query = new URLSearchParams(location.search)
-  const destination = query.get('section') || 'overview'
+  const destination = readLocationSection()
   navigate(destinations.includes(destination) ? destination : 'overview', false)
   authVisible.value = !user.value && query.get('view') === 'login'
   pendingDestination.value = section.value
@@ -102,34 +110,21 @@ const completionRequests = new Map<string, { signature: string; id: string }>()
 const expectationConflictRevision = ref(0)
 const resumeScreen = ref<'home' | 'entry' | 'structured' | 'legacy'>('home')
 const resumeDeleteCandidate = ref('')
-watch([section, resumeScreen], () => { resumeDeleteCandidate.value = '' })
 function latestVersion(resume: Resume) {
   return resume.versions.filter(item => item.status !== 'parse_failed').reduce<Version | undefined>((latest, item) => !latest || item.number > latest.number ? item : latest, undefined)
 }
 const resumeRows = computed(() => {
   const saved = resumes.value.flatMap(item => {
     const version = latestVersion(item)
-    return version ? [{ id: item.id, name: version.name, status: statusName(version.status), updatedAt: version.created_at || '' }] : []
+    return version ? [{ id: item.id, name: version.name, status: statusName(version.status), updatedAt: version.created_at || '', version }] : []
   })
-  const drafts = [...manualDrafts.value].map(([id, entry]) => ({ id, name: entry.draft.name.trim() || '我的简历', status: '未保存', updatedAt: entry.updatedAt }))
+  const drafts = [...manualDrafts.value].map(([id, entry]) => ({ id, name: entry.draft.name.trim() || '我的简历', status: '未保存', updatedAt: entry.updatedAt, version: undefined }))
   return [...drafts, ...saved].sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
 })
 const displayedResumeId = ref('')
 const resumeRowOptions = computed(() => resumeRows.value.map(row => ({ value: row.id, label: `${row.name}${row.status === '未保存' ? ' · 未保存' : row.status === '待确认' ? ' · 待确认' : ''}` })))
 const displayedRow = computed(() => resumeRows.value.find(row => row.id === displayedResumeId.value) || resumeRows.value[0])
-function rowVersion(id: string) { const resume = resumes.value.find(item => item.id === id); return resume && latestVersion(resume) }
-function rowSections(id: string) {
-  const version = rowVersion(id)
-  const content = version?.content || manualDrafts.value.get(id)?.draft.content
-  return [
-    { label: '教育经历', entries: content?.education },
-    { label: '项目经历', entries: content?.projects },
-    { label: '工作 / 实习经历', entries: content?.work },
-  ].map(section => ({ label: section.label, entries: section.entries?.map(entry => ({
-    title: [entry.title, entry.organization, entry.role, entry.degree, entry.major].filter(Boolean).join(' · '),
-    dates: [entry.start, entry.end].filter(Boolean).join(' — '), description: entry.description,
-  })).filter(entry => entry.title || entry.dates || entry.description) || [] }))
-}
+watch([section, resumeScreen, () => displayedRow.value?.id], () => { resumeDeleteCandidate.value = '' })
 function updateResumeDraft(draft: ResumeDraft) {
   resumeDraft.value = draft
   if (manualDraftId.value) {
@@ -190,13 +185,6 @@ function removeResume(id: string, source: 'list' | 'history' = 'list') {
     notice.value = '简历及关联记录已删除。'
   })
 }
-function openResumeDiagnosis(id: string) {
-  const item = resumes.value.find(resume => resume.id === id)
-  const saved = item && latestVersion(item)
-  if (!saved?.text?.trim()) return
-  chooseVersion(saved.id)
-  section.value = 'diagnosis'
-}
 const expectationRevision = ref(0)
 const savedExpectationId = ref('')
 function expectationSaved(id: string) { savedExpectationId.value = id; expectationRevision.value++ }
@@ -215,7 +203,7 @@ const interview = ref<Interview | null>(null)
 const answer = ref('')
 const mode = ref<'rules' | 'model'>('rules')
 const config = ref({ model_configured: false, model: '', shared_jobs_enabled: false, zzu_publication_enabled: false })
-const nav = computed(() => user.value?.is_admin ? [] : [{ key: 'overview', label: '总览' }, { key: 'resume', label: '我的简历' }, { key: 'diagnosis', label: '简历诊断' }, { key: 'recommend', label: '岗位推荐' }, { key: 'interview', label: '模拟面试' }, { key: 'materials', label: '就业材料' }])
+const nav = computed(() => user.value?.is_admin ? [] : [{ key: 'overview', label: '总览' }, { key: 'resume', label: '我的简历' }, { key: 'recommend', label: '岗位推荐' }, { key: 'interview', label: '模拟面试' }, { key: 'materials', label: '就业材料' }])
 
 async function run(task: () => Promise<void>, message: string | null = '正在处理，请稍候…', authentication = false) {
   if (busy.value || initializing.value) return
@@ -270,6 +258,7 @@ function reset() {
   resumes.value = []; jobs.value = []; reports.value = []; interviews.value = []
 
   sharedJobs.value = []
+  displayedResumeId.value = ''
   chooseVersion(''); chooseEditor(''); jobId.value = ''; match.value = null; interview.value = null
   editingJob.value = null; targetDetails.value = null; jobEditorOpen.value = false; answer.value = ''; section.value = 'overview'
   backResume()
@@ -305,21 +294,20 @@ function removeAccount() {
 }
 function uploadFile(file: File) {
   return run(async () => {
-    if (!/\.(pdf|docx?|txt|png|jpe?g)$/i.test(file.name)) throw new Error('请选择 DOC、DOCX、PDF、TXT、PNG 或 JPEG 文件。')
+    const format = /\.(pdf|docx?|txt|png|jpe?g)$/i.exec(file.name)?.[1]
+    if (!format) throw new Error('请选择 DOC、DOCX、PDF、TXT、PNG 或 JPEG 文件。')
     if (!file.size || file.size > 5 * 1024 * 1024) throw new Error('文件不能为空，且不得超过 5 MB。')
-    const origin = resumeScreen.value
     const form = new FormData(); form.append('file', file); form.append('name', file.name.replace(/\.[^.]+$/, ''))
-    const waitTimer = window.setTimeout(() => { showResumeUploadWait.value = true }, 300)
+    let waitTimer: number | undefined
     try {
-      const result = await api<Resume>('/resumes', { method: 'POST', body: form })
-      const initialVersion = result.versions[0]
+      const result = await uploadResume(form, () => {
+        waitTimer ??= window.setTimeout(() => { showResumeUploadWait.value = true }, 300)
+      })
       resumes.value = [result, ...resumes.value]
+      displayedResumeId.value = result.id
       syncSelectedVersion()
-      if (section.value === 'resume' && resumeScreen.value === origin) {
-        chooseEditor(initialVersion?.id || '')
-        resumeScreen.value = 'structured'
-      }
-      notice.value = initialVersion?.auto_saved ? '简历已自动保存，可继续核对和修改。' : '简历已解析，请核对内容并补充求职期望。'
+      if (section.value === 'resume') backResume()
+      notice.value = '简历已自动保存。'
     } finally {
       window.clearTimeout(waitTimer)
       showResumeUploadWait.value = false
@@ -493,34 +481,32 @@ onMounted(async () => {
     <main class="main">
       <div v-if="!user.is_admin" v-show="section === 'resume'">
         <div class="resume-workspace">
-          <ResumeUploadWait v-if="showResumeUploadWait" />
-          <section v-else-if="resumeScreen === 'home' && resumeRows.length" class="card resume-list" aria-label="简历列表">
-            <div class="resume-list-heading"><div><span class="section-kicker">简历管理</span><h1>让经历有迹可循。</h1><p>查看并整理你已保存的简历。</p></div><div class="resume-heading-actions"><label class="resume-switch">切换简历<StyledSelect label="切换简历" :model-value="displayedRow?.id || ''" :options="resumeRowOptions" :disabled="busy" @update:model-value="displayedResumeId = String($event)" /></label><button class="primary" type="button" :disabled="busy" @click="newResume">上传简历</button></div></div>
-
-            <ul class="resume-list-items">
-              <li v-for="item in displayedRow ? [displayedRow] : []" :key="item.id" class="resume-list-item">
-                <button class="resume-list-open" type="button" :aria-label="`打开 ${item.name}`" :disabled="busy" @click="openResume(item.id)">
-                  <strong>{{ item.name }}</strong><time v-if="item.updatedAt" :datetime="item.updatedAt">{{ item.status === '已确认' ? '已保存' : item.status }} · v{{ rowVersion(item.id)?.number || 1 }} · {{ new Date(item.updatedAt).toLocaleDateString('zh-CN') }}</time>
-                </button>
-                <div class="resume-card-sections"><section v-for="part in rowSections(item.id)" :key="part.label" class="resume-card-section"><h2>{{ part.label }}</h2><article v-for="(entry, index) in part.entries" :key="index" class="resume-card-entry"><div><h3 v-if="entry.title">{{ entry.title }}</h3><time v-if="entry.dates">{{ entry.dates }}</time></div><p v-if="entry.description">{{ entry.description }}</p></article><p v-if="!part.entries.length" class="muted">尚未填写</p></section><section v-if="rowVersion(item.id)?.text && !rowVersion(item.id)?.content" class="resume-card-section"><h2>简历原文</h2><p>{{ rowVersion(item.id)?.text }}</p></section></div>
-                <div v-if="item.status === '已确认' && resumeDeleteCandidate !== item.id" class="resume-list-actions">
-                  <button class="secondary" type="button" :aria-label="`简历详情 ${item.name}`" :disabled="busy" @click="openResume(item.id)">简历详情</button>
-                  <button :id="`resume-delete-${item.id}`" class="danger" type="button" :aria-label="`删除 ${item.name}`" :disabled="busy" @click="requestResumeDeletion(item.id)">删除</button>
-
-                  <button class="secondary" type="button" :aria-label="`简历诊断 ${item.name}`" :disabled="busy" @click="openResumeDiagnosis(item.id)">简历诊断</button>
+          <ProcessingIndicator v-if="showResumeUploadWait" card aria-label="简历解析等待" />
+          <ResumeDiagnosisWorkspace v-if="section === 'resume' && resumeScreen === 'home' && displayedRow"
+            :resume-id="displayedRow.id" :resume-options="resumeRowOptions" :version="displayedRow.version"
+            :draft="manualDrafts.get(displayedRow.id)?.draft" :busy="busy" :model-configured="config.model_configured"
+            @select-resume="displayedResumeId = $event">
+            <template #heading-actions="{ disabled }">
+              <button class="secondary" type="button" :disabled="disabled" @click="newResume">上传简历</button>
+            </template>
+            <template #resume-actions="{ disabled }">
+              <div v-if="resumeDeleteCandidate !== displayedRow.id" class="resume-actions">
+                <button class="secondary" type="button" :aria-label="`编辑 ${displayedRow.name}`" :disabled="disabled" @click="openResume(displayedRow.id)">编辑简历</button>
+                <button v-if="displayedRow.status === '已确认'" :id="`resume-delete-${displayedRow.id}`" class="danger" type="button"
+                  :aria-label="`删除 ${displayedRow.name}`" :disabled="disabled" @click="requestResumeDeletion(displayedRow.id)">删除</button>
+              </div>
+            </template>
+            <template #after-resume-header>
+              <div v-if="resumeDeleteCandidate === displayedRow.id" class="resume-delete-confirm" role="group" :aria-label="`删除 ${displayedRow.name}确认`" @keydown.esc.prevent="cancelResumeDeletion">
+                <strong>确认删除这份简历？</strong>
+                <p>将删除原文件、全部版本及关联的诊断、报告和面试记录，删除后无法恢复。</p>
+                <div class="resume-actions">
+                  <button :id="`cancel-resume-delete-${displayedRow.id}`" class="secondary" type="button" :disabled="busy" @click="cancelResumeDeletion">取消</button>
+                  <button class="danger" type="button" :disabled="busy" @click="removeResume(displayedRow.id)">{{ busy ? '正在删除…' : '确认删除' }}</button>
                 </div>
-                <span v-else-if="item.status !== '已确认'" class="pill">{{ item.status }}</span>
-                <div v-if="resumeDeleteCandidate === item.id" class="resume-delete-confirm" role="group" :aria-label="`删除 ${item.name}确认`" @keydown.esc.prevent="cancelResumeDeletion">
-                  <strong>确认删除这份简历？</strong>
-                  <p>将删除原文件、全部版本及关联的诊断、报告和面试记录，删除后无法恢复。</p>
-                  <div class="resume-list-actions">
-                    <button :id="`cancel-resume-delete-${item.id}`" class="secondary" type="button" :disabled="busy" @click="cancelResumeDeletion">取消</button>
-                    <button class="danger" type="button" :disabled="busy" @click="removeResume(item.id)">{{ busy ? '正在删除…' : '确认删除' }}</button>
-                  </div>
-                </div>
-              </li>
-            </ul>
-          </section>
+              </div>
+            </template>
+          </ResumeDiagnosisWorkspace>
           <ResumeOnboarding v-else-if="resumeScreen === 'entry' || (resumeScreen === 'home' && !resumeRows.length)" :busy="busy" :show-back="!!resumeRows.length" @upload="uploadFile" @manual="manualResume" @back="backResume" />
           <StructuredResumeEditor v-if="editorId && (manualEditor || editorResume?.filename)" v-show="resumeScreen === 'structured'" :key="editorId"
             :editor-id="editorId" :version="editorVersion" :manual="manualEditor" :back-label="resumeRows.length ? '返回列表' : '返回选择'"
@@ -568,7 +554,6 @@ onMounted(async () => {
           <div v-if="interview" class="split"><div class="card"><span class="pill">{{ statusName(interview.status) }} · {{ interview.engine === 'rules' ? '面试练习' : '模型面试' }}</span><h2 class="question">{{ interview.job_snapshot.title }}</h2><p>简历：{{ interview.resume_snapshot.name }} · v{{ interview.resume_snapshot.number }}</p><form v-if="interview.status === 'active'" @submit.prevent="submitAnswer"><p>第 {{ interview.question_index+1 }} / {{ interview.questions.length }} 题</p><h3>{{ interview.questions[interview.question_index] }}</h3><label>你的回答<textarea v-model="answer" rows="8" required maxlength="10000" /></label><button class="primary" :disabled="busy || !answer.trim()">提交回答</button></form><template v-else><h3>本轮已完成</h3><p>表达线索得分均值：{{ interview.summary?.average }} / 100</p><p>请结合实际能力和人工反馈复盘，这不是招聘评价。</p><p v-for="s in interview.summary?.suggestions" :key="s">{{ s }}</p></template><button class="secondary export-interview" :disabled="busy" @click="download(`/interviews/${interview.id}/export`, '职途领航-面试复盘.json')">导出面试复盘</button></div><div class="card"><h2>回答与反馈</h2><p v-if="!interview.turns.length" class="muted">提交回答后查看反馈，刷新后可继续练习。</p><div v-for="(t,index) in interview.turns" :key="index" class="feedback"><h3>{{ index+1 }}. {{ t.question }}</h3><p class="answer-text">{{ t.answer }}</p><strong>表达线索 {{ t.feedback?.score }} / 100</strong><small>结构 {{ t.feedback?.clarity }}/4 · 方法 {{ t.feedback?.method }}/4 · 结果 {{ t.feedback?.result }}/4</small><blockquote>回答依据：{{ t.feedback?.evidence }}</blockquote><p>{{ t.feedback?.suggestion }}</p></div></div></div><div v-else class="card empty">选择已确认的简历和岗位，开始一轮练习。</div>
         </template>
       </template>
-      <ResumeDiagnosisWorkspace v-else-if="section === 'diagnosis'" :resumes="confirmedResumes" :initial-version-id="versionId" :model-configured="config.model_configured" />
       <template v-else-if="section === 'history'">
         <div class="heading"><div><h1>历史记录</h1><p>查看简历版本、匹配报告和面试记录。</p></div><button class="secondary" :disabled="busy" @click="run(load)">刷新记录</button></div>
         <ResumeVersionHistory :resumes="resumes" :busy="busy" @edit="editHistoricalVersion" @remove="removeResume($event.id, 'history')" />
@@ -581,26 +566,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.resume-list { max-width:none; margin:0; padding:0; border:0; background:transparent; }
-.resume-list-heading { display:flex; justify-content:space-between; align-items:end; gap:24px; margin:0 0 36px; padding:48px 0 0; background:none; }
-.resume-list-heading h1 { margin:0 0 14px; font-size:clamp(32px,4vw,56px); }
-.resume-list-heading p { color:var(--muted); margin:0; font-size:17px; }
-.resume-heading-actions { display:flex; gap:16px; align-items:end; }
-.resume-switch { margin:0; display:grid; gap:6px; font-size:12px; color:var(--muted); max-width:260px; }
-.resume-switch .styled-select { width:240px; }
-.resume-heading-actions > button { height:44px; }
-.resume-list-items { display:grid; margin:0; padding:0; list-style:none; }
-.resume-list-item { padding:36px; border:1px solid var(--ink); border-radius:16px 48px 48px 48px; background:white; box-shadow:0 12px 32px #080a0908; }
-.resume-list-open { display:block; width:100%; padding:0 0 26px; border:0; border-bottom:1px solid var(--line); background:transparent; color:inherit; text-align:left; }
-.resume-list-item strong { display:block; overflow-wrap:anywhere; font-size:28px; }
-.resume-list-item time { display:block; margin-top:6px; color:var(--muted); font-size:13px; }
-.resume-card-sections { display:grid; gap:28px; padding:28px 0 32px; }.resume-card-section h2 { margin:0 0 14px; font-size:18px; }.resume-card-section p { margin:0; color:var(--body); line-height:1.8; white-space:pre-wrap; overflow-wrap:anywhere; }.resume-card-section > .muted { color:var(--muted); }.resume-card-entry + .resume-card-entry { margin-top:18px; }.resume-card-entry > div { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:6px; }.resume-card-entry h3 { margin:0; font-size:15px; }.resume-card-entry time { font-size:12px; margin:0; }
-.resume-list-actions { display:flex; flex-wrap:wrap; gap:14px; }.resume-list-actions button:last-child { background:var(--mint); border-color:var(--ink); color:var(--ink); }
-@media(max-width:760px) { .resume-list-heading { flex-direction:column; align-items:stretch; padding-top:28px; }.resume-heading-actions { flex-wrap:wrap; }.resume-switch { flex:1; max-width:none; }.resume-switch .styled-select { width:100%; }.resume-list-item { padding:24px; }.resume-list-item strong { font-size:24px; }.resume-list-actions { gap:8px; }.resume-list-actions button { padding:9px 14px; } }
-
-.resume-delete-confirm { flex-basis: 100%; min-width: 0; padding: 16px; border: 1px solid #f1d4d7; border-radius: 10px; background: #fff6f6; }
+.resume-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.resume-actions button { white-space: nowrap; }
+.resume-delete-confirm { margin-top: 20px; padding: 16px; border: 1px solid #f1d4d7; border-radius: 10px; background: #fff6f6; }
 .resume-delete-confirm strong { color: #a82c36; }
 .resume-delete-confirm p { margin: 8px 0 16px; font-size: 13px; line-height: 1.7; }
-.resume-delete-confirm .resume-list-actions { justify-content: flex-end; }
+.resume-delete-confirm .resume-actions { justify-content: flex-end; }
 
 </style>

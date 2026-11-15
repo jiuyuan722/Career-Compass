@@ -36,7 +36,7 @@ input:focus,textarea:focus,select:focus { outline: 2px solid var(--focus); outli
 .card { border-color: var(--line); border-radius: 24px; box-shadow: none; }
 
 /* Full-bleed band: paints the colour edge to edge without affecting layout or scroll width. */
-.welcome-hero,.overview-heading,.dashboard-strip,.dashboard-interview,.heading:has(h1),.auth-shell,.resume-list-heading,.resume-entry-heading,.detail-header {
+.welcome-hero,.overview-heading,.dashboard-strip,.dashboard-interview,.heading:has(h1),.auth-shell,.resume-entry-heading,.detail-header {
   box-shadow: 0 0 0 100vmax var(--band, var(--mint-wash)); clip-path: inset(0 -100vmax); border-radius: 0 !important;
 }
 
@@ -85,7 +85,7 @@ input:focus,textarea:focus,select:focus { outline: 2px solid var(--focus); outli
 .auth-reason { color: var(--accent-ink); }.auth-card h2 { font-size: 26px; }
 
 /* Bands keep content aligned with the container edge. */
-.welcome-hero,.overview-heading,.dashboard-interview,.resume-list-heading,.resume-entry-heading,.detail-header { background: var(--mint-wash); border: 0; padding-left: 0 !important; padding-right: 0 !important; }
+.welcome-hero,.overview-heading,.dashboard-interview,.resume-entry-heading,.detail-header { background: var(--mint-wash); border: 0; padding-left: 0 !important; padding-right: 0 !important; }
 .dashboard-strip { --band: var(--ink); }
 .structured-resume,.resume-document { margin-top: 40px !important; }
 .resume-history { margin-top: 40px; }
@@ -148,12 +148,8 @@ input:focus,textarea:focus,select:focus { outline: 2px solid var(--focus); outli
 .journey-symbol { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--mint); font-size: 22px; }
 
 /* Resume */
-.resume-list { max-width: none; }
-.resume-list-heading,.resume-entry-heading { padding-top: 44px !important; padding-bottom: 40px !important; margin-bottom: 40px !important; }
-.resume-list-heading h1,.resume-entry-heading h1 { font-size: 38px !important; }
-.resume-list-heading { --band: #fff; }
-.resume-list-item { transition: border-color .15s, box-shadow .15s; }
-.resume-list-item:hover,.resume-list-item:focus-within { border-color: var(--ink) !important; box-shadow: var(--float); }
+.resume-entry-heading { padding-top: 44px !important; padding-bottom: 40px !important; margin-bottom: 40px !important; }
+.resume-entry-heading h1 { font-size: 38px !important; }
 .resume-entry-card { border-radius: var(--card-shape) !important; transition: border-color .15s, box-shadow .15s; }
 .resume-entry-card:hover,.resume-entry-card:focus-within { border-color: var(--ink) !important; box-shadow: var(--float); }
 .resume-entry-icon { color: var(--ink); background: var(--mint) !important; border-radius: 50% 50% 50% 10px !important; }

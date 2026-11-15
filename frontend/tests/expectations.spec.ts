@@ -330,10 +330,13 @@ test('newer searches win and typing during a request remains unapplied', async (
   const input = page.getByRole('searchbox', { name: '搜索岗位', exact: true })
   const search = page.getByRole('button', { name: /^(查找岗位|查找中…)$/ })
   await input.fill('慢请求'); await search.click(); await slowSeen
+  const waiting = page.getByRole('status').filter({ hasText: '正在查找岗位' })
+  await expect(waiting.locator('.wait-spinner')).toBeVisible()
   await input.fill('快请求'); await search.click()
   await expect(page.locator('.job-catalog-card')).toContainText('快请求')
   releaseSlow(); await slowDone
   await expect(page.locator('.job-catalog-card')).toContainText('快请求')
+  await expect(waiting).toHaveCount(0)
   await input.fill('原关键词'); await search.click(); await typingSeen
   await input.fill('尚未提交的新关键词'); releaseTyping()
   await expect(page.locator('.job-catalog-card')).toContainText('原关键词')

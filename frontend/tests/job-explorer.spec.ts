@@ -11,15 +11,18 @@ test('search, expectations and explicit resume matching compose without automati
   const job = { id: 'explorer-job', title: 'Java 开发工程师', company: '测试企业', location: '郑州', salary: '8–12k', education: '本科', category: 'full_time', description: '岗位职责：1、参与 Java 业务系统开发；2、编写 SQL 并维护 MySQL 数据库。任职要求：1、具备 Java 基础；2、熟悉 MySQL。', published_at: '2026-11-10', description_quality: 'plain', source_url: 'https://example.com/jobs/explorer' }
   const searches: URLSearchParams[] = []
   const matching: Record<string, unknown>[] = []
+  let finishMatch!: () => void
+  const pendingMatch = new Promise<void>(resolve => { finishMatch = resolve })
   await page.route('**/api/v1/shared-jobs', route => route.fulfill({ json: Array.from({ length: 4 }, (_, index) => ({ ...job, id: `${job.id}-${index}`, title: index ? `岗位 ${index + 1}` : job.title })) }))
   await page.route('**/api/v1/shared-jobs?*', route => {
     const params = new URL(route.request().url()).searchParams
     searches.push(params)
     return route.fulfill({ json: params.get('keyword') === '空结果' ? [] : [job] })
   })
-  await page.route('**/api/v1/recommendations', route => {
+  await page.route('**/api/v1/recommendations', async route => {
     const criteria = route.request().postDataJSON()
     matching.push(criteria)
+    await pendingMatch
     return route.fulfill({ json: { id: 'match-demo', criteria, engine: 'rules', note: '', jobs: [{ job, priority_score: 80, priority: '优先关注', coverage: 0.8, items: [{ requirement: 'Java', status: 'supported', resume_evidence: '校园服务平台使用 Java 和 MySQL', explanation: '', job_evidence: 'Java' }] }] } })
   })
   await page.goto('/?section=recommend')
@@ -65,7 +68,13 @@ test('search, expectations and explicit resume matching compose without automati
   await selectStyled(page, '选择已保存简历', version.name)
   expect(matching).toHaveLength(0)
   await page.getByRole('button', { name: '开始匹配', exact: true }).click()
+  const waiting = workspace.getByRole('status').filter({ hasText: '正在匹配简历' })
+  try {
+    await expect(waiting.locator('.wait-spinner')).toBeVisible()
+    await expect(workspace.getByRole('button', { name: '匹配中…', exact: true })).toBeDisabled()
+  } finally { finishMatch() }
   await expect(cards.locator('.match-evidence')).toContainText('校园服务平台使用 Java 和 MySQL')
+  await expect(waiting).toHaveCount(0)
   expect(matching.at(-1)).toMatchObject({ keyword: 'Java', expectation_id: expectationId, resume_version_id: version.id })
   await page.getByRole('button', { name: '取消匹配', exact: true }).click()
   await expect(cards.locator('.match-evidence')).toHaveCount(0)

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { openResume } from './helpers'
 
 test('local OCR supports image resume and material confirmation, persistence and deletion', async ({ page }) => {
   await page.setContent('<div id="sample" style="width:1000px;padding:40px;background:white;color:black;font:44px SimHei,sans-serif;line-height:1.8">姓名：张三<br>证书编号：ABC123<br>发证机构：测试学校</div>')
@@ -29,5 +30,6 @@ test('local OCR supports image resume and material confirmation, persistence and
   expect((await page.request.get('/api/v1/materials')).ok()).toBe(true)
   await page.getByRole('button', { name: '我的简历', exact: true }).click()
   await page.getByLabel('上传已有简历', { exact: true }).setInputFiles({ name: '简历.png', mimeType: 'image/png', buffer })
+  await openResume(page, '简历')
   await expect(page.getByRole('region', { name: '个人信息', exact: true }).getByLabel('姓名', { exact: true })).toHaveValue('张三', { timeout: 60000 })
 })
