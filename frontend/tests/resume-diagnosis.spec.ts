@@ -19,17 +19,32 @@ test('diagnosis links original evidence and suggestions on desktop and mobile', 
   ]
   const report = { id: 'annotation-report', created_at: new Date().toISOString(), resume_version_id: saved.id, resume_snapshot: saved, mode: 'model', model: 'test', issues, note: '' }
   let hasReport = false
+  let finishDiagnosis!: () => void
+  const pendingDiagnosis = new Promise<void>(resolve => { finishDiagnosis = resolve })
   await page.route('**/api/v1/resume-diagnoses', async route => {
-    if (route.request().method() === 'POST') { hasReport = true; await route.fulfill({ json: report }) }
-    else await route.fulfill({ json: hasReport ? [report] : [] })
+    if (route.request().method() !== 'POST') return route.fulfill({ json: hasReport ? [report] : [] })
+    await pendingDiagnosis
+    hasReport = true
+    await route.fulfill({ json: report })
   })
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/?section=diagnosis')
+  await expect(page).toHaveURL(/section=resume/)
+  const nav = page.getByRole('navigation', { name: '主导航' })
+  await expect(nav.getByRole('button', { name: '简历诊断', exact: true })).toHaveCount(0)
+  await expect(nav.getByRole('button', { name: '我的简历', exact: true })).toHaveAttribute('aria-current', 'page')
   const resume = page.getByRole('article', { name: '简历正文' })
   await expect(resume).toContainText('校园交易平台')
   await expect(resume.locator('.diagnosis-mark')).toHaveCount(0)
-  await page.getByRole('button', { name: '开始诊断', exact: true }).click()
+  const start = page.getByRole('button', { name: '开始诊断', exact: true })
+  await start.click()
+  const waiting = page.getByRole('region', { name: '正在诊断简历' })
+  try {
+    await expect(waiting.locator('.wait-spinner')).toBeVisible()
+    await expect(start).toBeDisabled()
+  } finally { finishDiagnosis() }
   await expect(page.getByText('项待处理', { exact: true })).toBeVisible()
+  await expect(waiting).toHaveCount(0)
   await expect(resume.locator('.diagnosis-mark')).toHaveCount(2)
   const tabs = page.locator('.issue-tab')
   await tabs.nth(1).click()
@@ -67,14 +82,15 @@ test('resume diagnosis history survives reload and follows resume deletion', asy
   } })).json()
   await page.goto('/')
   const nav = page.getByRole('navigation', { name: '主导航' })
-  await nav.getByRole('button', { name: '简历诊断', exact: true }).click()
-  await expect(page.getByRole('combobox', { name: '简历版本' })).toHaveAttribute('aria-valuetext', saved.id)
+  await nav.getByRole('button', { name: '我的简历', exact: true }).click()
+  const diagnosis = page.waitForRequest(request => request.url().endsWith('/resume-diagnoses') && request.method() === 'POST')
   await page.getByRole('button', { name: '基础检查' }).click()
+  expect((await diagnosis).postDataJSON()).toMatchObject({ resume_version_id: saved.id, mode: 'rules' })
   await expect(page.getByText('项待处理')).toBeVisible()
   await page.getByText('查看诊断时的简历快照').click()
   await expect(page.locator('.diagnosis-snapshot pre')).toContainText('完成数据清洗')
   await page.reload()
-  await nav.getByRole('button', { name: '简历诊断', exact: true }).click()
+  await nav.getByRole('button', { name: '我的简历', exact: true }).click()
   await expect(page.getByRole('region', { name: '诊断记录' })).toContainText('诊断专用简历')
   await page.getByRole('button', { name: '诊断记录', exact: true }).click()
   page.on('dialog', dialog => dialog.accept())
@@ -89,7 +105,7 @@ test('resume diagnosis history survives reload and follows resume deletion', asy
   expect(await (await page.request.get('/api/v1/resume-diagnoses')).json()).toEqual([])
 })
 
-test('resume list diagnosis opens its own latest version and delete preserves the warning', async ({ page }) => {
+test('diagnosis and deletion follow the selected resume', async ({ page }) => {
   expect((await page.request.post('/api/v1/auth/register', { data: { username: `list-diagnosis-${Date.now()}`, password: 'workflow-test-123' } })).ok()).toBe(true)
   const versions: string[] = []
   for (const name of ['简历甲', '简历乙']) {
@@ -99,20 +115,27 @@ test('resume list diagnosis opens its own latest version and delete preserves th
   }
   await page.goto('/')
   await selectStyled(page, '切换简历', '简历甲')
-  await page.getByRole('button', { name: '简历诊断 简历甲', exact: true }).click()
-  await expect(page.getByRole('combobox', { name: '简历版本' })).toHaveAttribute('aria-valuetext', versions[0]!)
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的简历', exact: true }).click()
+  await expect(page.getByRole('article', { name: '简历正文' })).toContainText('简历甲的项目经历')
+  const diagnosis = page.waitForRequest(request => request.url().endsWith('/resume-diagnoses') && request.method() === 'POST')
+  await page.getByRole('button', { name: '基础检查', exact: true }).click()
+  expect((await diagnosis).postDataJSON()).toMatchObject({ resume_version_id: versions[0] })
+  await expect(page.getByRole('heading', { name: '诊断完成', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '删除 简历甲', exact: true }).click()
   const confirmation = page.getByRole('group', { name: '删除 简历甲确认', exact: true })
   await expect(confirmation).toContainText('诊断')
   await confirmation.getByRole('button', { name: '确认删除', exact: true }).click()
-  await expect(page.getByRole('button', { name: '打开 简历甲', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '打开 简历乙', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '编辑 简历甲', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '编辑 简历乙', exact: true })).toBeVisible()
+  await expect(page.getByRole('article', { name: '简历正文' })).toContainText('简历乙的项目经历')
+  await expect(page.getByRole('region', { name: '诊断记录' })).toContainText('暂无诊断记录')
 })
 
 test('stale backend diagnosis endpoint shows a recovery action instead of Not Found', async ({ page }) => {
   const username = `stale-diagnosis-${Date.now()}`
   expect((await page.request.post('/api/v1/auth/register', { data: { username, password: 'workflow-test-123' } })).ok()).toBe(true)
+  expect((await page.request.post('/api/v1/resumes/structured', { data: {
+    request_id: crypto.randomUUID(), resume: { name: '测试简历', content: { advantages: '使用 SQL 分析数据' } },
+  } })).ok()).toBe(true)
   let attempts = 0
   await page.route('**/api/v1/resume-diagnoses', async route => {
     if (route.request().method() !== 'GET') return route.continue()
@@ -121,8 +144,7 @@ test('stale backend diagnosis endpoint shows a recovery action instead of Not Fo
       ? { status: 404, json: { detail: 'Not Found' } }
       : { status: 200, json: [] })
   })
-  await page.goto('/')
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '简历诊断' }).click()
+  await page.goto('/?section=resume')
   await expect(page.getByRole('alert')).toContainText('后端版本未更新')
   await expect(page.getByRole('alert')).not.toContainText('Not Found')
   await expect(page.getByRole('alert')).toHaveCount(0)

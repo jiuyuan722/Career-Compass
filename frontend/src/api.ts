@@ -33,14 +33,45 @@ export function errorMessage(detail: unknown): string {
   if (Array.isArray(detail)) return detail.map(d => typeof d?.msg === 'string' ? d.msg : '输入格式不正确').join('；')
   return '请求失败，请稍后重试'
 }
-export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function request(path: string, options: RequestInit = {}) {
   const response = await fetch(`/api/v1${path}`, { credentials: 'same-origin', ...options, headers: options.body instanceof FormData ? options.headers : { 'Content-Type': 'application/json', ...options.headers } })
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
     throw new Error(errorMessage(data.detail))
   }
+  return response
+}
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await request(path, options)
   if (response.status === 204) return undefined as T
   return response.json()
+}
+
+type ResumeUploadEvent = { progress: 25 | 50 | 75 } | { progress: 100; resume: Resume } | { detail: unknown }
+export async function uploadResume(form: FormData, onParsingStart: () => void): Promise<Resume> {
+  const mediaType = 'application/x-ndjson'
+  const response = await request('/resumes', { method: 'POST', body: form, headers: { Accept: mediaType } })
+  if (!response.headers.get('content-type')?.startsWith(mediaType)) return response.json()
+
+  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
+  if (!reader) throw new Error('未收到简历解析结果，请检查简历列表后重试。')
+  let pending = ''
+  try {
+    while (true) {
+      const chunk = await reader.read()
+      if (chunk.done) throw new Error('未收到简历解析结果，请检查简历列表后重试。')
+      const lines = (pending + chunk.value).split('\n')
+      pending = lines.pop() ?? ''
+      for (const line of lines) {
+        const event: ResumeUploadEvent = JSON.parse(line)
+        if ('detail' in event) throw new Error(errorMessage(event.detail))
+        if ('resume' in event) return event.resume
+        if (event.progress === 25) onParsingStart()
+      }
+    }
+  } finally {
+    void reader.cancel().catch(() => {})
+  }
 }
 export const json = (method: string, body?: unknown): RequestInit => ({ method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
 export function currentVersion(resumes: Resume[], id: string): Version | undefined {

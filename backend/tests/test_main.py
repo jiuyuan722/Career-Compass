@@ -93,6 +93,27 @@ def test_upload_auto_saves_usable_first_version_and_later_edits_are_immutable(si
     assert old == original
     assert signed.get('/api/v1/resumes/' + resume['id'] + '/file').content == 'SQL\n参与课程项目'.encode()
 
+def test_upload_progress_reports_completed_steps_and_saved_result(signed):
+    raw = '参与 SQL 课程项目'.encode()
+    with signed.stream('POST', '/api/v1/resumes', headers={'Accept': 'application/x-ndjson'}, files={'file': ('resume.txt', raw, 'text/plain')}) as response:
+        assert response.status_code == 200
+        assert response.headers['content-type'] == 'application/x-ndjson'
+        received, extracted, structured, saved = map(json.loads, response.iter_lines())
+    assert [received, extracted, structured] == [{'progress': 25}, {'progress': 50}, {'progress': 75}]
+    assert saved['progress'] == 100
+    assert saved['resume']['versions'][0]['auto_saved'] is True
+    assert signed.get('/api/v1/resumes').json() == [saved['resume']]
+    assert signed.get('/api/v1/resumes/' + saved['resume']['id'] + '/file').content == raw
+
+
+def test_upload_progress_reports_extraction_failure_without_saving(signed, tmp_path):
+    with signed.stream('POST', '/api/v1/resumes', headers={'Accept': 'application/x-ndjson'}, files={'file': ('empty.txt', b'   ', 'text/plain')}) as response:
+        received, error = map(json.loads, response.iter_lines())
+    assert received == {'progress': 25}
+    assert '未提取到文字' in error['detail'] and 'progress' not in error
+    assert signed.get('/api/v1/resumes').json() == []
+    assert list((tmp_path / 'files').iterdir()) == []
+
 @pytest.mark.parametrize('kind', ['pdf', 'docx'])
 def test_real_document_extraction(signed, kind):
     if kind == 'pdf':

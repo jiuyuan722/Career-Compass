@@ -20,7 +20,7 @@ function selectFile(event: Event) {
       <article class="resume-entry-card" @dragover.prevent @drop.prevent="!busy && $event.dataTransfer?.files[0] && emit('upload', $event.dataTransfer.files[0])">
         <span class="resume-entry-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m-4 4 4-4 4 4M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5" /></svg></span>
         <h2>已有简历？直接导入</h2>
-        <p>选择文件或拖拽到此处，导入后核对简历内容。</p>
+        <p>选择文件或拖拽到此处，解析成功后自动保存。</p>
         <small>支持 DOC、DOCX、PDF（含扫描件）、TXT、PNG、JPEG，最大 5 MB</small>
         <button type="button" class="primary" :disabled="busy" @click="fileInput?.click()">选择文件</button>
         <input ref="fileInput" class="resume-file-input" type="file" accept=".doc,.docx,.pdf,.txt,.png,.jpg,.jpeg" aria-label="上传已有简历" :disabled="busy" @change="selectFile">

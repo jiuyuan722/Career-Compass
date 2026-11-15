@@ -20,7 +20,7 @@ test('dropdowns use custom panels matching expectation controls across pages', a
   await page.getByRole('button', { name: '返回', exact: true }).click()
   const selects = [
     ['岗位推荐', page.getByRole('combobox', { name: '选择已保存简历', exact: true })],
-    ['简历诊断', page.getByRole('combobox', { name: '简历版本', exact: true })],
+    ['我的简历', page.getByRole('combobox', { name: '切换简历', exact: true })],
     ['模拟面试', page.getByRole('combobox', { name: '简历版本', exact: true })],
     ['模拟面试', page.getByRole('combobox', { name: '目标岗位', exact: true })],
     ['就业材料', page.getByRole('combobox', { name: '上传材料类型', exact: true })],
@@ -36,13 +36,9 @@ test('dropdowns use custom panels matching expectation controls across pages', a
     expect(style.border).toBe(referenceStyle.border)
     await select.click()
     await expect(select).toHaveAttribute('aria-expanded','true')
-    const focusedStyle = await select.evaluate(element => {
-      const computed = getComputedStyle(element)
-      return { outline: computed.outlineStyle, border: computed.borderTopColor, shadow: computed.boxShadow }
-    })
-    expect(focusedStyle.outline).toBe('none')
-    expect(focusedStyle.border).not.toBe(style.borderColor)
-    expect(focusedStyle.shadow).toContain('236, 255, 224')
+    await expect(select).toHaveCSS('outline-style', 'none')
+    await expect(select).not.toHaveCSS('border-top-color', style.borderColor)
+    await expect(select).toHaveCSS('box-shadow', /236, 255, 224/)
     const panelRadius = await page.locator('.styled-select-panel').evaluate(element => getComputedStyle(element).borderRadius)
     expect(panelRadius).toBe(referenceStyle.panelRadius)
     await page.keyboard.press('Escape')

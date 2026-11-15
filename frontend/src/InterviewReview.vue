@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Interview } from './api'
+import ProcessingIndicator from './ProcessingIndicator.vue'
 const props = defineProps<{ session: Interview }>()
 const moduleGroups = computed(() => {
   const grouped = new Map<string, { module: string; turns: { turn: Interview['turns'][number]; index: number }[] }>()
@@ -19,7 +20,8 @@ const moduleGroups = computed(() => {
       <div class="review-introduction"><span class="review-kicker">INTERVIEW REVIEW</span>
       <h2>{{ session.job_snapshot.title }}</h2>
       <p>{{ session.job_snapshot.company }} · {{ session.resume_snapshot.name }}</p>
-      <span class="pill">{{ session.status === 'completed' ? '已完成' : '未完成 · 阶段复盘' }}</span>
+      <ProcessingIndicator v-if="session.status === 'reviewing' && !session.voice_error" label="正在生成复盘" />
+      <span v-else class="pill">{{ session.status === 'completed' ? '已完成' : '未完成 · 阶段复盘' }}</span>
       <p v-if="session.summary?.average == null">{{ session.scoring_version === 'evidence-v2' ? '尚未完整评估，暂不生成全场总分。' : '暂无可评价的回答。' }}</p></div>
       <div v-if="session.summary?.average != null" class="score-ring"><p class="review-score">{{ session.scoring_version === 'evidence-v2' ? session.summary.average.toFixed(1) : session.summary.average }} <small>/ 100</small></p><span>{{ session.summary.grade || '面试评分' }}</span></div>
     </section>

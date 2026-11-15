@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { chooseFilter } from './helpers'
+import { chooseFilter, resumeList } from './helpers'
 import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 
@@ -22,9 +22,8 @@ test('new account completes and restores the job preparation workflow', async ({
   const fileInput = page.getByLabel('上传已有简历')
   await expect(fileInput).toBeEnabled()
   await fileInput.setInputFiles({ name: 'resume.txt', mimeType: 'text/plain', buffer: Buffer.from('个人优势\nSQL\n目标是改进课程体验，通过分析数据验证结果。') })
-  await expect(page.getByRole('region', { name: '个人优势', exact: true })).toContainText('SQL')
-  await page.getByRole('button', { name: '保存简历' }).click()
-  await expect(page.locator('.banner.success')).toContainText('简历已保存')
+  await expect(resumeList(page).getByRole('button', { name: '编辑 resume', exact: true })).toBeEnabled()
+  await expect(page.locator('.banner.success')).toContainText('简历已自动保存')
   await page.route('**/api/v1/recommendations', async route => {
     if (route.request().method() !== 'POST') return route.continue()
     await route.fulfill({ json: { id: 'recommendation-e2e', criteria: { category: 'internship', location: '郑州' }, engine: 'literal-evidence-ranking-v1', note: '按已确认简历中的字面证据排序，不代表录用概率。', jobs: [{ job: { id: 'shared-e2e', title: 'Python 实习生', company: '示例企业', location: '郑州', salary: '2000-4000', category: 'internship', description: 'Python', source: '郑州大学就业网', source_url: 'https://job.zzu.edu.cn/job/view/id/123', last_checked_at: '2026-10-27T00:00:00Z' }, priority_score: 50, coverage: 100, priority: '优先关注', items: [{ requirement: 'Python', status: '满足', explanation: '字面证据命中', job_evidence: 'Python', resume_evidence: 'Python' }] }] } })
@@ -52,7 +51,7 @@ test('new account completes and restores the job preparation workflow', async ({
   await targetDetails.getByRole('button', { name: '返回', exact: true }).click()
   await expect(nav.getByRole('button', { name: '匹配分析', exact: true })).toHaveCount(0)
   await nav.getByRole('button', { name: '总览', exact: true }).click()
-  await nav.getByRole('button', { name: '简历诊断', exact: true }).click()
+  await nav.getByRole('button', { name: '我的简历', exact: true }).click()
   await page.getByRole('button', { name: '基础检查', exact: true }).click()
   await expect(page.getByText('项待处理')).toBeVisible()
   await page.getByRole('button', { name: '返回诊断记录', exact: true }).click()
@@ -72,7 +71,7 @@ test('new account completes and restores the job preparation workflow', async ({
   await page.screenshot({ path: 'test-results/history-desktop.png', fullPage: true })
   await page.setViewportSize({ width: 390, height: 844 })
   await nav.getByRole('button', { name: '我的简历', exact: true }).click()
-  await expect(page.getByRole('region', { name: '简历列表' })).toBeVisible()
+  await expect(page.getByRole('region', { name: '简历工作台' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await page.screenshot({ path: 'test-results/resume-mobile.png', fullPage: true })
   expect(errors).toEqual([])

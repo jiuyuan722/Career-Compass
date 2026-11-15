@@ -6,23 +6,23 @@ async function upload(page: import('@playwright/test').Page, marker: string) {
   await page.goto('/')
   const source = `📄 ${marker}-${Date.now()}\n张华\nzhang@example.com\n13800000000\n项目经历\n项目名称：真实项目\n描述：使用 SQL 清洗数据${marker.includes('INTENT') ? '\n求职意向：Java工程师，意向城市：郑州，期望月薪：8000元' : ''}`
   await page.getByLabel('上传已有简历').setInputFiles({ name: 'deepseek.txt', mimeType: 'text/plain', buffer: Buffer.from(source) })
-  await expect(page.getByRole('region', { name: '核对并补充简历', exact: true })).toBeVisible()
+  await expect(resumeList(page).getByRole('button', { name: '编辑 deepseek', exact: true })).toBeEnabled()
 }
 
 test('configured DeepSeek automatically fills sections after text extraction', async ({ page }) => {
   await upload(page, 'DS_UI_AUTO')
-  await expect(page.getByRole('region', { name: '个人信息', exact: true }).getByLabel('姓名', { exact: true })).toHaveValue('张华')
-  await expect(page.getByRole('region', { name: '智能填充', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: '保存简历' }).click()
-  await expect(resumeList(page)).toBeVisible()
   const saved = (await (await page.request.get('/api/v1/resumes')).json())[0].versions[0]
   expect(saved.content.personal.email).toBe('zhang@example.com')
+  await openResume(page, 'deepseek')
+  await expect(page.getByRole('region', { name: '个人信息', exact: true }).getByLabel('姓名', { exact: true })).toHaveValue('张华')
+  await expect(page.getByRole('region', { name: '智能填充', exact: true })).toHaveCount(0)
 })
 
 test('model failure has no refill entry and manual clearing and deleted records survive navigation', async ({ page }) => {
   const refillRequests: string[] = []
   page.on('request', request => { if (request.url().endsWith('/autofill')) refillRequests.push(request.url()) })
   await upload(page, 'DS_UI_RETRY')
+  await openResume(page, 'deepseek')
   await expect(page.getByRole('region', { name: '核对并补充简历' }).getByRole('alert')).toContainText('手动补充')
   const personal = page.getByRole('region', { name: '个人信息', exact: true })
   await personal.getByLabel('姓名', { exact: true }).fill('人工核对姓名')
@@ -49,6 +49,7 @@ test('model failure has no refill entry and manual clearing and deleted records 
 
 test('manually confirmed expectations survive navigation without appending the original AI intent', async ({ page }) => {
   await upload(page, 'DS_UI_RETRY_INTENT')
+  await openResume(page, 'deepseek')
   const section = page.getByRole('region', { name: '期望职位', exact: true })
   await section.getByRole('button', { name: '编辑期望职位' }).click()
   await section.getByRole('button', { name: '移除意向城市：郑州' }).click()
@@ -71,14 +72,12 @@ test('manually confirmed expectations survive navigation without appending the o
 test('resume diagnosis uses configured DeepSeek and interview opens device check', async ({ page }) => {
   await upload(page, 'DS_UI_AUTO')
   expect((await page.request.post('/api/v1/jobs', { data: { title: '分析岗位', company: '测试单位', description: 'SQL', confirmed: true } })).ok()).toBe(true)
-  await page.getByRole('button', { name: '保存简历' }).click()
-  await expect(resumeList(page)).toBeVisible()
   await page.reload()
   const nav = page.getByRole('navigation', { name: '主导航' })
   await nav.getByRole('button', { name: '总览', exact: true }).click()
-  await nav.getByRole('button', { name: '简历诊断', exact: true }).click()
-  await page.getByRole('button', { name: 'AI 诊断', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '项目经历', exact: true })).toBeVisible()
+  await nav.getByRole('button', { name: '我的简历', exact: true }).click()
+  await page.getByRole('button', { name: '开始诊断', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '诊断完成', exact: true })).toBeVisible()
   const reports = await (await page.request.get('/api/v1/resume-diagnoses')).json()
   expect(reports[0].provider).toBe('deepseek')
   expect(reports[0].issues[0].quote).toBe('SQL')

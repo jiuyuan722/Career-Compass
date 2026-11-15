@@ -14,7 +14,7 @@ test('V2 partial review and history retry preserve evidence and hide total', asy
   let retried = 0
   await page.route('**/api/v1/interviews/v2-review/retry', route => {
     retried++
-    saved = { ...saved, status: 'completed', summary, voice_error: undefined }
+    saved = { ...saved, summary, voice_error: undefined }
     return route.fulfill({ json: saved })
   })
   await page.goto('/')
@@ -24,6 +24,8 @@ test('V2 partial review and history retry preserve evidence and hide total', asy
   await page.getByRole('button', { name: '历史记录', exact: true }).click()
   await page.getByRole('button', { name: '查看复盘', exact: true }).click()
   const review = page.getByRole('region', { name: '面试复盘' })
+  const reviewing = review.getByRole('status').filter({ hasText: '正在生成复盘' })
+  await expect(reviewing).toHaveCount(0)
   await expect(review).toContainText('已评估权重 10%')
   await expect(page.locator('.review-score')).toHaveCount(0)
   await expect(review).toContainText('待补充：工具实操')
@@ -33,7 +35,10 @@ test('V2 partial review and history retry preserve evidence and hide total', asy
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.getByRole('button', { name: '重试 AI 处理', exact: true }).click()
+  await expect(reviewing.locator('.wait-spinner')).toBeVisible()
   expect(retried).toBe(1)
+  saved = { ...saved, status: 'completed' }
+  await expect(reviewing).toHaveCount(0)
   await expect(page.getByRole('button', { name: '重试 AI 处理', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: '返回历史记录', exact: true }).click()
   await expect(page.locator('.saved-session')).toContainText('已完成')

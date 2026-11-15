@@ -7,6 +7,7 @@ async function start(page: import('@playwright/test').Page, text: string, expect
   for (const filters of expectations) expect((await page.request.post('/api/v1/job-expectations', { data: { filters } })).ok()).toBe(true)
   await page.goto('/')
   await page.getByLabel('上传已有简历').setInputFiles({ name: 'structured.txt', mimeType: 'text/plain', buffer: Buffer.from(text) })
+  await openResume(page, 'structured')
   await expect(page.getByRole('region', { name: '核对并补充简历', exact: true })).toBeVisible()
 }
 
@@ -215,7 +216,7 @@ test('returning from recommendations refreshes clean shared expectations without
   expect((await (await page.request.get('/api/v1/resumes')).json())[0].versions).toHaveLength(1)
 })
 
-test('saving a separate upload applies the union after saving a manual resume', async ({ page }) => {
+test('automatically saving an upload preserves the union of existing expectations', async ({ page }) => {
   expect((await page.request.post('/api/v1/auth/register', { data: { username: `cross-entry-${Date.now()}`, password: 'workflow-test-123' } })).ok()).toBe(true)
   await page.goto('/')
   await page.getByRole('button', { name: '立即填写', exact: true }).click()
@@ -225,10 +226,10 @@ test('saving a separate upload applies the union after saving a manual resume', 
   await page.getByRole('button', { name: '保存简历', exact: true }).click()
   await expect(resumeList(page)).toBeVisible()
   expect((await page.request.post('/api/v1/job-expectations', { data: { filters: { positions: ['Python'], locations: ['上海'] } } })).ok()).toBe(true)
+  await page.reload()
   await page.getByRole('button', { name: '上传简历', exact: true }).click()
   await page.getByLabel('上传已有简历').setInputFiles({ name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('个人优势\n新的真实数据分析经历') })
-  await page.getByRole('button', { name: '保存简历' }).click()
-  await expect(resumeList(page)).toBeVisible()
+  await expect(resumeList(page).getByRole('button', { name: '编辑 new', exact: true })).toBeEnabled()
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '岗位推荐', exact: true }).click()
   await expect(page.locator('.expectation-chip')).toHaveCount(2)
 })

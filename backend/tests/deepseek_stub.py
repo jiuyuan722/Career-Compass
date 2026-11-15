@@ -42,6 +42,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(503, {'error': 'First extraction intentionally unavailable'})
             if 'DS_UI_RETRY' in source:
                 time.sleep(.3)
+            if 'DS_UI_SLOW_UPLOAD' in source:
+                time.sleep(2)
             project = '项目经历\n项目名称：真实项目\n描述：使用 SQL 清洗数据'
             value = {'personal': {
                 'name': {'value': '张华', 'quote': '张华'},

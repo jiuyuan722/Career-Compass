@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, json } from './api'
 import type { Interview } from './api'
 import { mergeTranscript } from './transcript'
+import ProcessingIndicator from './ProcessingIndicator.vue'
 
 const props = defineProps<{ session: Interview; microphoneDeviceId?: string; speakerDeviceId?: string; textOnly?: boolean; autoConnect?: boolean }>()
 const emit = defineEmits<{ updated: [session: Interview]; elapsed: [seconds: number]; clockRunning: [running: boolean]; exitRequest: []; announcement: [text: string] }>()
@@ -27,6 +28,7 @@ const lastTurn = computed(() => props.session.turns.at(-1))
 const label = computed(() => ({ disconnected: '尚未连接', connecting: '正在连接', paused: '已暂停',
   synthesizing: '准备播报', speaking: '面试官正在提问', listening: muted.value ? '麦克风已关闭' : '请回答',
   finalizing: '正在确认转写', generating: '准备下一题', finished: '生成面试复盘', ready: '问题已就绪' }[state.value] || '语音面试'))
+const processingAnswer = computed(() => state.value === 'finalizing' || state.value === 'generating')
 let socket: WebSocket | undefined
 let heartbeat: ReturnType<typeof setInterval> | undefined
 let audio: AudioContext | undefined
@@ -354,7 +356,7 @@ onBeforeUnmount(() => { destroyed = true; if (openingTimer) clearTimeout(opening
 <template>
   <section class="voice-panel" aria-label="实时语音面试">
     <header class="response-heading"><h2>实时语音回答</h2><div class="voice-wave" :class="{ active: state === 'listening' && !muted }" aria-hidden="true"><i v-for="n in 9" :key="n" :style="{ '--n': n }" /></div></header>
-    <div class="voice-status" role="status"><span :class="['voice-dot', { live: state === 'listening' && !muted }]" />{{ label }}</div>
+    <div v-if="!processingAnswer" class="voice-status" role="status"><span :class="['voice-dot', { live: state === 'listening' && !muted }]" />{{ label }}</div>
     <p v-if="error" class="banner error" role="alert">{{ error }}</p>
     <template v-if="!connected">
       <p class="muted">{{ connecting ? '正在自动连接语音面试…' : '连接中断后可重试；原始录音不会保存。' }}</p>
@@ -363,6 +365,7 @@ onBeforeUnmount(() => { destroyed = true; if (openingTimer) clearTimeout(opening
     <template v-else>
       <Teleport v-if="session.status === 'active'" to="#interview-device-controls" defer><button type="button" class="secondary" :disabled="!['listening', 'paused'].includes(state)" @click="toggleMute">{{ muted ? '打开麦克风' : '关闭麦克风' }}</button></Teleport>
       <Teleport v-if="session.status === 'active'" to="#interview-room-controls" defer><div class="voice-controls">
+        <ProcessingIndicator v-if="processingAnswer" :label="label" />
         <button v-if="session.modules?.[session.question_index] === '反向提问'" type="button" class="secondary" :disabled="!['listening', 'paused'].includes(state)" @click="skipReverse">跳过反向提问</button>
         <button type="button" class="primary" :disabled="!['listening', 'paused'].includes(state)" @click="answerEnd">回答结束</button>
 

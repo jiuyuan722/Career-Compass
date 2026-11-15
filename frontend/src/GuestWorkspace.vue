@@ -9,16 +9,17 @@ import HomeIntroduction from './HomeIntroduction.vue'
 import JobCatalogCard from './JobCatalogCard.vue'
 import StyledSelect from './StyledSelect.vue'
 import InterviewAvatar from './InterviewAvatar.vue'
+import ProcessingIndicator from './ProcessingIndicator.vue'
 const guestInterviewMinutes = ref(40)
 const interviewDurations = [15, 20, 30, 40, 45, 60].map(value => ({ value, label: `${value} 分钟` }))
 const props = defineProps<{ section: string }>()
 const emit = defineEmits<{ navigate: [section: string]; login: [reason: string] }>()
 const features = [
-  { key: 'resume', number: '01', title: '我的简历', text: '上传已有简历，或从教育、项目与经历开始填写。', action: '整理简历' },
+  { key: 'resume', number: '01', title: '我的简历', text: '上传或填写简历，登录后查看简历诊断建议。', action: '整理简历' },
   { key: 'recommend', number: '02', title: '岗位推荐', text: '发现真实岗位，按求职方向筛选值得投入的机会。', action: '浏览岗位' },
   { key: 'interview', number: '03', title: '模拟面试', text: '围绕个人经历与目标岗位，练习专业能力和表达。', action: '了解面试' },
   { key: 'jobs', number: '04', title: '目标岗位', text: '把感兴趣的岗位集中保存，为每个机会做好准备。', action: '查看目标岗位' },
-  { key: 'diagnosis', number: '05', title: '简历诊断', text: '检查简历的表达、结构和经历证据，找到改进方向。', action: '了解诊断' },
+  { key: 'diagnosis', destination: 'resume', number: '05', title: '简历诊断', text: '检查简历的表达、结构和经历证据，找到改进方向。', action: '了解诊断' },
   { key: 'materials', number: '06', title: '就业材料', text: '提取证书、协议及扫描件文字，对照原件核对。', action: '查看材料工具' },
 ]
 const keyword = ref('')
@@ -65,7 +66,7 @@ onBeforeUnmount(() => controller?.abort())
       <div class="dashboard-strip"><span>简历准备</span><span>岗位探索</span><span>面试练习</span></div>
       <PreparationCards @navigate="emit('navigate', $event)" />
       <section class="dashboard-interview"><div><span class="section-kicker">模拟面试</span><h2>先练习，<br>再从容开口。</h2><p>围绕项目、实习与岗位专业能力，练习表达。</p><button class="link" @click="emit('navigate', 'interview')">进入模拟面试 →</button></div><div class="dashboard-question"><div class="dashboard-question-title"><span class="journey-symbol">AI</span><strong>AI 面试官</strong></div><blockquote>请介绍一个你在项目中解决的关键问题。</blockquote><span class="dashboard-wave" aria-hidden="true">▁ ▃ ▅ ▂ ▆ ▃ ▁ ▄ ▂ ▅</span></div></section>
-      <section class="guest-features" aria-label="更多功能"><header class="feature-heading"><span class="section-kicker">求职工具</span><h2>继续准备。</h2></header><div class="feature-grid"><article v-for="item in features.slice(3)" :key="item.key" class="feature-tile"><span class="feature-number">{{ item.number }}</span><h3>{{ item.title }}</h3><p>{{ item.text }}</p><button class="link" @click="emit('navigate', item.key)">{{ item.action }} →</button></article></div></section>
+      <section class="guest-features" aria-label="更多功能"><header class="feature-heading"><span class="section-kicker">求职工具</span><h2>继续准备。</h2></header><div class="feature-grid"><article v-for="item in features.slice(3)" :key="item.key" class="feature-tile"><span class="feature-number">{{ item.number }}</span><h3>{{ item.title }}</h3><p>{{ item.text }}</p><button class="link" @click="emit('navigate', item.destination || item.key)">{{ item.action }} →</button></article></div></section>
       <div class="planned-features"><span>更多成长方向</span><p>用户能力画像 · 研究生精准育人与就业</p><small>规划中</small></div>
     </template>
 
@@ -76,7 +77,8 @@ onBeforeUnmount(() => controller?.abort())
         <div class="explorer-tools"><section class="tool-panel"><div class="section-heading"><h2>求职期望</h2><button class="secondary" @click="emit('login', '登录后可保存求职期望')">添加期望</button></div><p class="empty">请上传求职期望</p></section><section class="tool-panel"><div class="section-heading"><h2>根据简历匹配</h2></div><div class="resume-summary"><strong>选择一份简历</strong></div><div class="resume-choice"><button class="secondary" @click="emit('login', '登录后可选择个人简历')">选择已保存的简历</button><button class="primary" @click="emit('login', '登录后可根据简历匹配岗位')">开始匹配</button></div></section></div>
         <form class="explorer-search" role="search" aria-label="岗位查找" @submit.prevent="search"><input v-model="keyword" type="search" aria-label="搜索岗位" placeholder="输入岗位、公司或 JD 关键词" maxlength="200"><button class="primary">查找岗位</button></form>
         <section aria-label="浏览岗位"><div class="section-heading"><h2>浏览岗位</h2><small>共 {{ total }} 个岗位</small></div>
-          <p v-if="error" role="alert">{{ error }} <button class="link" @click="browse(false)">重试</button></p><p v-if="loading" role="status">正在加载岗位…</p>
+          <p v-if="error" role="alert">{{ error }} <button class="link" @click="browse(false)">重试</button></p>
+          <ProcessingIndicator v-if="loading" label="正在查找岗位" />
           <div v-else class="job-catalog-grid"><JobCatalogCard v-for="job in jobs" :key="job.id" :job="job" @details="selected = job" @add="emit('login', '登录后可添加目标岗位')" /></div>
           <div v-if="!loading && !jobs.length && !error" class="card empty">暂无符合条件的岗位。</div><div class="actions pagination"><button class="secondary" :disabled="loading || page <= 1" @click="page--; browse(false)">上一页</button><span>{{ page }} / {{ Math.max(1, Math.ceil(total / 12)) }}</span><button class="secondary" :disabled="loading || page * 12 >= total" @click="page++; browse(false)">下一页</button></div>
         </section>
@@ -90,7 +92,6 @@ onBeforeUnmount(() => controller?.abort())
         <aside class="guest-story"><h2>把经历讲清楚，<br>让实力被看见。</h2><p>一场围绕你的经历展开的面试。</p><div class="story-bottom"><ul><li v-for="(item, index) in ['自我介绍', '简历与项目深挖', '岗位专业能力', '行为与通用能力', '情境与案例分析']" :key="item"><span>0{{ index + 1 }}</span>{{ item }}</li></ul><InterviewAvatar /></div></aside>
         <div class="guest-preparation"><h2>准备好，开始对话。</h2><div class="guest-fields"><label>简历版本<button class="guest-select" @click="emit('login', '登录后可选择个人简历')">选择已保存的简历 <span>⌄</span></button></label><label>目标岗位<button class="guest-select" @click="emit('login', '登录后可选择目标岗位')">选择目标岗位 <span>⌄</span></button></label><label>预计练习时长<StyledSelect v-model="guestInterviewMinutes" label="预计练习时长" :options="interviewDurations" /></label></div><button class="primary" @click="emit('login', '登录后可开始模拟面试')">开始面试<span aria-hidden="true"> →</span></button><button class="link guest-history" @click="emit('login', '登录后可查看面试历史记录')">历史记录</button></div>
       </section>
-      <section v-else-if="section === 'diagnosis'" class="card feature-action"><span class="feature-number">↗</span><h2>让经历表达得更清楚</h2><p>根据简历内容检查表达、结构与证据，不需要选择岗位。</p><div class="actions"><button class="primary" @click="emit('login', '登录后可选择简历并开始诊断')">选择简历并诊断</button><button class="secondary" @click="emit('login', '登录后可查看诊断记录')">诊断记录</button></div></section>
       <section v-else-if="section === 'materials'" class="card feature-action"><span class="feature-number">▤</span><h2>就业材料识别</h2><label>上传材料类型<StyledSelect v-model="materialType" label="上传材料类型" :options="materialOptions" /></label><p>识别文字后对照原件核对；识别结果不代表材料真伪。</p><button class="primary" @click="emit('login', '登录后可上传和保存就业材料')">上传材料</button></section>
       <section v-else class="card feature-action"><span class="feature-number">☆</span><h2>为感兴趣的机会做好准备</h2><p>登录后查看你保存的目标岗位。</p><div class="actions"><button class="primary" @click="emit('login', '登录后可查看个人目标岗位')">查看我的目标岗位</button><button class="secondary" @click="emit('navigate', 'recommend')">先浏览岗位</button></div></section>
     </template>
