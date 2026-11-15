@@ -506,7 +506,7 @@ def test_initial_migration_matches_models_and_supports_app(tmp_path, monkeypatch
     config = Config(str(backend / 'alembic.ini'))
     command.upgrade(config, 'head')
     engine = create_engine(url)
-    assert set(inspect(engine).get_table_names()) == {'users', 'login_sessions', 'resources', 'shared_jobs', 'job_sync_runs', 'job_expectations', 'voice_sessions', 'voice_submissions', 'interview_questions', 'alembic_version'}
+    assert set(inspect(engine).get_table_names()) == {'users', 'login_sessions', 'resources', 'shared_jobs', 'job_sync_runs', 'job_expectations', 'voice_sessions', 'voice_submissions', 'interview_questions', 'alembic_version', 'admin_audits', 'question_imports', 'question_catalogue_lock'}
     assert 'is_admin' in {column['name'] for column in inspect(engine).get_columns('users')}
     with TestClient(create_app(url, tmp_path / 'migration-files')) as client:
         register(client)

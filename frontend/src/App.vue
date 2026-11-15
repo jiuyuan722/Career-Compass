@@ -19,6 +19,7 @@ import PreparationCards from './PreparationCards.vue'
 import ResumePaper from './ResumePaper.vue'
 import HomeIntroduction from './HomeIntroduction.vue'
 import StyledSelect from './StyledSelect.vue'
+import AdminWorkspace from './AdminWorkspace.vue'
 
 const user = ref<User | null>(null)
 const authMode = ref<'login' | 'register'>('login')
@@ -74,25 +75,11 @@ const resumes = ref<Resume[]>([])
 const jobs = ref<Job[]>([])
 const reports = ref<Report[]>([])
 const interviews = ref<Interview[]>([])
-const adminJobs = ref<SharedJob[]>([])
 const sharedJobs = ref<SharedJob[]>([])
-const adminDraft = ref<SharedJob | null>(null)
-const adminSearch = ref('')
-const adminStatus = ref('all')
-const adminPage = ref(1)
-const adminStatusOptions = [{ value: 'all', label: '全部' }, { value: 'published', label: '审核通过' }, { value: 'needs_review', label: '待审核' }, { value: 'inactive', label: '已停用' }]
-const sharedCategoryOptions = [{ value: 'full_time', label: '全职' }, { value: 'internship', label: '实习' }, { value: 'part_time', label: '兼职' }, { value: 'unspecified', label: '不限' }, { value: 'unknown', label: '未提供' }]
 const requirementCategoryOptions = [{ value: 'skill', label: '技能与职责' }, { value: 'experience', label: '经验' }, { value: 'education', label: '学历' }, { value: 'other', label: '其他' }]
 const interviewResumeOptions = computed(() => [{ value: '', label: '请选择' }, ...confirmedResumes.value.flatMap(resume => resume.versions.map(version => ({ value: version.id, label: `v${version.number} · ${version.name}`, group: resume.name })))])
 const interviewJobOptions = computed(() => [{ value: '', label: '请选择' }, ...jobs.value.map(job => ({ value: job.id, label: `${job.title} · ${statusName(job.status)}` }))])
 const analysisModeOptions = computed(() => [{ value: 'rules', label: '文本证据匹配' }, { value: 'model', label: `AI 辅助分析${config.value.model_configured ? '' : '（暂不可用）'}`, disabled: !config.value.model_configured }])
-const filteredAdminJobs = computed(() => adminJobs.value.filter(job =>
-  (adminStatus.value === 'all' || job.status === adminStatus.value) &&
-  `${job.title} ${job.company} ${job.location}`.toLowerCase().includes(adminSearch.value.trim().toLowerCase())))
-const adminPages = computed(() => Math.max(1, Math.ceil(filteredAdminJobs.value.length / 25)))
-const visibleAdminJobs = computed(() => filteredAdminJobs.value.slice((adminPage.value - 1) * 25, adminPage.value * 25))
-watch([adminSearch, adminStatus], () => { adminPage.value = 1 })
-watch(adminPages, pages => { adminPage.value = Math.min(adminPage.value, pages) })
 const versionId = ref('')
 const jobId = ref('')
 const version = computed(() => currentVersion(resumes.value, versionId.value))
@@ -228,7 +215,7 @@ const interview = ref<Interview | null>(null)
 const answer = ref('')
 const mode = ref<'rules' | 'model'>('rules')
 const config = ref({ model_configured: false, model: '', shared_jobs_enabled: false, zzu_publication_enabled: false })
-const nav = computed(() => user.value?.is_admin ? [{ key: 'admin', label: '岗位审核' }] : [{ key: 'overview', label: '总览' }, { key: 'resume', label: '我的简历' }, { key: 'diagnosis', label: '简历诊断' }, { key: 'recommend', label: '岗位推荐' }, { key: 'interview', label: '模拟面试' }, { key: 'materials', label: '就业材料' }])
+const nav = computed(() => user.value?.is_admin ? [] : [{ key: 'overview', label: '总览' }, { key: 'resume', label: '我的简历' }, { key: 'diagnosis', label: '简历诊断' }, { key: 'recommend', label: '岗位推荐' }, { key: 'interview', label: '模拟面试' }, { key: 'materials', label: '就业材料' }])
 
 async function run(task: () => Promise<void>, message: string | null = '正在处理，请稍候…', authentication = false) {
   if (busy.value || initializing.value) return
@@ -258,9 +245,9 @@ function editHistoricalVersion(saved: Version) { return run(async () => {
   section.value = 'resume'
 }) }
 async function load() {
+  if (user.value?.must_change_password) return
   if (user.value?.is_admin) {
     section.value = 'admin'
-    adminJobs.value = await api<SharedJob[]>('/admin/jobs')
     return
   }
   const [r, j, p, i, c, shared] = await Promise.all([api<Resume[]>('/resumes'), api<Job[]>('/jobs'), api<Report[]>('/reports'), api<Interview[]>('/interviews'), api<typeof config.value>('/config'), api<SharedJob[]>('/shared-jobs')])
@@ -281,7 +268,7 @@ function reset() {
   resumeDrafts.clear()
   manualDrafts.value.clear(); completionRequests.clear()
   resumes.value = []; jobs.value = []; reports.value = []; interviews.value = []
-  adminJobs.value = []; adminDraft.value = null
+
   sharedJobs.value = []
   chooseVersion(''); chooseEditor(''); jobId.value = ''; match.value = null; interview.value = null
   editingJob.value = null; targetDetails.value = null; jobEditorOpen.value = false; answer.value = ''; section.value = 'overview'
@@ -455,25 +442,11 @@ function viewTarget(id: string) {
   const job = jobs.value.find(item => item.id === id)
   if (job) { jobEditorOpen.value = false; targetDetails.value = job; section.value = 'jobs' }
 }
-function refreshAdmin() { return run(async () => {
-  adminJobs.value = await api<SharedJob[]>('/admin/jobs')
-}) }
-async function editSharedJob(job: SharedJob) {
-  adminDraft.value = { ...job }
-  await nextTick()
-  if (window.matchMedia('(max-width: 760px)').matches) document.getElementById('admin-review-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
-function updateSharedStatus(job: SharedJob, status: SharedJob['status']) { return run(async () => {
-  const updated = await api<SharedJob>(`/admin/jobs/${job.id}`, json('PATCH', { ...job, status }))
-  adminJobs.value = adminJobs.value.map(item => item.id === job.id ? updated : item)
-  if (adminDraft.value?.id === job.id) adminDraft.value = updated
-}) }
-function saveSharedJob() { return run(async () => {
-  if (!adminDraft.value) return
-  const updated = await api<SharedJob>(`/admin/jobs/${adminDraft.value.id}`, json('PATCH', adminDraft.value))
-  adminJobs.value = adminJobs.value.map(item => item.id === updated.id ? updated : item)
-  adminDraft.value = updated; notice.value = '岗位修改已保存。'
-}) }
+const newPassword = ref('')
+function changeTemporaryPassword() { return run(async () => {
+  user.value = await api<User>('/auth/password', json('POST', {username: user.value!.username, password: newPassword.value}))
+  newPassword.value = ''; await load()
+}, '正在修改密码…') }
 onMounted(async () => {
   try {
     const response = await fetch('/api/v1/auth/me')
@@ -492,8 +465,8 @@ onMounted(async () => {
 <template>
   <header class="topbar">
     <button class="brand" type="button" @click="navigate(user?.is_admin ? 'admin' : 'overview')"><span class="brand-mark">↗</span>职途领航</button>
-    <nav class="top-navigation" :class="{ expanded: menuOpen }" aria-label="主导航"><button v-for="item in nav" :key="item.key" type="button" :disabled="initializing || busy" :class="{ active: section === item.key && !authVisible }" :aria-current="section === item.key && !authVisible ? 'page' : undefined" @click="navigate(item.key)">{{ item.label }}</button></nav>
-    <div class="user"><template v-if="user"><span class="user-avatar" aria-hidden="true">{{ user.name.slice(0, 1) }}</span><span class="user-name">{{ user.name }}</span><button class="link logout-link" :disabled="busy || initializing" @click="logout">退出登录</button></template><button v-else type="button" class="avatar-login" aria-label="头像，登录账号" :disabled="initializing || busy" @click="requestLogin('登录你的职途领航账号')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></button><button type="button" class="mobile-menu" aria-label="展开主导航" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">☰</button></div>
+    <nav v-if="!user?.is_admin" class="top-navigation" :class="{ expanded: menuOpen }" aria-label="主导航"><button v-for="item in nav" :key="item.key" type="button" :disabled="initializing || busy" :class="{ active: section === item.key && !authVisible }" :aria-current="section === item.key && !authVisible ? 'page' : undefined" @click="navigate(item.key)">{{ item.label }}</button></nav>
+    <div class="user"><template v-if="user"><span class="user-avatar" aria-hidden="true">{{ user.name.slice(0, 1) }}</span><span class="user-name">{{ user.name }}</span><button class="link logout-link" :disabled="busy || initializing" @click="logout">退出登录</button></template><button v-else type="button" class="avatar-login" aria-label="头像，登录账号" :disabled="initializing || busy" @click="requestLogin('登录你的职途领航账号')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></button><button v-if="!user?.is_admin" type="button" class="mobile-menu" aria-label="展开主导航" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">☰</button></div>
   </header>
   <div v-if="error" class="banner error" role="alert">{{ error }}<button aria-label="关闭错误" @click="error=''">×</button></div>
   <div v-if="notice" class="banner success" role="status">{{ notice }}<button aria-label="关闭提示" @click="notice=''">×</button></div>
@@ -515,6 +488,7 @@ onMounted(async () => {
     </form>
   </main>
   <main v-else-if="!user" class="main guest-main"><GuestWorkspace :section="section" @navigate="navigate" @login="requestLogin" /></main>
+  <main v-else-if="user.must_change_password" class="main"><form class="card" style="max-width:480px;margin:60px auto" @submit.prevent="changeTemporaryPassword"><h1>设置新密码</h1><p>临时密码需修改后才能使用工作台。</p><label>新密码<input v-model="newPassword" type="password" autocomplete="new-password" required minlength="10" maxlength="128" /></label><button class="primary" :disabled="busy">保存并继续</button></form></main>
   <div v-else class="layout">
     <main class="main">
       <div v-if="!user.is_admin" v-show="section === 'resume'">
@@ -568,12 +542,7 @@ onMounted(async () => {
           <section v-if="reports.length" class="overview-reports" aria-label="最近匹配报告"><h2>最近匹配报告</h2><button v-for="report in reports.slice(0, 3)" :key="report.id" class="overview-report" type="button" @click="viewReport(report)"><span><strong>{{ report.job_snapshot.title }}</strong><small>{{ new Date(report.created_at).toLocaleString('zh-CN') }}</small></span><strong>{{ report.score }} 分</strong></button></section>
         </section>
       </template>
-      <template v-else-if="section === 'admin' && user.is_admin">
-        <div class="heading"><div><h1>岗位审核</h1><p>核对岗位内容，审核通过、退回或停用。</p></div><button class="secondary" :disabled="busy" @click="refreshAdmin">刷新</button></div>
-        <div class="admin-layout"><div class="card"><h2>共享岗位（{{ adminJobs.length }}）</h2><label>搜索岗位<input v-model="adminSearch" placeholder="岗位、单位或城市"></label><label>审核状态<StyledSelect v-model="adminStatus" label="审核状态" :options="adminStatusOptions" /></label><p class="muted">符合条件 {{ filteredAdminJobs.length }} 条</p><div v-if="!filteredAdminJobs.length" class="empty">没有符合条件的岗位。</div><div class="admin-job-list"><button v-for="job in visibleAdminJobs" :key="job.id" class="job admin-job" :class="{ selected: adminDraft?.id === job.id }" @click="editSharedJob(job)"><span><strong>{{ job.title }}</strong><small>{{ job.company }} · {{ job.location || '地点待确认' }} · {{ job.source }}</small></span><span class="pill" :class="job.status === 'published' ? 'green' : 'amber'">{{ job.status === 'published' ? '审核通过' : job.status === 'inactive' ? '已停用' : '待审核' }}</span></button></div>
-          <div class="actions"><button class="secondary" :disabled="adminPage <= 1" @click="adminPage--">上一页</button><span>{{ adminPage }} / {{ adminPages }}</span><button class="secondary" :disabled="adminPage >= adminPages" @click="adminPage++">下一页</button></div></div>
-          <form v-if="adminDraft" id="admin-review-form" class="card" @submit.prevent="saveSharedJob"><h2>核对与审核</h2><label>岗位名称<input v-model="adminDraft.title" required maxlength="120"></label><label>单位<input v-model="adminDraft.company" maxlength="120"></label><div class="form-row"><label>地点<input v-model="adminDraft.location" maxlength="120"></label><label>薪资<input v-model="adminDraft.salary" maxlength="120"></label></div><label>岗位类型<StyledSelect v-model="adminDraft.category" label="岗位类型" :options="sharedCategoryOptions" /></label><label>学历要求<input v-model="adminDraft.education" maxlength="300"></label><label>专业要求<input v-model="adminDraft.major" maxlength="500"></label><label>JD<textarea v-model="adminDraft.description" required maxlength="20000" rows="12"></textarea></label><div class="form-row"><label>行业类别<input v-model="adminDraft.industry" maxlength="200"></label><label>职能类别<input v-model="adminDraft.job_function" maxlength="200"></label></div><label>经验要求<input v-model="adminDraft.experience" maxlength="200"></label><label>原始来源<input v-model="adminDraft.source_url" required type="url"></label><p class="muted">审核方式：{{ adminDraft.review_method === 'initial_batch_default' ? '首次导入默认通过' : adminDraft.review_method === 'manual' ? '人工审核' : '待核对' }} · 解析质量：{{ adminDraft.description_quality }} · 最近核验：{{ adminDraft.last_checked_at || '未知' }}</p><div class="actions"><button class="secondary" :disabled="busy">保存修改</button><button type="button" class="primary" :disabled="busy" @click="updateSharedStatus(adminDraft, 'published')">审核通过</button><button type="button" class="secondary" :disabled="busy" @click="updateSharedStatus(adminDraft, 'needs_review')">退回待审核</button><button type="button" class="danger" :disabled="busy" @click="updateSharedStatus(adminDraft, 'inactive')">停用</button></div></form></div>
-      </template>
+      <AdminWorkspace v-else-if="section === 'admin' && user.is_admin" />
       <template v-else-if="section === 'jobs'">
         <JobDetailPage v-if="targetDetails && targetDetailsJob" :job="targetDetailsJob" @back="targetDetails = null"><template #actions><button type="button" class="secondary" :disabled="busy" @click="showTargetMatch">查看匹配度</button><button type="button" class="danger" :disabled="busy" @click="removeTarget(targetDetails)">删除岗位</button></template></JobDetailPage>
         <template v-else>

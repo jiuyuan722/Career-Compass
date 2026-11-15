@@ -16,13 +16,14 @@ from uuid import UUID, uuid4
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, update, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 from .database import Base, DATA_DIR, JobExpectation, JobSyncRun, LoginSession, Resource, SharedJob, User, VoiceSession, VoiceSubmission, database, now
 from . import adaptive_interview, analysis, documents, job_filters, job_roles, local_env, materials, llm, resume_diagnosis, smart_resume
-from . import speech, voice_interview, interview_v2, interview_questions
+from . import speech, voice_interview, interview_v2, interview_questions, admin_workspace, question_imports
+from .admin_audit import audit
 from .sources import zzu
 from .storage import file_store
 from .resume_content import ResumeContent, render as render_resume
@@ -45,6 +46,9 @@ class Account(BaseModel):
         if not v.strip():
             raise ValueError('姓名不能为空')
         return v.strip()
+class PasswordChange(BaseModel):
+    password: str = Field(min_length=10, max_length=128)
+    current_password: str = Field(default='', max_length=128)
 class ResumeText(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     text: str = Field(min_length=1, max_length=40000)
@@ -219,13 +223,17 @@ def create_app(database_url=None, storage_path=None):
         # Fresh local installs only. Deployed databases are migrated before startup.
         if os.getenv('AUTO_CREATE_SCHEMA', 'true').lower() == 'true':
             Base.metadata.create_all(engine)
+        interview_questions.initialize_lock(sessions)
         coordinator = voice_interview.Coordinator(sessions)
         worker = asyncio.create_task(coordinator.run())
+        importer = question_imports.Worker(sessions)
+        import_worker = asyncio.create_task(importer.run())
         try:
             yield
         finally:
             worker.cancel()
-            await asyncio.gather(worker, return_exceptions=True)
+            import_worker.cancel()
+            await asyncio.gather(worker, import_worker, return_exceptions=True)
             engine.dispose()
     app = FastAPI(title='职途领航 API', version='0.2.0', lifespan=lifespan)
     app.state.sessions = sessions
@@ -256,10 +264,12 @@ def create_app(database_url=None, storage_path=None):
         if not login or login.expires_at <= now():
             raise HTTPException(401, '请先登录')
         user = session.get(User, login.owner_id)
-        if user is None:
+        if user is None or not user.enabled:
             raise HTTPException(401, '请先登录')
+        if user.must_change_password and request.url.path not in {'/api/v1/auth/me', '/api/v1/auth/logout', '/api/v1/auth/password'}:
+            raise HTTPException(403, '请先修改临时密码')
         if user.is_admin and not request.url.path.startswith(('/api/v1/admin/', '/api/v1/auth/', '/api/v1/config')):
-            raise HTTPException(403, '管理员账号仅用于岗位审核，请使用用户账号访问学生功能')
+            raise HTTPException(403, '管理员账号仅用于后台管理，请使用用户账号访问学生功能')
         return user
     def require_admin(user=Depends(current_user)):
         if not user.is_admin:
@@ -284,6 +294,7 @@ def create_app(database_url=None, storage_path=None):
     def resume_data(session, user, record):
         return {**record.payload, 'versions': [v.payload for v in collection(session, user, 'version', record.id)]}
     def start_session(session, user, response):
+        user.last_login_at = now()
         token = secrets.token_urlsafe(32)
         session.add(LoginSession(token_hash=hashlib.sha256(token.encode()).hexdigest(), owner_id=user.id, expires_at=(datetime.now(timezone.utc) + timedelta(days=7)).isoformat()))
         response.set_cookie('career_session', token, httponly=True, samesite='strict', secure=os.getenv('COOKIE_SECURE', 'false').lower() == 'true', max_age=604800, path='/')
@@ -303,7 +314,8 @@ def create_app(database_url=None, storage_path=None):
         return version, job
     def public_user(user):
         # Keep the legacy storage key/API field so existing accounts and databases remain usable.
-        return {'id': user.id, 'name': user.name, 'username': user.email, 'email': user.email, 'is_admin': user.is_admin}
+        return {'id': user.id, 'name': user.name, 'username': user.email, 'email': user.email, 'is_admin': user.is_admin,
+                'must_change_password': user.must_change_password}
     def catalogue_visible(job):
         return (job.get('status') == 'published' and job.get('active') and
                 (urlsplit(job.get('source_url', '')).hostname != 'job.zzu.edu.cn' or
@@ -431,10 +443,24 @@ def create_app(database_url=None, storage_path=None):
             raise HTTPException(401, '账号或密码不正确')
         if payload.role is not None and (payload.role == 'admin') != user.is_admin:
             raise HTTPException(403, '账号身份与登录入口不符，请切换用户或管理员登录')
+        if not user.enabled:
+            raise HTTPException(403, '账号已停用，请联系管理员')
         start_session(session, user, response)
         return public_user(user)
     @app.get('/api/v1/auth/me')
     def me(user=Depends(current_user, scope='function')):
+        return public_user(user)
+    @app.post('/api/v1/auth/password')
+    def change_password(payload: PasswordChange, response: Response, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        # The authenticated session is required; reset-password invalidates all older sessions.
+        if not user.must_change_password and not hmac.compare_digest(password_hash(payload.current_password, user.password_hash.split(':')[0]), user.password_hash):
+            raise HTTPException(403, '当前密码不正确')
+        if hmac.compare_digest(password_hash(payload.password, user.password_hash.split(':')[0]), user.password_hash):
+            raise HTTPException(422, '新密码不能与临时密码相同')
+        user.password_hash = password_hash(payload.password)
+        user.must_change_password = False
+        session.execute(delete(LoginSession).where(LoginSession.owner_id == user.id))
+        start_session(session, user, response)
         return public_user(user)
     @app.post('/api/v1/auth/logout', status_code=204)
     def logout(request: Request, response: Response, session=Depends(db, scope='function')):
@@ -673,10 +699,20 @@ def create_app(database_url=None, storage_path=None):
         record = resource(session, user, job_id, 'job')
         remove_related(session, user, list(session.scalars(select(Resource).where(Resource.owner_id == user.id))), {record.id})
     @app.get('/api/v1/admin/jobs')
-    def admin_jobs(status: Literal['needs_review', 'published', 'inactive'] | None = None, user=Depends(require_admin), session=Depends(db, scope='function')):
-        query = select(SharedJob).order_by(SharedJob.updated_at.desc())
-        rows = list(session.scalars(query))
-        return [{**row.payload, 'id': row.id} for row in rows if status is None or row.payload.get('status') == status]
+    def admin_jobs(status: Literal['needs_review', 'published', 'inactive'] | None = None,
+                   keyword: str = Query('', max_length=120), page: int | None = Query(None, ge=1),
+                   page_size: int = Query(25, ge=1, le=100), user=Depends(require_admin), session=Depends(db, scope='function')):
+        query = select(SharedJob)
+        if status:
+            query = query.where(SharedJob.payload['status'].as_string() == status)
+        if keyword.strip():
+            query = query.where(or_(*(SharedJob.payload[key].as_string().contains(keyword.strip(), autoescape=True) for key in ('title', 'company', 'location'))))
+        total = session.scalar(select(func.count()).select_from(query.subquery())) if page else 0
+        query = query.order_by(SharedJob.updated_at.desc(), SharedJob.id)
+        if page:
+            query = query.offset((page - 1) * page_size).limit(page_size)
+        rows = [{**row.payload, 'id': row.id} for row in session.scalars(query)]
+        return {'items': rows, 'total': total} if page else rows
     @app.post('/api/v1/admin/jobs', status_code=201)
     def admin_create_job(payload: AdminJobInput, user=Depends(require_admin), session=Depends(db, scope='function')):
         if payload.status == 'published' and os.getenv('SHARED_JOBS_ENABLED', 'true').lower() != 'true':
@@ -692,6 +728,7 @@ def create_app(database_url=None, storage_path=None):
         data.update({'id': job_id, 'source': 'admin', 'source_key': f'admin:{job_id}', 'source_job_id': '', 'published_at': '', 'collected_at': stamp, 'last_checked_at': stamp, 'active': payload.status != 'inactive', 'requirements': documents.requirements(description), 'description_quality': 'plain', 'admin_edited': True, 'revision': 1})
         row = SharedJob(id=job_id, source_key=data['source_key'], created_at=stamp, updated_at=stamp, payload=data)
         session.add(row)
+        audit(session, user, 'job.create', job_id, after=data)
         return data
     @app.patch('/api/v1/admin/jobs/{job_id}')
     def admin_edit_job(job_id: UUID, payload: AdminJobInput, user=Depends(require_admin), session=Depends(db, scope='function')):
@@ -715,8 +752,13 @@ def create_app(database_url=None, storage_path=None):
         data.update({'active': payload.status != 'inactive', 'requirements': documents.requirements(payload.description), 'description_quality': 'plain' if description_changed else current.get('description_quality', 'plain'), 'admin_edited': current.get('admin_edited', False) or description_changed, 'revision': current.get('revision', 1) + 1})
         if payload.status == 'published':
             data.update({'review_method': 'manual', 'reviewed_at': now(), 'reviewed_by': user.id})
-        row.payload = data
-        row.updated_at = now()
+        # Compare-and-swap also protects SQLite, where SELECT FOR UPDATE is ignored.
+        changed = session.execute(update(SharedJob).where(SharedJob.id == row.id, SharedJob.updated_at == row.updated_at)
+                                  .values(payload=data, updated_at=now()).execution_options(synchronize_session=False))
+        if changed.rowcount != 1:
+            raise HTTPException(409, '岗位已更新，请刷新后再编辑')
+        audit(session, user, 'job.update', row.id, before=current, after=data)
+        session.expire(row)
         return data
     @app.post('/api/v1/admin/zzu/sync', status_code=202)
     def start_zzu_sync(background_tasks: BackgroundTasks, limit_per_category: int = 5, user=Depends(require_admin), session=Depends(db, scope='function')):
@@ -1128,6 +1170,8 @@ def create_app(database_url=None, storage_path=None):
         session.flush()
         return interview_view(data)
     interview_questions.install(app, require_admin, db)
+    admin_workspace.install(app, require_admin, db, password_hash, admin_edit_job, AdminJobInput)
+    question_imports.install(app, require_admin, db)
     voice_interview.install(app, current_user, db)
     return app
 

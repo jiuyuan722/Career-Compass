@@ -17,6 +17,10 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(80))
     password_hash: Mapped[str] = mapped_column(String(256))
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[str | None] = mapped_column(String(40), default=now, nullable=True)
+    last_login_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
 class LoginSession(Base):
     __tablename__ = 'login_sessions'
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -87,6 +91,36 @@ class VoiceSubmission(Base):
 class InterviewQuestion(Base):
     __tablename__ = 'interview_questions'
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    created_at: Mapped[str] = mapped_column(String(40), default=now)
+    updated_at: Mapped[str] = mapped_column(String(40), default=now)
+    payload: Mapped[dict] = mapped_column(JSON)
+    revision: Mapped[int] = mapped_column(default=1)
+    __mapper_args__ = {'version_id_col': revision}
+
+
+class AdminAudit(Base):
+    __tablename__ = 'admin_audits'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    actor_id: Mapped[str] = mapped_column(String(36), index=True)
+    actor_name: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[str] = mapped_column(String(40), default=now, index=True)
+    action: Mapped[str] = mapped_column(String(80), index=True)
+    target_id: Mapped[str] = mapped_column(String(36), index=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+
+
+class QuestionCatalogueLock(Base):
+    __tablename__ = 'question_catalogue_lock'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    value: Mapped[int] = mapped_column(default=0)
+
+
+class QuestionImport(Base):
+    __tablename__ = 'question_imports'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    actor_id: Mapped[str] = mapped_column(String(36), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(30), index=True)
     created_at: Mapped[str] = mapped_column(String(40), default=now)
     updated_at: Mapped[str] = mapped_column(String(40), default=now)
     payload: Mapped[dict] = mapped_column(JSON)

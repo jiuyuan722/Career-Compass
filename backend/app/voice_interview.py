@@ -387,7 +387,7 @@ def install(app, current_user, db):
                 if not login or login.expires_at <= now():
                     raise HTTPException(401)
                 user = session.get(User, login.owner_id)
-                if not user or user.is_admin:
+                if not user or user.is_admin or not user.enabled or user.must_change_password:
                     raise HTTPException(403)
                 record = owned(session, user.id, rid)
                 row = session.get(VoiceSession, str(rid))

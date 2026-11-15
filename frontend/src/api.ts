@@ -1,4 +1,4 @@
-export type User = { id: string; name: string; username: string; email?: string; is_admin: boolean }
+export type User = { id: string; name: string; username: string; email?: string; is_admin: boolean; must_change_password?: boolean }
 export type ParsedProfile = { fields: Partial<ExpectationFilters>; evidence: Record<string, string>; missing_fields: string[]; method: string }
 export type ExtractionPage = { page: number; method: string; lines: { text: string; confidence: number }[] }
 export type ResumePersonal = { name: string; gender: string; birth_date: string; identity: string; phone: string; wechat: string; email: string; birthplace: string }
