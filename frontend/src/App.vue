@@ -19,6 +19,7 @@ import PreparationCards from './PreparationCards.vue'
 import ResumePaper from './ResumePaper.vue'
 import HomeIntroduction from './HomeIntroduction.vue'
 import StyledSelect from './StyledSelect.vue'
+import AccountMenu from './AccountMenu.vue'
 import AdminWorkspace from './AdminWorkspace.vue'
 
 const user = ref<User | null>(null)
@@ -288,6 +289,9 @@ function authenticate() { return run(async () => {
   updateLocation()
 }, '正在登录…', true) }
 function logout() { return run(async () => { await api('/auth/logout', json('POST')); user.value = null; reset(); authVisible.value = false; updateLocation() }) }
+function switchAccount() { return run(async () => {
+  await api('/auth/logout', json('POST')); user.value = null; reset(); loginAccount.value = { username: '', password: '', name: '' }; authMode.value = 'login'; loginRole.value = 'student'; requestLogin('登录其他账号')
+}) }
 function removeAccount() {
   if (!window.confirm('永久删除账号、所有简历原文件、岗位和报告？此操作无法恢复。')) return
   return run(async () => { await api('/auth/account', json('DELETE')); user.value = null; reset(); authVisible.value = false; updateLocation() })
@@ -356,6 +360,9 @@ function finishStructuredResume(sourceId: string) {
     expectationSaved('all')
     notice.value = '简历已保存。'
   })
+}
+async function inlineResumeSaved(saved: Version) {
+  await run(async () => { await load(); displayedResumeId.value = saved.resume_id; chooseVersion(saved.id) })
 }
 function saveResume() { return run(async () => {
   const previousId = editorVersionId.value
@@ -454,7 +461,7 @@ onMounted(async () => {
   <header class="topbar">
     <button class="brand" type="button" @click="navigate(user?.is_admin ? 'admin' : 'overview')"><span class="brand-mark">↗</span>职途领航</button>
     <nav v-if="!user?.is_admin" class="top-navigation" :class="{ expanded: menuOpen }" aria-label="主导航"><button v-for="item in nav" :key="item.key" type="button" :disabled="initializing || busy" :class="{ active: section === item.key && !authVisible }" :aria-current="section === item.key && !authVisible ? 'page' : undefined" @click="navigate(item.key)">{{ item.label }}</button></nav>
-    <div class="user"><template v-if="user"><span class="user-avatar" aria-hidden="true">{{ user.name.slice(0, 1) }}</span><span class="user-name">{{ user.name }}</span><button class="link logout-link" :disabled="busy || initializing" @click="logout">退出登录</button></template><button v-else type="button" class="avatar-login" aria-label="头像，登录账号" :disabled="initializing || busy" @click="requestLogin('登录你的职途领航账号')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></button><button v-if="!user?.is_admin" type="button" class="mobile-menu" aria-label="展开主导航" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">☰</button></div>
+    <div class="user"><AccountMenu v-if="user" :user="user" :disabled="busy || initializing" @updated="user = $event" @logout="logout" @switch="switchAccount" /><button v-else type="button" class="avatar-login" aria-label="头像，登录账号" :disabled="initializing || busy" @click="requestLogin('登录你的职途领航账号')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></button><button v-if="!user?.is_admin" type="button" class="mobile-menu" aria-label="展开主导航" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">☰</button></div>
   </header>
   <div v-if="error" class="banner error" role="alert">{{ error }}<button aria-label="关闭错误" @click="error=''">×</button></div>
   <div v-if="notice" class="banner success" role="status">{{ notice }}<button aria-label="关闭提示" @click="notice=''">×</button></div>
@@ -485,13 +492,14 @@ onMounted(async () => {
           <ResumeDiagnosisWorkspace v-if="section === 'resume' && resumeScreen === 'home' && displayedRow"
             :resume-id="displayedRow.id" :resume-options="resumeRowOptions" :version="displayedRow.version"
             :draft="manualDrafts.get(displayedRow.id)?.draft" :busy="busy" :model-configured="config.model_configured"
-            @select-resume="displayedResumeId = $event">
+            @select-resume="displayedResumeId = $event" @saved="inlineResumeSaved">
             <template #heading-actions="{ disabled }">
               <button class="secondary" type="button" :disabled="disabled" @click="newResume">上传简历</button>
             </template>
             <template #resume-actions="{ disabled }">
               <div v-if="resumeDeleteCandidate !== displayedRow.id" class="resume-actions">
-                <button class="secondary" type="button" :aria-label="`编辑 ${displayedRow.name}`" :disabled="disabled" @click="openResume(displayedRow.id)">编辑简历</button>
+                <button class="secondary" :aria-label="`完整编辑 ${displayedRow.name}`" :disabled="disabled" @click="openResume(displayedRow.id)">完整编辑</button>
+
                 <button v-if="displayedRow.status === '已确认'" :id="`resume-delete-${displayedRow.id}`" class="danger" type="button"
                   :aria-label="`删除 ${displayedRow.name}`" :disabled="disabled" @click="requestResumeDeletion(displayedRow.id)">删除</button>
               </div>

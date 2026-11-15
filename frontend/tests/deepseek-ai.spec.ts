@@ -6,7 +6,7 @@ async function upload(page: import('@playwright/test').Page, marker: string) {
   await page.goto('/')
   const source = `📄 ${marker}-${Date.now()}\n张华\nzhang@example.com\n13800000000\n项目经历\n项目名称：真实项目\n描述：使用 SQL 清洗数据${marker.includes('INTENT') ? '\n求职意向：Java工程师，意向城市：郑州，期望月薪：8000元' : ''}`
   await page.getByLabel('上传已有简历').setInputFiles({ name: 'deepseek.txt', mimeType: 'text/plain', buffer: Buffer.from(source) })
-  await expect(resumeList(page).getByRole('button', { name: '编辑 deepseek', exact: true })).toBeEnabled()
+  await expect(resumeList(page).getByRole('button', { name: '完整编辑 deepseek', exact: true })).toBeEnabled()
 }
 
 test('configured DeepSeek automatically fills sections after text extraction', async ({ page }) => {
@@ -77,7 +77,7 @@ test('resume diagnosis uses configured DeepSeek and interview opens device check
   await nav.getByRole('button', { name: '总览', exact: true }).click()
   await nav.getByRole('button', { name: '我的简历', exact: true }).click()
   await page.getByRole('button', { name: '开始诊断', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '诊断完成', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '诊断建议', exact: true })).toBeVisible()
   const reports = await (await page.request.get('/api/v1/resume-diagnoses')).json()
   expect(reports[0].provider).toBe('deepseek')
   expect(reports[0].issues[0].quote).toBe('SQL')

@@ -21,6 +21,7 @@ class User(Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[str | None] = mapped_column(String(40), default=now, nullable=True)
     last_login_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    avatar: Mapped[str | None] = mapped_column(String(200000), nullable=True)
 class LoginSession(Base):
     __tablename__ = 'login_sessions'
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)

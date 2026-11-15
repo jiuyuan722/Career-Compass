@@ -27,3 +27,19 @@ export function annotationSegments(text: string, issues: ResumeDiagnosisIssue[])
     issues: ranges.filter(range => range.start <= start && range.end >= boundaries[i + 1]!).map(range => range.issue),
   }))
 }
+
+// Order by the first rendered highlight; stable ties and unlocated items retain report order.
+export function orderDiagnosisIssues(lines: string[], issues: ResumeDiagnosisIssue[]): ResumeDiagnosisIssue[] {
+  const first = new Map<number, number>()
+  let position = 0
+  for (const line of lines) {
+    for (const segment of annotationSegments(line, issues)) {
+      for (const index of segment.issues) if (!first.has(index)) first.set(index, position)
+      position += segment.text.length
+    }
+    position++
+  }
+  return issues.map((issue, index) => ({ issue, index })).sort((a, b) =>
+    (first.get(a.index) ?? Infinity) - (first.get(b.index) ?? Infinity) || a.index - b.index,
+  ).map(item => item.issue)
+}

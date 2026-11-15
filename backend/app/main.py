@@ -50,6 +50,38 @@ class Account(BaseModel):
 class PasswordChange(BaseModel):
     password: str = Field(min_length=10, max_length=128)
     current_password: str = Field(default='', max_length=128)
+class ProfileChange(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    username: str = Field(min_length=3, max_length=254)
+    current_password: str = Field(default='', max_length=128)
+    avatar: str | None = Field(default=None, max_length=200000)
+    @field_validator('name')
+    @classmethod
+    def valid_name(cls, value):
+        return Account.nonblank_name(value)
+    @field_validator('username')
+    @classmethod
+    def valid_account(cls, value):
+        return Account.account_format(value)
+    @field_validator('avatar')
+    @classmethod
+    def valid_avatar(cls, value):
+        if not value:
+            return None
+        try:
+            from io import BytesIO
+            from PIL import Image
+            if not value.startswith('data:image/jpeg;base64,'):
+                raise ValueError('头像需为 JPEG 图片')
+            raw = base64.b64decode(value.split(',', 1)[1], validate=True)
+            with Image.open(BytesIO(raw)) as image:
+                if image.format != 'JPEG' or max(image.size) > 512:
+                    raise ValueError('头像尺寸过大')
+                image.verify()
+        except Exception:
+            raise ValueError('头像格式无效，请重新选择图片') from None
+        return value
+
 class ResumeText(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     text: str = Field(min_length=1, max_length=40000)
@@ -316,7 +348,7 @@ def create_app(database_url=None, storage_path=None):
     def public_user(user):
         # Keep the legacy storage key/API field so existing accounts and databases remain usable.
         return {'id': user.id, 'name': user.name, 'username': user.email, 'email': user.email, 'is_admin': user.is_admin,
-                'must_change_password': user.must_change_password}
+                'must_change_password': user.must_change_password, 'avatar': user.avatar}
     def catalogue_visible(job):
         return (job.get('status') == 'published' and job.get('active') and
                 (urlsplit(job.get('source_url', '')).hostname != 'job.zzu.edu.cn' or
@@ -450,6 +482,24 @@ def create_app(database_url=None, storage_path=None):
         return public_user(user)
     @app.get('/api/v1/auth/me')
     def me(user=Depends(current_user, scope='function')):
+        return public_user(user)
+    @app.patch('/api/v1/auth/profile')
+    def update_profile(payload: ProfileChange, response: Response, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        if payload.username != user.email:
+            if not hmac.compare_digest(password_hash(payload.current_password, user.password_hash.split(':')[0]), user.password_hash):
+                raise HTTPException(403, '当前密码不正确')
+            if session.scalar(select(User.id).where(User.email == payload.username, User.id != user.id)):
+                raise HTTPException(409, '该账号已被使用')
+            user.email = payload.username
+            session.execute(delete(LoginSession).where(LoginSession.owner_id == user.id))
+            start_session(session, user, response)
+        user.name = payload.name
+        user.avatar = payload.avatar
+        try:
+            session.flush()
+        except IntegrityError:
+            session.rollback()
+            raise HTTPException(409, '该账号已被使用') from None
         return public_user(user)
     @app.post('/api/v1/auth/password')
     def change_password(payload: PasswordChange, response: Response, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):

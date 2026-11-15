@@ -15,7 +15,7 @@ test('My Resume keeps pending entries while diagnosis, interview and matching re
   await expect(page.getByRole('option')).toHaveCount(2)
   await expect(page.getByRole('option', { name: '已保存开发简历', exact: true })).toBeVisible()
   await page.getByRole('option', { name: '待核对简历 · 待确认', exact: true }).click()
-  await expect(page.getByRole('button', { name: '编辑 待核对简历', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: '完整编辑 待核对简历', exact: true })).toBeEnabled()
   await expect(page.getByRole('button', { name: '基础检查', exact: true })).toBeDisabled()
   await switcher.click()
   await page.getByRole('option', { name: '已保存开发简历', exact: true }).click()

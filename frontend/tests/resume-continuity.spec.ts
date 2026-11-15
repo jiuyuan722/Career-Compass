@@ -40,8 +40,8 @@ test('plain save commits current sections and expectations and returns to the li
 test('analysis selection cannot retarget an edited resume and unsaved drafts do not cross login', async ({ page }) => {
   const username = `isolation-${Date.now()}`
   expect((await page.request.post('/api/v1/auth/register', { data: { username, password: 'workflow-test-123' } })).ok()).toBe(true)
-  const other = await (await page.request.post('/api/v1/resumes/text', { data: { name: '分析用旧简历', text: 'Python 旧正文' } })).json()
-  const otherVersion = await (await page.request.patch(`/api/v1/resume-versions/${other.versions[0].id}`, { data: { name: '分析用旧简历', text: 'Python 旧正文' } })).json()
+  const other = await (await page.request.post('/api/v1/resumes/text', { data: { name: '分析用旧简历', text: 'Python 旧正文 DS_UI_DIAGNOSIS SQL' } })).json()
+  const otherVersion = await (await page.request.patch(`/api/v1/resume-versions/${other.versions[0].id}`, { data: { name: '分析用旧简历', text: 'Python 旧正文 DS_UI_DIAGNOSIS SQL' } })).json()
   await page.goto('/')
   await page.getByRole('button', { name: '上传简历', exact: true }).click()
   await page.getByLabel('上传已有简历').setInputFiles({ name: 'editable.txt', mimeType: 'text/plain', buffer: Buffer.from('姓名：张华\n个人优势\n当前可见经历') })
@@ -55,8 +55,8 @@ test('analysis selection cannot retarget an edited resume and unsaved drafts do 
   await nav.getByRole('button', { name: '总览', exact: true }).click()
   await nav.getByRole('button', { name: '我的简历', exact: true }).click()
   await selectStyled(page, '切换简历', otherVersion.name)
-  await page.getByRole('button', { name: '基础检查', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '诊断完成', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '开始诊断', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '诊断建议', exact: true })).toBeVisible()
   await openResume(page, 'editable')
   await expect(advantages.getByLabel('个人优势', { exact: true })).toHaveValue('仍在编辑的真实经历')
   await editor.getByRole('button', { name: '保存简历', exact: true }).click()
@@ -67,7 +67,8 @@ test('analysis selection cannot retarget an edited resume and unsaved drafts do 
   await nav.getByRole('button', { name: '我的简历', exact: true }).click()
   await openResume(page, 'editable')
   await editor.getByLabel('姓名', { exact: true }).fill('不跨登录保存的姓名')
-  await page.getByRole('button', { name: '退出登录' }).click()
+  await page.getByRole('button', { name: '账号菜单', exact: true }).click()
+  await page.getByRole('menuitem', { name: '退出登录', exact: true }).click()
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的简历', exact: true }).click()
   await page.getByRole('button', { name: '头像，登录账号' }).click()
   await page.getByLabel('账号', { exact: true }).fill(username)
@@ -188,7 +189,7 @@ test('late upload preference responses cannot overwrite a manual historical edit
   await page.goto('/')
   await page.getByRole('button', { name: '上传简历', exact: true }).click()
   await page.getByLabel('上传已有简历').setInputFiles({ name: 'upload-A.txt', mimeType: 'text/plain', buffer: Buffer.from('姓名：上传甲\n个人优势\n上传文件独有的正文') })
-  await expect(resumeList(page).getByRole('button', { name: '编辑 upload-A', exact: true })).toBeEnabled()
+  await expect(resumeList(page).getByRole('button', { name: '完整编辑 upload-A', exact: true })).toBeEnabled()
   let release!: () => void
   let entered!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })

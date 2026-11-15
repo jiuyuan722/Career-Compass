@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, json, statusName } from './api'
 import type { ResumeDiagnosis, ResumeDraft, ResumeSection, Version } from './api'
 import StyledSelect from './StyledSelect.vue'
 import DiagnosisAnnotatedText from './DiagnosisAnnotatedText.vue'
+import InlineResumeEditor from './InlineResumeEditor.vue'
 import ProcessingIndicator from './ProcessingIndicator.vue'
-import { annotationSegments } from './diagnosisAnnotations'
+import { annotationSegments, orderDiagnosisIssues } from './diagnosisAnnotations'
 
 const props = defineProps<{
   resumeId: string
@@ -15,7 +16,8 @@ const props = defineProps<{
   busy: boolean
   modelConfigured: boolean
 }>()
-const emit = defineEmits<{ selectResume: [id: string] }>()
+const emit = defineEmits<{ selectResume: [id: string]; saved: [version: Version] }>()
+const editing = ref(false)
 const selectedReport = ref<ResumeDiagnosis | null>(null)
 const reports = ref<ResumeDiagnosis[]>([])
 const activeIssue = ref(0)
@@ -39,9 +41,7 @@ const displayStatus = computed(() => {
   if (!props.version) return '未保存'
   return props.version.status === 'confirmed' ? '已保存' : statusName(props.version.status)
 })
-const issues = computed(() => selectedReport.value?.issues || [])
-const currentIssue = computed(() => issues.value[activeIssue.value])
-const urgentCount = computed(() => issues.value.filter(issue => issue.priority === '优先处理').length)
+const rawIssues = computed(() => selectedReport.value?.issues || [])
 const blocks = computed(() => {
   const version = displayVersion.value
   const content = version?.content
@@ -59,28 +59,31 @@ const blocks = computed(() => {
     if (content.other) result.push({ title: '其他信息', lines: [content.other] })
   }
   if (!result.length && version?.text) result.push({ title: '简历原文', lines: [version.text] })
-  else if (issues.value.some((_, index) => annotationSegments(version?.text || '', issues.value).some(segment => segment.issues.includes(index)) && !result.some(block => block.lines.some(line => annotationSegments(line, issues.value).some(segment => segment.issues.includes(index)))))) {
+  else if (rawIssues.value.some((_, index) => annotationSegments(version?.text || '', rawIssues.value).some(segment => segment.issues.includes(index)) && !result.some(block => block.lines.some(line => annotationSegments(line, rawIssues.value).some(segment => segment.issues.includes(index)))))) {
     if (version?.text) result.push({ title: '完整简历原文', lines: [version.text] })
   }
   return result
 })
+const issues = computed(() => orderDiagnosisIssues(blocks.value.flatMap(block => block.lines), rawIssues.value))
 const locatedIssues = computed(() => new Set(blocks.value.flatMap(block => block.lines.flatMap(line => annotationSegments(line, issues.value).flatMap(segment => segment.issues)))))
 const contacts = computed(() => {
   const personal = displayVersion.value?.content?.personal
   return personal ? [personal.phone, personal.email, personal.wechat].filter(Boolean).join(' · ') : ''
 })
-function selectIssue(index: number, locate = false) {
+async function selectIssue(index: number, locate = false) {
   activeIssue.value = index
+  await nextTick()
   if (locate) {
     const marks = document.querySelectorAll<HTMLElement>('.diagnosis-workspace [data-issues]')
     Array.from(marks).find(mark => mark.dataset.issues?.split(',').includes(String(index)))?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  } else if (window.innerWidth <= 760) {
-    document.querySelector('.diagnosis-suggestion')?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  } else {
+    document.querySelector('.diagnosis-workspace .diagnosis-suggestion')?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }
 }
 
 
 watch(() => props.resumeId, id => {
+  editing.value = false
   modelFailed.value = false
   if (!historyUnavailable.value) error.value = ''
   if (selectedReport.value?.resume_snapshot.resume_id !== id) selectedReport.value = null
@@ -153,33 +156,29 @@ onUnmounted(() => {
   <section class="diagnosis-workspace" aria-label="简历工作台">
     <ProcessingIndicator v-if="diagnosingModel" card label="正在诊断简历" />
     <header class="diagnosis-heading">
-      <h1>我的简历</h1>
+      <div><h1>我的简历</h1><p class="workspace-subtitle">让每一段经历，都有清晰的表达。</p></div>
       <div class="diagnosis-actions">
         <slot name="heading-actions" :disabled="disabled" />
-        <button type="button" class="secondary" :disabled="disabled" @click="selectedReport = null; showHistory = !showHistory">{{ showHistory ? '返回简历' : '诊断记录' }}</button>
+        <button type="button" class="secondary" :disabled="disabled || editing" @click="selectedReport = null; showHistory = !showHistory">{{ showHistory ? '返回简历' : '诊断记录' }}</button>
       </div>
     </header>
     <div v-if="error" class="diagnosis-error" role="alert">{{ error }}<button v-if="historyUnavailable" type="button" class="secondary" @click="refresh">重试加载诊断记录</button></div>
-    <section class="diagnosis-toolbar" aria-label="简历诊断操作">
-      <div class="diagnosis-choice">
-        <label for="resume-choice">切换简历</label>
-        <StyledSelect id="resume-choice" label="切换简历" :model-value="resumeId" :options="resumeOptions" :disabled="disabled" @update:model-value="selectResume" />
-      </div>
-      <div class="diagnosis-actions">
-        <span v-if="loading && !diagnosingModel" role="status">诊断中…</span>
-        <button type="button" class="primary" :disabled="disabled || !canDiagnose || !modelConfigured" @click="runDiagnosis('model')">{{ selectedReport ? '重新诊断' : '开始诊断' }}</button>
-        <button type="button" class="secondary" :disabled="disabled || !canDiagnose" @click="runDiagnosis('rules')">基础检查</button>
-      </div>
-    </section>
     <p v-if="version?.parse_error" class="diagnosis-warning">解析提示：{{ version.parse_error }}</p>
-    <p v-if="canDiagnose && !modelConfigured" class="diagnosis-warning">AI 暂不可用，可运行基础检查。</p>
-    <p v-if="modelFailed" class="diagnosis-warning">AI 诊断失败，可选择基础检查。</p>
+    <p v-if="canDiagnose && !modelConfigured" class="diagnosis-warning">AI 诊断暂不可用。</p>
+    <p v-if="modelFailed" class="diagnosis-warning">AI 诊断失败，请稍后重试。</p>
     <section v-if="showHistory" class="diagnosis-history" aria-label="诊断记录">
       <h2>诊断记录</h2><p v-if="!visibleReports.length" class="muted">暂无诊断记录</p>
       <div v-for="report in visibleReports" :key="report.id" class="diagnosis-history-row"><button type="button" class="diagnosis-history-open" :disabled="disabled" @click="openReport(report)"><strong>{{ report.resume_snapshot.name }} · v{{ report.resume_snapshot.number }}</strong><small>{{ new Date(report.created_at).toLocaleString() }} · {{ report.mode === 'model' ? 'AI 诊断' : '基础检查' }} · {{ report.issues.length }} 项</small></button><button type="button" class="diagnosis-delete" :disabled="disabled" :aria-label="`删除 ${report.resume_snapshot.name} 的诊断记录`" @click="removeReport(report)">删除</button></div>
     </section>
     <div v-else class="diagnosis-layout">
-      <article class="diagnosis-resume" aria-label="简历正文">
+      <div class="resume-column">
+        <section class="diagnosis-toolbar" aria-label="简历操作">
+          <div class="diagnosis-choice"><StyledSelect id="resume-choice" label="切换简历" :model-value="resumeId" :options="resumeOptions" :disabled="disabled || editing" @update:model-value="selectResume" /></div>
+          <div id="inline-edit-actions" v-if="editing"></div>
+          <button v-if="version && !editing" type="button" class="secondary" :aria-label="`编辑 ${version.name}`" :disabled="disabled" @click="selectedReport = null; editing = true">编辑简历</button>
+        </section>
+        <InlineResumeEditor v-if="editing && version" :version="version" @cancel="editing = false" @saved="editing = false; emit('saved', $event)" />
+      <article v-else class="diagnosis-resume" aria-label="简历正文">
         <header class="resume-header">
           <div>
             <h2>{{ displayVersion?.content?.personal.name || displayVersion?.name || '我的简历' }}</h2>
@@ -187,28 +186,37 @@ onUnmounted(() => {
             <p v-if="selectedReport">{{ new Date(selectedReport.created_at).toLocaleString() }} · 诊断时的简历</p>
             <p v-else>{{ displayStatus }}<template v-if="version"> · v{{ version.number }}</template></p>
           </div>
-          <slot name="resume-actions" :disabled="disabled" />
+
         </header>
         <slot name="after-resume-header" />
         <section v-for="block in blocks" :key="block.title" class="resume-section"><h3>{{ block.title }}</h3><p v-for="(line, index) in block.lines" :key="index"><DiagnosisAnnotatedText :text="line" :issues="issues" :active="activeIssue" @select="selectIssue" /></p></section>
         <details v-if="selectedReport" class="diagnosis-snapshot"><summary>查看诊断时的简历快照</summary><pre>{{ selectedReport.resume_snapshot.text }}</pre></details>
       </article>
+      </div>
       <aside class="diagnosis-sidebar" aria-label="诊断建议">
         <template v-if="selectedReport">
-          <section class="diagnosis-summary"><div class="summary-heading"><h2>诊断完成</h2><span>{{ selectedReport.mode === 'model' ? 'AI 诊断' : '基础检查' }}</span></div><strong class="issue-total">{{ issues.length }} <small>项待处理</small></strong><div class="diagnosis-stats"><span>{{ urgentCount }} 项优先处理</span><span>{{ issues.length - urgentCount }} 项优化建议</span></div></section>
-          <p v-if="!issues.length" class="diagnosis-guide">本次未发现可确定的问题。</p>
-          <div v-else class="diagnosis-issue-list" aria-label="建议列表"><button v-for="(issue, index) in issues" :key="index" type="button" class="issue-tab" :aria-pressed="activeIssue === index" @click="selectIssue(index, true)"><span class="issue-index" :class="{ urgent: issue.priority === '优先处理' }">{{ index + 1 }}</span><span><strong>{{ issue.location || issue.category }}</strong><small>{{ issue.category }} · {{ issue.priority }}</small></span></button></div>
-          <section v-if="currentIssue" class="diagnosis-suggestion" aria-label="当前修改建议" aria-live="polite"><header><span>{{ currentIssue.priority }}</span><small>{{ activeIssue + 1 }} / {{ issues.length }}</small></header><h3>{{ currentIssue.location || currentIssue.category }}</h3><blockquote v-if="currentIssue.quote">{{ currentIssue.quote }}</blockquote><small v-if="!locatedIssues.has(activeIssue)" class="unlocated">未能准确定位原文</small><p>{{ currentIssue.reason }}</p><h4>修改建议</h4><p>{{ currentIssue.suggestion }}</p><template v-if="currentIssue.fact_to_confirm"><h4>待确认</h4><p class="confirm-fact">{{ currentIssue.fact_to_confirm }}</p></template><button v-if="issues.length > 1" type="button" class="secondary next-issue" @click="selectIssue((activeIssue + 1) % issues.length, true)">下一处建议 →</button></section>
+          <section class="diagnosis-summary"><div class="summary-heading"><h2>诊断建议</h2><span>{{ issues.length }} <small>项待处理</small></span></div>
+            <p v-if="!issues.length">本次未发现可确定的问题。</p>
+            <div class="diagnosis-issue-list" aria-label="建议列表">
+              <div v-for="(issue, index) in issues" :key="index" class="issue-row">
+                <button type="button" class="issue-tab" :aria-pressed="activeIssue === index" @click="selectIssue(index, true)"><span class="issue-index" :class="{ urgent: issue.priority === '优先处理' }">{{ index + 1 }}</span><span><strong>{{ issue.location || issue.category }}</strong><small>{{ issue.category }} · {{ issue.priority }}</small></span></button>
+                <section v-if="activeIssue === index" class="diagnosis-suggestion" aria-label="当前修改建议" aria-live="polite"><blockquote v-if="issue.quote">{{ issue.quote }}</blockquote><small v-if="!locatedIssues.has(index)" class="unlocated">未能准确定位原文</small><p>{{ issue.reason }}</p><h4>修改建议</h4><p>{{ issue.suggestion }}</p><template v-if="issue.fact_to_confirm"><h4>待确认</h4><p>{{ issue.fact_to_confirm }}</p></template></section>
+              </div>
+            </div>
+            <button type="button" class="secondary" :disabled="disabled" @click="selectedReport = null">收起诊断标记</button>
+          </section>
           <button type="button" class="secondary" @click="selectedReport = null; showHistory = true">返回诊断记录</button>
         </template>
         <template v-else>
           <section class="diagnosis-guide">
-            <h2>诊断建议</h2>
+            <div class="diagnosis-orb" aria-hidden="true">✦</div><h2>换个视角，看见潜力。</h2>
             <p v-if="canDiagnose">开始诊断后，点击简历中的标记查看对应的修改建议。</p>
             <p v-else>编辑并保存简历正文后即可开始诊断。</p>
+            <div class="diagnosis-start-actions"><button type="button" class="primary" :disabled="disabled || editing || !canDiagnose || !modelConfigured" @click="runDiagnosis('model')">开始诊断</button></div>
           </section>
           <section class="recent-history" aria-label="诊断记录"><h2>最近诊断</h2><p v-if="!visibleReports.length" class="muted">暂无诊断记录</p><button v-for="report in visibleReports.slice(0, 3)" :key="report.id" type="button" class="diagnosis-history-open" :disabled="disabled" @click="openReport(report)"><strong>{{ report.resume_snapshot.name }} · v{{ report.resume_snapshot.number }}</strong><small>{{ new Date(report.created_at).toLocaleString() }} · {{ report.issues.length }} 项建议</small></button><button v-if="visibleReports.length" type="button" class="secondary" :disabled="disabled" @click="showHistory = true">全部诊断记录</button></section>
         </template>
+        <slot name="resume-actions" :disabled="disabled || editing" />
       </aside>
     </div>
   </section>
@@ -219,4 +227,7 @@ onUnmounted(() => {
 @media(max-width:1050px){.diagnosis-layout{grid-template-columns:minmax(0,1fr) 300px;gap:18px}.diagnosis-resume{padding:28px}.diagnosis-toolbar{flex-wrap:wrap}}
 @media(max-width:760px){.diagnosis-heading h1{font-size:26px}.diagnosis-toolbar{padding:16px}.diagnosis-choice{width:100%;flex-wrap:wrap;gap:10px}.diagnosis-choice :deep(.styled-select){min-width:0;width:100%}.diagnosis-toolbar .diagnosis-actions{width:100%}.diagnosis-layout{grid-template-columns:minmax(0,1fr)}.diagnosis-resume{padding:24px 20px;border-radius:14px 28px 28px 28px}.resume-header h2{font-size:25px}.diagnosis-summary,.diagnosis-suggestion,.diagnosis-guide,.recent-history{padding:20px}.diagnosis-history{padding:18px}.diagnosis-history-open strong{font-size:14px}.diagnosis-stats{flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+
+.workspace-subtitle{font-size:13px;color:var(--muted);margin:10px 0 0}.resume-column{min-width:0}.diagnosis-toolbar{margin:0;border-radius:18px 18px 0 0;border-bottom:0;padding:16px 20px}.diagnosis-layout{grid-template-columns:minmax(0,1fr) 310px;gap:28px}.diagnosis-resume{border-color:var(--line);border-radius:0 0 24px 24px;padding:40px 44px;box-shadow:0 12px 35px #18321e05}.resume-header{border-bottom:2px solid var(--ink)}.diagnosis-sidebar{position:sticky;top:24px}.diagnosis-guide{padding:26px}.diagnosis-orb{width:45px;height:45px;display:grid;place-items:center;border-radius:15px;background:var(--ink);color:var(--mint);font-size:24px;margin-bottom:22px}.diagnosis-start-actions{display:grid;gap:10px;margin-top:24px}.diagnosis-start-actions .primary{background:var(--mint);color:var(--ink);border:1px solid var(--ink)}.diagnosis-summary{background:white}.diagnosis-issue-list{max-height:none;overflow:visible}.issue-row{border-bottom:1px solid var(--line);padding:12px 0}.diagnosis-suggestion{border:0;border-radius:0;padding:8px 4px;background:transparent}.diagnosis-suggestion h4{margin-top:12px}.issue-tab[aria-pressed=true]{border-color:transparent;background:transparent;color:#00885b}.diagnosis-choice :deep(.styled-select){width:260px}
+@media(max-width:760px){.diagnosis-layout{grid-template-columns:minmax(0,1fr)}.diagnosis-sidebar{position:static}.diagnosis-resume{padding:28px 22px}.diagnosis-toolbar{flex-wrap:wrap}.diagnosis-choice :deep(.styled-select){width:100%}.diagnosis-toolbar .diagnosis-choice{flex:1;min-width:160px}}
 </style>

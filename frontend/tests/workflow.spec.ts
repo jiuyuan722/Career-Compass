@@ -22,7 +22,7 @@ test('new account completes and restores the job preparation workflow', async ({
   const fileInput = page.getByLabel('上传已有简历')
   await expect(fileInput).toBeEnabled()
   await fileInput.setInputFiles({ name: 'resume.txt', mimeType: 'text/plain', buffer: Buffer.from('个人优势\nSQL\n目标是改进课程体验，通过分析数据验证结果。') })
-  await expect(resumeList(page).getByRole('button', { name: '编辑 resume', exact: true })).toBeEnabled()
+  await expect(resumeList(page).getByRole('button', { name: '完整编辑 resume', exact: true })).toBeEnabled()
   await expect(page.locator('.banner.success')).toContainText('简历已自动保存')
   await page.route('**/api/v1/recommendations', async route => {
     if (route.request().method() !== 'POST') return route.continue()
@@ -208,7 +208,8 @@ test('internal admin reviews and publishes an imported job', async ({ page }) =>
   await page.getByLabel('密码', { exact: true }).fill('workflow-test-123')
   await page.getByRole('button', { name: '注册并进入', exact: true }).click()
   execFileSync(process.env.E2E_PYTHON || resolve('../.venv/Scripts/python.exe'), ['-m', 'app.admin', 'promote', adminEmail], { cwd: backendDir, env: { ...process.env, DATABASE_URL: databaseUrl, DATA_DIR: dataDir } })
-  await page.getByRole('button', { name: '退出登录', exact: true }).click()
+  await page.getByRole('button', { name: '账号菜单', exact: true }).click()
+  await page.getByRole('menuitem', { name: '退出登录', exact: true }).click()
   await page.getByRole('button', { name: '头像，登录账号' }).click()
   await page.getByRole('button', { name: '管理员登录', exact: true }).click()
   await expect(page.getByRole('button', { name: '注册并进入' })).toHaveCount(0)

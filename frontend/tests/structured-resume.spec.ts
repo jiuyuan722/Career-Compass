@@ -229,7 +229,7 @@ test('automatically saving an upload preserves the union of existing expectation
   await page.reload()
   await page.getByRole('button', { name: '上传简历', exact: true }).click()
   await page.getByLabel('上传已有简历').setInputFiles({ name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('个人优势\n新的真实数据分析经历') })
-  await expect(resumeList(page).getByRole('button', { name: '编辑 new', exact: true })).toBeEnabled()
+  await expect(resumeList(page).getByRole('button', { name: '完整编辑 new', exact: true })).toBeEnabled()
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '岗位推荐', exact: true }).click()
   await expect(page.locator('.expectation-chip')).toHaveCount(2)
 })

@@ -23,13 +23,14 @@ test('My Resume switches the preview, keeps editing and stacks diagnosis on mobi
     await expect(preview.getByRole('heading', { name: version.name, exact: true })).toBeVisible()
     await expect(preview).toContainText(version.text)
     await expect(list.getByRole('button', { name: `编辑 ${version.name}`, exact: true })).toBeEnabled()
-    await expect(list.getByRole('button', { name: '基础检查', exact: true })).toBeEnabled()
+    await expect(list.getByRole('button', { name: '开始诊断', exact: true })).toBeEnabled()
   }
   await page.setViewportSize({ width: 1440, height: 1000 })
   const desktopPreview = (await preview.boundingBox())!
   const desktopDiagnosis = (await diagnosis.boundingBox())!
   expect(desktopPreview.x + desktopPreview.width).toBeLessThan(desktopDiagnosis.x)
-  expect(desktopPreview.y).toBeCloseTo(desktopDiagnosis.y)
+  const toolbar = (await page.getByRole('region', { name: '简历操作', exact: true }).boundingBox())!
+  expect(toolbar.y).toBeCloseTo(desktopDiagnosis.y)
   await page.screenshot({ path: 'test-results/resume-showcase-desktop.png', fullPage: true })
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -38,8 +39,8 @@ test('My Resume switches the preview, keeps editing and stacks diagnosis on mobi
   expect(mobilePreview.y + mobilePreview.height).toBeLessThan(mobileDiagnosis.y)
   await page.screenshot({ path: 'test-results/resume-showcase-mobile.png', fullPage: true })
   await list.getByRole('button', { name: `编辑 ${versions[1].name}`, exact: true }).click()
-  await expect(page.getByRole('button', { name: '保存简历', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: '返回列表', exact: true }).click()
+  await expect(page.getByRole('button', { name: '保存修改', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '取消', exact: true }).click()
   await expect(switcher).toHaveAttribute('aria-valuetext', versions[1].resume_id)
   await list.getByRole('button', { name: `删除 ${versions[1].name}`, exact: true }).click()
   await list.getByRole('group', { name: `删除 ${versions[1].name}确认`, exact: true }).getByRole('button', { name: '确认删除', exact: true }).click()

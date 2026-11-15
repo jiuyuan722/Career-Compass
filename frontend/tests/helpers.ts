@@ -11,7 +11,7 @@ export async function openResume(page: Page, name: string) {
   await page.getByRole('combobox', { name: '切换简历', exact: true }).click()
   const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await page.getByRole('option', { name: new RegExp(`^${escapedName}(?: · (?:待确认|未保存))?$`) }).click()
-  await resumeList(page).getByRole('button', { name: `编辑 ${name}`, exact: true }).click()
+  await resumeList(page).getByRole('button', { name: `完整编辑 ${name}`, exact: true }).click()
 }
 
 export async function chooseFilter(page: Page, field: string, value: string) {
