@@ -20,7 +20,7 @@ from . import adaptive_interview, interview_v2, llm, speech
 from .database import LoginSession, Resource, User, VoiceSession, VoiceSubmission, now
 
 LEASE_SECONDS = 8
-ACTIVE_STATES = {'speaking', 'listening'}
+ACTIVE_STATES = {'ready', 'synthesizing', 'speaking', 'listening', 'finalizing', 'generating'}
 
 
 def opening_message(resume_snapshot, job_snapshot):
@@ -39,7 +39,7 @@ class ExitChoice(BaseModel):
 
 
 def initial_state():
-    return {'state': 'ready', 'connection': '', 'generation': 0, 'last_tick': 0,
+    return {'state': 'ready', 'clock_running': False, 'connection': '', 'generation': 0, 'last_tick': 0,
             'elapsed_seconds': 0, 'transcript': '', 'prefix': '', 'audio_bytes': 0,
             'question_index': 0, 'played_index': -1, 'receipts': [], 'seq': 0,
             'revisions': [], 'opening_spoken': False, 'playback_purpose': '',
@@ -48,7 +48,8 @@ def initial_state():
 
 def settle(data, stamp):
     previous = data.get('last_tick', 0)
-    if data['state'] in ACTIVE_STATES and previous and 0 <= stamp - previous <= LEASE_SECONDS:
+    running = data.get('clock_running', data['state'] in ACTIVE_STATES)
+    if running and data['state'] not in {'disconnected', 'finished'} and previous and 0 <= stamp - previous <= LEASE_SECONDS:
         data['elapsed_seconds'] = round(data['elapsed_seconds'] + stamp - previous, 3)
     data['last_tick'] = stamp
 
@@ -57,9 +58,13 @@ def view(record):
     if interview_v2.enabled(record):
         return interview_v2.public(record)
     result = deepcopy(record)
+    result['questions'] = [adaptive_interview.question_text(text) for text in result.get('questions', [])]
     if result['status'] != 'completed':
         result['turns'] = [{'id': turn['id'], 'question': turn['question'], 'answer': turn['answer'],
                             'assessment_status': turn.get('assessment_status', 'pending')} for turn in result['turns']]
+    for turn in result.get('turns', []):
+        if 'question' in turn:
+            turn['question'] = adaptive_interview.question_text(turn['question'])
     return result
 
 
@@ -154,11 +159,21 @@ class Coordinator:
                     return
                 except StaleDataError:
                     continue
-        except Exception:
+        except Exception as error:
             with self.sessions() as session:
                 record = session.get(Resource, rid)
                 if record and record.payload['turns'] == turns and record.payload['status'] == current['status']:
-                    record.payload = {**record.payload, 'voice_error': f'{role}_failed'}
+                    code = error.code if isinstance(error, llm.ModelError) else 'validation' if isinstance(error, HTTPException) else 'internal'
+                    messages = {
+                        'timeout': '模型响应超时，请稍后重试。',
+                        'authentication': '模型认证失败，请联系管理员检查配置。',
+                        'quota': '模型额度不足，请联系管理员。',
+                        'rate_limited': '模型请求过于频繁，请稍后重试。',
+                        'validation': '模型连续返回不符合提问或评分规则的内容，请重试。',
+                    }
+                    record.payload = {**record.payload, 'voice_error': f'{role}_failed',
+                                      'voice_error_code': code,
+                                      'voice_error_message': messages.get(code, '模型处理暂未成功，请重试。')}
                     with suppress(StaleDataError):
                         session.commit()
 
@@ -313,8 +328,10 @@ def install(app, current_user, db):
             row = VoiceSession(interview_id=str(rid), owner_id=user.id, payload=initial_state(), ticket_expires=0)
             session.add(row)
         checkpoint = deepcopy(row.payload)
+        settle(checkpoint, time.time())
         checkpoint.update(state='finished' if payload.action == 'complete' else 'paused',
-                          connection='', transcript='', last_tick=0, generation=checkpoint.get('generation', 0) + 1)
+                          clock_running=False, connection='', transcript='', last_tick=0, generation=checkpoint.get('generation', 0) + 1)
+        data['elapsed_seconds'] = checkpoint['elapsed_seconds']
         if payload.action == 'save':
             checkpoint['played_index'] = data['question_index'] - 1
         row.payload, row.ticket_hash, row.ticket_expires = checkpoint, None, 0
@@ -348,6 +365,8 @@ def install(app, current_user, db):
         turn.update(answer=text.strip(), revision=turn.get('revision', 1) + 1, assessment_status='pending', weight=1)
         turn.pop('feedback', None)
         data.pop('voice_error', None)
+        data.pop('voice_error_code', None)
+        data.pop('voice_error_message', None)
         record.payload = data
         return view(data)
 
@@ -376,7 +395,7 @@ def install(app, current_user, db):
                     raise HTTPException(401)
                 data = deepcopy(row.payload)
                 settle(data, time.time())
-                data.update(connection=connection, state='paused', generation=data['generation'] + 1)
+                data.update(connection=connection, state='paused', clock_running=False, generation=data['generation'] + 1)
                 row.payload, row.ticket_hash = data, None
                 session.commit()
                 owner_id = user.id
@@ -487,7 +506,7 @@ def install(app, current_user, db):
             data, current = access()
             if kind == 'heartbeat':
                 data, _ = access(lambda d, r: None)
-                await emit('heartbeat', elapsed_seconds=data['elapsed_seconds'], state=data['state'])
+                await emit('heartbeat', elapsed_seconds=data['elapsed_seconds'], clock_running=data.get('clock_running', False), state=data['state'])
                 return
             if kind == 'play':
                 if data['state'] not in {'paused', 'ready', 'generating'} or current.get('pending_question') or current.get('pending_closing') or current['status'] != 'active':
@@ -495,14 +514,14 @@ def install(app, current_user, db):
                 if event.get('question_index') != current['question_index']:
                     raise HTTPException(409, '当前问题已更新。')
                 opening = current['question_index'] == 0 and not current['turns'] and not data.get('opening_spoken')
-                question_text = current['questions'][current['question_index']]
+                question_text = adaptive_interview.question_text(current['questions'][current['question_index']])
                 if opening:
                     question_text = opening_message(current['resume_snapshot'], current['job_snapshot'])
                 purpose = 'opening' if opening else 'question'
                 def begin_audio(d, r):
                     if d['usage']['tts_characters'] >= 60000:
                         raise HTTPException(422, '本场语音播报达到用量上限，请结束面试。')
-                    d.update(state='synthesizing', audio_complete=False, playback_purpose=purpose)
+                    d.update(state='synthesizing', clock_running=True, audio_complete=False, playback_purpose=purpose)
                     d['usage']['tts_characters'] += len(question_text)
                 access(begin_audio)
                 await emit('audio_start', sample_rate=16000, generation=data['generation'], purpose=purpose,
@@ -573,6 +592,7 @@ def install(app, current_user, db):
                     raise HTTPException(409, '当前不能显示问题。')
                 if event.get('question_index') != current['question_index']:
                     raise HTTPException(409, '当前问题已更新。')
+                access(lambda d, r: d.update(clock_running=True))
                 opening = current['question_index'] == 0 and not current['turns'] and not data.get('opening_spoken')
                 if opening:
                     text = opening_message(current['resume_snapshot'], current['job_snapshot'])
@@ -580,7 +600,7 @@ def install(app, current_user, db):
                     await emit('question_text', question=text, purpose='opening')
                     return
                 access(lambda d, r: d.update(state='ready', played_index=current['question_index'], playback_purpose='question', audio_complete=True, audio_duration=0))
-                await emit('question_text', question=current['questions'][current['question_index']], purpose='question')
+                await emit('question_text', question=adaptive_interview.question_text(current['questions'][current['question_index']]), purpose='question')
                 await listen()
             elif kind == 'opening_finished':
                 if data['state'] != 'ready' or data.get('playback_purpose') != 'opening' or event.get('text_mode') is not True or not data.get('audio_complete'):
@@ -618,15 +638,20 @@ def install(app, current_user, db):
                 access(lambda d, r: d.update(state='ready', played_index=current['question_index'], playback_purpose=''))
                 await listen(event.get('text_mode') is True)
             elif kind in {'resume', 'listen'}:
-                if data['state'] not in {'paused', 'ready'}:
+                if data['state'] not in {'paused', 'ready'} and not (data['state'] == 'generating' and not data.get('clock_running')):
                     raise HTTPException(409, '请等当前问题播报完成。')
+                access(lambda d, r: d.update(clock_running=True))
+                if current.get('pending_question'):
+                    access(lambda d, r: d.update(state='generating'))
+                    await emit('interview', interview=view(current), elapsed_seconds=data['elapsed_seconds'])
+                    return
                 if data['played_index'] != current['question_index']:
                     await handle({'type': 'play', 'question_index': current['question_index']})
                 else:
                     await listen(event.get('text_mode') is True)
             elif kind == 'pause':
                 # Pause is allowed even during playback; resuming replays that question.
-                access(lambda d, r: d.update(state='paused'))
+                access(lambda d, r: d.update(state='paused', clock_running=False))
                 await emit('paused')
                 await stop_recognition(final=False)
             elif kind == 'revise_draft':
@@ -699,6 +724,8 @@ def install(app, current_user, db):
                 def retry(d, record):
                     updated = deepcopy(record.payload)
                     updated.pop('voice_error', None)
+                    updated.pop('voice_error_code', None)
+                    updated.pop('voice_error_message', None)
                     record.payload = updated
                     d['state'] = 'paused'
                 access(retry)

@@ -1122,6 +1122,8 @@ def create_app(database_url=None, storage_path=None):
             raise HTTPException(409, '当前面试无需重试')
         data = dict(record.payload)
         data.pop('voice_error', None)
+        data.pop('voice_error_code', None)
+        data.pop('voice_error_message', None)
         record.payload = data
         session.flush()
         return interview_view(data)

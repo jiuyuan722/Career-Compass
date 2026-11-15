@@ -223,7 +223,7 @@ def test_ai_interview_adapts_hides_feedback_and_restores(signed, monkeypatch, le
             prompts.append(task)
             if not context['recent_turns']:
                 return schema(action='ask', question='请介绍 SQL 项目。', module='简历经历深挖', topic='SQL 项目')
-            if context['remaining_seconds'] == 0:
+            if len(context['recent_turns']) >= 3:
                 return schema(action='finish')
             return schema(action='ask', question='请介绍另一个项目。' if context['must_switch_topic'] else '你如何验证 SQL 效果？',
                           module='简历经历深挖',
@@ -254,7 +254,7 @@ def test_ai_interview_adapts_hides_feedback_and_restores(signed, monkeypatch, le
             assert signed.get(f'/api/v1/interviews/{iid}').json() == state
             assert signed.get(f'/api/v1/interviews/{iid}/export').json() == state
     assert decisions[2]['must_switch_topic'] is True
-    assert decisions[3]['remaining_seconds'] == 0
+    assert 'remaining_seconds' not in decisions[3]
     assert state['status'] == 'completed'
     assert state['topics'] == ['SQL 项目', 'SQL 项目', '其他项目']
     assert state['modules'] == ['简历经历深挖'] * 3
@@ -331,7 +331,7 @@ def test_ai_interview_target_time_does_not_force_completion(signed, monkeypatch,
     assert response.status_code == 200, response.text
     assert response.json()['status'] == 'active'
     assert response.json()['question_index'] == 1
-    assert decisions[-1]['remaining_seconds'] == 0
+    assert 'remaining_seconds' not in decisions[-1]
 
 def test_database_and_login_survive_restart(tmp_path):
     url = f"sqlite:///{(tmp_path / 'persistent.db').as_posix()}"

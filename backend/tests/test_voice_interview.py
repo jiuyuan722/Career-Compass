@@ -9,6 +9,17 @@ from fastapi.testclient import TestClient
 from test_main import app, client, inputs, register
 
 
+def test_legacy_question_view_omits_hints_without_mutation():
+    from app.voice_interview import view
+    question = '你负责哪些部分（如后端、数据库）？'
+    record = {'status': 'active', 'questions': [question],
+              'turns': [{'id': 'turn', 'question': question, 'answer': '后端'}]}
+    result = view(record)
+    assert result['questions'] == ['你负责哪些部分？']
+    assert result['turns'][0]['question'] == '你负责哪些部分？'
+    assert record['turns'][0]['question'] == question
+
+
 @pytest.fixture()
 def voice(client, monkeypatch):
     from app import speech, adaptive_interview, interview_v2
@@ -224,17 +235,20 @@ def test_pause_keeps_draft_in_live_session_but_never_persists_it(client, voice):
     with client.websocket_connect(connection['url'], subprotocols=connection['protocols'], headers={'origin': 'http://127.0.0.1:5173'}) as ws:
         until(ws, 'ready')
         finish_opening_and_first_question(ws)
+        assert client.get(root + '/voice-state').json()['clock_running'] is True
         ws.send_bytes(b'\x00\x00' * 1600)
         until(ws, 'transcript')
         control(ws, 'pause')
         until(ws, 'paused')
         state = client.get(root + '/voice-state').json()
         assert state['state'] == 'paused' and state['transcript'] == ''
+        assert state['clock_running'] is False
         assert client.get(root).json()['turns'] == []
         control(ws, 'revise_draft', text='我使用 SQL 对比优化前后的结果。')
         until(ws, 'transcript')
         control(ws, 'resume')
         until(ws, 'listening')
+        assert client.get(root + '/voice-state').json()['clock_running'] is True
         assert client.get(root).json()['turns'] == []
 
 
@@ -290,20 +304,22 @@ def test_natural_finish_plays_closing_before_review(client, monkeypatch, voice):
         assert len(reviewed['turns']) == 1
 
 
-def test_voice_clock_counts_only_confirmed_active_intervals_and_rejects_dead_lease():
+def test_voice_clock_runs_through_ai_waits_and_stops_only_on_pause_or_disconnect():
     from app.voice_interview import initial_state, settle
     state = initial_state()
-    state.update(state='speaking', last_tick=100)
+    state.update(state='speaking', clock_running=True, last_tick=100)
     settle(state, 103)
     state['state'] = 'synthesizing'
     settle(state, 110)
+    state['state'] = 'generating'
+    settle(state, 111)
     state['state'] = 'listening'
     settle(state, 112)
-    state['state'] = 'paused'
+    state.update(state='paused', clock_running=False)
     settle(state, 120)
-    state['state'] = 'listening'
+    state.update(state='listening', clock_running=True)
     settle(state, 140)  # lease lost; cannot trust the intervening time.
-    assert state['elapsed_seconds'] == 5
+    assert state['elapsed_seconds'] == 12
 
 
 def test_interviewer_context_omits_contact_details_but_keeps_project_evidence():

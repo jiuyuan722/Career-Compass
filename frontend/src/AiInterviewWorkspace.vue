@@ -28,7 +28,6 @@ const emit = defineEmits<{
 
 type Screen = 'setup' | 'history' | 'review' | 'preflight' | 'interview'
 const screen = ref<Screen>(props.session?.interaction === 'voice' && props.session.status === 'active' ? 'preflight' : props.session ? 'interview' : 'setup')
-const targetMinutes = ref(40)
 const busy = ref(false)
 const error = ref('')
 const exitDialog = ref(false)
@@ -51,7 +50,6 @@ const resumeOptions = computed(() => [
   ...props.resumes.flatMap(resume => resume.versions.map(version => ({ value: version.id, label: `v${version.number} · ${version.name}`, group: resume.name }))),
 ])
 const jobOptions = computed(() => [{ value: '', label: '请选择' }, ...props.jobs.map(job => ({ value: job.id, label: `${job.title} · ${job.company}` }))])
-const durationOptions = [15, 20, 30, 40, 45, 60].map(value => ({ value, label: `${value} 分钟` }))
 const ready = computed(() => selectedVersion.value?.status === 'confirmed' && !!selectedVersion.value.text?.trim() && !!selectedJob.value?.description?.trim())
 const refreshedSessions = ref<Record<string, Interview>>({})
 const historySessions = computed(() => (props.interviews || []).map(saved => refreshedSessions.value[saved.id] || saved))
@@ -68,7 +66,8 @@ const inlineReviewGroups = computed(() => {
   })
   return [...grouped.values()]
 })
-let activeSeconds = 0
+const activeSeconds = ref(0)
+const clockRunning = ref(false)
 let lastTick = 0
 let timer: ReturnType<typeof setInterval> | undefined
 let createdSessionId = ''
@@ -153,7 +152,7 @@ async function deviceCheckPassed(selection: InterviewDevices) {
   try {
     const next = await api<Interview>('/interviews', json('POST', {
       resume_version_id: props.versionId, job_id: props.jobId, mode: 'model',
-      target_minutes: targetMinutes.value, interaction: 'voice', voice_consent: true,
+      interaction: 'voice', voice_consent: true,
     }))
     createdSessionId = next.id
     voiceAutoConnect.value = true
@@ -184,8 +183,8 @@ async function refreshReviews() {
 function tick() {
   void refreshReviews()
   const now = performance.now()
-  if (lastTick && props.session?.interaction === 'text' && props.session.status === 'active' && document.visibilityState === 'visible' && !busy.value) {
-    activeSeconds += Math.min(Math.max((now - lastTick) / 1000, 0), 5)
+  if (lastTick && props.session?.status === 'active' && clockRunning.value) {
+    activeSeconds.value += Math.max((now - lastTick) / 1000, 0)
   }
   lastTick = now
 }
@@ -193,8 +192,9 @@ function formatTime(seconds: number) {
   const value = Math.max(0, Math.floor(seconds))
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`
 }
-const elapsedSeconds = computed(() => props.session?.elapsed_seconds || 0)
-function onVoiceElapsed(seconds: number) { activeSeconds = seconds }
+const elapsedSeconds = computed(() => activeSeconds.value)
+function onVoiceElapsed(seconds: number) { activeSeconds.value = seconds; lastTick = performance.now() }
+function onClockRunning(running: boolean) { tick(); clockRunning.value = running }
 async function exitSession(action: 'complete' | 'save' | 'discard') {
   if (!props.session || busy.value) return
   busy.value = true
@@ -230,19 +230,19 @@ async function busyAction(task: () => Promise<void>) {
   try { await task() } catch (cause) { error.value = cause instanceof Error ? cause.message : '操作失败，请重试。' }
   finally { busy.value = false }
 }
-watch(() => props.session?.id, () => { activeSeconds = 0; lastTick = performance.now() }, { immediate: true })
+watch(() => props.session?.id, () => { activeSeconds.value = props.session?.elapsed_seconds || 0; clockRunning.value = false; lastTick = performance.now() }, { immediate: true })
 timer = setInterval(tick, 1000)
 onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCameraDrag(); releaseCamera() })
 </script>
 
 <template>
   <div class="ai-workspace interview-studio-a">
-    <div class="studio-heading">
+    <div v-if="screen !== 'preflight'" class="studio-heading">
       <div><span class="studio-kicker">INTERVIEW STUDIO</span><h1>{{ screen === 'history' ? '面试历史记录' : screen === 'review' ? '面试复盘' : 'AI 模拟面试' }}</h1></div>
       <button v-if="screen === 'setup'" class="secondary" type="button" @click="showHistory">历史记录</button>
       <button v-else-if="screen === 'history'" class="secondary" type="button" @click="backFromPreflight">返回面试首页</button>
       <button v-else-if="screen === 'review'" class="secondary" type="button" @click="showHistory">返回历史记录</button>
-      <button v-else class="secondary" type="button" @click="screen === 'preflight' || session?.status !== 'active' ? backFromPreflight() : exitDialog = true">{{ screen === 'preflight' ? '退出检测' : session?.status !== 'active' ? '返回面试首页' : '结束面试' }}</button>
+      <button v-else class="secondary" type="button" @click="session?.status !== 'active' ? backFromPreflight() : exitDialog = true">{{ session?.status !== 'active' ? '返回面试首页' : '结束面试' }}</button>
     </div>
     <div v-if="error" class="banner error" role="alert">{{ error }}</div>
 
@@ -257,8 +257,6 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
         <label>简历版本<StyledSelect label="简历版本" :model-value="versionId" :options="resumeOptions" @update:model-value="emit('chooseVersion', String($event))" /></label>
         <label>目标岗位<StyledSelect label="目标岗位" :model-value="jobId" :options="jobOptions" @update:model-value="emit('chooseJob', String($event))" /></label>
 
-        <label>预计练习时长<StyledSelect v-model="targetMinutes" label="预计练习时长" :options="durationOptions" /></label>
-        <details class="scoring-rules"><summary>评分规则</summary><p>自我介绍 10% · 简历经历 30% · 专业能力 30% · 行为能力 15% · 情境分析 15%</p><p>按回答证据评价；未考察项目不计分。全部项目评估后显示总分。核心模块需达到 45.5/70，经历与专业加权原始均分分别至少 3/5。</p></details>
       </div>
       <div v-if="!ready" class="setup-guidance">
         <p v-if="!selectedVersion">请选择简历版本。</p>
@@ -299,7 +297,7 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
       <div class="actions"><button class="secondary" type="button" :disabled="busy" @click="download">导出复盘</button><button class="primary" type="button" @click="emit('clear')">开始新面试</button></div>
     </section>
     <template v-else-if="screen === 'interview' && session">
-      <div v-if="session.status === 'active'" class="time-row"><span class="session-live"><i />{{ currentModule }}</span><span class="session-clock">{{ formatTime(elapsedSeconds) }} <small>/ {{ session.target_minutes || targetMinutes }} 分钟</small></span></div>
+      <div v-if="session.status === 'active'" class="time-row"><span class="session-live"><i />{{ currentModule }}</span><span class="session-clock" aria-label="面试用时">{{ formatTime(elapsedSeconds) }}</span></div>
       <div class="interview-columns" :class="{ review: session.status === 'completed' || session.status === 'reviewing' }">
         <section class="card interviewer-stage">
           <span v-if="session.status !== 'active'" class="pill">{{ session.status === 'reviewing' ? '正在生成复盘' : session.completion_reason === 'user' ? '用户主动结束' : '面试已完成' }}</span>
@@ -325,7 +323,7 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
           </div>
         </section>
         <section v-if="session.status === 'active'" class="card response-stage">
-          <VoiceInterviewPanel :key="session.id" :session="session" :auto-connect="voiceAutoConnect" :microphone-device-id="devices.microphoneId" :speaker-device-id="devices.speakerId" :text-only="devices.textOnly" @updated="emit('updated', $event)" @elapsed="onVoiceElapsed" @exit-request="exitDialog = true" @announcement="interviewerAnnouncement = $event" />
+          <VoiceInterviewPanel :key="session.id" :session="session" :auto-connect="voiceAutoConnect" :microphone-device-id="devices.microphoneId" :speaker-device-id="devices.speakerId" :text-only="devices.textOnly" @updated="emit('updated', $event)" @elapsed="onVoiceElapsed" @clock-running="onClockRunning" @exit-request="exitDialog = true" @announcement="interviewerAnnouncement = $event" />
         </section>
         <aside v-else class="card transcript-history">
           <h2>回答与复盘</h2>
@@ -342,7 +340,7 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
           </section>
         </aside>
       </div>
-      <div v-if="session.status === 'active'" id="interview-room-controls" class="room-controls" aria-label="面试操作"><button class="secondary camera-control" type="button" @click="devices.cameraStream ? disableCamera() : enableCamera()">{{ devices.cameraStream ? '关闭摄像头' : '开启摄像头' }}</button></div>
+      <div v-if="session.status === 'active'" id="interview-room-controls" class="room-controls" aria-label="面试操作"><div id="interview-device-controls" class="device-controls"><button class="secondary camera-control" type="button" @click="devices.cameraStream ? disableCamera() : enableCamera()">{{ devices.cameraStream ? '关闭摄像头' : '开启摄像头' }}</button></div></div>
       <div v-if="session.status === 'active' && devices.cameraStream" ref="cameraElement" class="camera-preview" :style="cameraStyle"><div class="camera-drag-bar" @pointerdown.prevent="startCameraDrag"><span>本地预览</span><button type="button" aria-label="拖动摄像头预览" title="拖动摄像头预览">移动</button></div><video ref="video" autoplay muted playsinline aria-label="本地摄像头预览" /><button class="camera-toggle" type="button" title="关闭摄像头" aria-label="关闭摄像头" @click="disableCamera">×</button></div>
 
     </template>
@@ -418,6 +416,7 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
 .current-question { font-size:22px; font-weight:700; line-height:1.7; letter-spacing:-.3px; margin:0; overflow-wrap:anywhere; }
 .response-stage { display:flex; flex-direction:column; background:white; }
 .room-controls { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:16px 22px; background:white; border:1px solid var(--studio-line); border-radius:20px; }
+.device-controls { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .room-controls button { font-size:12px; padding:10px 14px; }
 .room-controls :deep(.voice-controls) { flex:1; justify-content:flex-end; }
 .camera-preview { position:fixed; z-index:5; width:160px; overflow:hidden; border-radius:16px; background:#243d30; color:#dbece0; box-shadow:0 8px 35px #102b2320; }

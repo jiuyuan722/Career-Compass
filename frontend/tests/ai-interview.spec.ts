@@ -61,7 +61,8 @@ test('history is a separate page with partial reviews, continuation and deletion
   await page.getByRole('button', { name: '返回历史记录' }).click()
   await pending.getByRole('button', { name: '继续面试' }).click()
   await expect(page.getByRole('heading', { name: '设备与网络检测' })).toBeVisible()
-  await page.getByRole('button', { name: '退出检测', exact: true }).click()
+  await expect(page.locator('.studio-heading')).toHaveCount(0)
+  await page.getByRole('button', { name: '返回修改', exact: true }).click()
   await expect(page.getByRole('heading', { name: '准备好，开始对话。' })).toBeVisible()
   expect(exitRequests).toBe(0)
   await page.getByRole('button', { name: '历史记录', exact: true }).click()
@@ -127,15 +128,35 @@ test('interview only lists saved confirmed resume versions', async ({ page }) =>
   await expect(page.getByText('去确认简历')).toHaveCount(0)
   await expect(page.getByText('去确认岗位')).toHaveCount(0)
   await page.getByRole('button', { name: '开始面试' }).click()
-  await expect(page.getByRole('button', { name: '退出检测' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '返回修改', exact: true })).toBeVisible()
   expect((await (await page.request.get('/api/v1/jobs')).json()).find((job: { id: string }) => job.id === target.id).status).toBe('needs_confirmation')
   expect((await (await page.request.get('/api/v1/resumes')).json()).flatMap((item: { versions: { id: string; status: string }[] }) => item.versions).find((version: { id: string }) => version.id === resume.versions[0].id).status).toBe('needs_confirmation')
-  await page.getByRole('button', { name: '退出检测' }).click()
+  await page.getByRole('button', { name: '返回修改', exact: true }).click()
   await expect(page.getByRole('heading', { name: '准备好，开始对话。' })).toBeVisible()
 })
 
 test('voice interview checks devices before creating a session and begins with self introduction', async ({ page, context }) => {
   await context.grantPermissions(['microphone', 'camera'])
+  await page.addInitScript(() => {
+    const media = navigator.mediaDevices
+    const getUserMedia = media.getUserMedia.bind(media)
+    const enumerateDevices = media.enumerateDevices.bind(media)
+    Object.defineProperty(media, 'enumerateDevices', { value: async () => [
+      ...(await enumerateDevices()).filter(device => device.kind !== 'audioinput'),
+      ...['mic-first', 'mic-second'].map((deviceId, index) => ({ deviceId, kind: 'audioinput', label: `测试麦克风 ${index + 1}`, groupId: deviceId })),
+    ] })
+    Object.defineProperty(media, 'getUserMedia', { value: async (constraints: MediaStreamConstraints) => {
+      if (!constraints.audio) return getUserMedia(constraints)
+      const selected = typeof constraints.audio === 'object' ? constraints.audio.deviceId : undefined
+      const deviceId = typeof selected === 'object' && 'exact' in selected ? String(selected.exact) : 'mic-first'
+      const stream = await getUserMedia({ ...constraints, audio: true })
+      for (const track of stream.getAudioTracks()) {
+        const getSettings = track.getSettings.bind(track)
+        track.getSettings = () => ({ ...getSettings(), deviceId })
+      }
+      return stream
+    } })
+  })
   const marker = Date.now()
   expect((await page.request.post('/api/v1/auth/register', {
     data: { username: `ai-interview-${marker}`, password: 'workflow-test-123' },
@@ -161,6 +182,8 @@ test('voice interview checks devices before creating a session and begins with s
   let created = false
   let createdInterview: Record<string, any> | undefined
   const played: string[] = []
+  const submitted: string[] = []
+  let failQuestion: (() => void) | undefined
   await page.route('**/api/v1/interviews', async route => {
     if (route.request().method() !== 'POST') { await route.continue(); return }
     created = true
@@ -184,6 +207,10 @@ test('voice interview checks devices before creating a session and begins with s
     ...createdInterview, status: 'active', resumable: true,
   } }))
   await page.routeWebSocket('**/api/v1/interviews/preflight-session/voice', ws => {
+    failQuestion = () => ws.send(JSON.stringify({ type: 'interview', interview: { ...createdInterview,
+      pending_question: true, voice_error: 'question_failed', voice_error_code: 'validation',
+      voice_error_message: '模型连续返回不符合提问或评分规则的内容，请重试。',
+    } }))
     setTimeout(() => ws.send(JSON.stringify({ type: 'ready', transcript: '', interview: createdInterview })), 0)
     ws.onMessage(message => {
       if (typeof message !== 'string') return
@@ -194,6 +221,18 @@ test('voice interview checks devices before creating a session and begins with s
         ws.send(JSON.stringify({ type: 'audio_start', purpose, text: purpose === 'opening' ? '欢迎参加模拟面试。' : '' }))
         ws.send(Buffer.alloc(3200))
         ws.send(JSON.stringify({ type: 'audio_end', purpose }))
+      } else if (event.type === 'pause') {
+        ws.send(JSON.stringify({ type: 'paused' }))
+      } else if (event.type === 'resume') {
+        ws.send(JSON.stringify({ type: 'listening', transcript: '' }))
+      } else if (event.type === 'retry') {
+        ws.send(JSON.stringify({ type: 'interview', interview: { ...createdInterview, pending_question: true } }))
+        setTimeout(() => ws.send(JSON.stringify({ type: 'interview', interview: { ...createdInterview,
+          pending_question: false, questions: ['请说明你的项目验证方法。'],
+        } })), 50)
+      } else if (event.type === 'text_answer') {
+        submitted.push(event.text)
+        ws.send(JSON.stringify({ type: 'paused' }))
       } else if (event.type === 'playback_finished' && played.length === 1) {
         ws.send(JSON.stringify({ type: 'audio_start', purpose: 'question' }))
         played.push('question')
@@ -209,27 +248,63 @@ test('voice interview checks devices before creating a session and begins with s
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '模拟面试' }).click()
   await page.getByRole('button', { name: '开始面试' }).click()
   await expect(page.getByRole('heading', { name: '设备与网络检测' })).toBeVisible()
+  await expect(page.locator('.studio-heading')).toHaveCount(0)
   expect((await (await page.request.get('/api/v1/interviews')).json()).length).toBe(0)
   expect(created).toBe(false)
   await page.getByLabel('我同意百炼处理本次语音测试与面试音频；系统只保存文字，不保存原始录音。').check()
   await page.getByRole('button', { name: '检查麦克风与网络' }).click()
   await expect(page.getByText('网络与语音服务').locator('..')).toContainText('可用')
+  const microphone = page.getByRole('combobox', { name: '麦克风', exact: true })
+  await microphone.click()
+  await page.getByRole('option', { name: '测试麦克风 2', exact: true }).click()
+  await expect(microphone).toContainText('测试麦克风 2')
+  await expect(microphone).toHaveAttribute('aria-valuetext', 'mic-second')
+
+  const speakerHeading = page.locator('.speaker-heading')
+  await expect(speakerHeading.getByRole('button', { name: '播放测试语音', exact: true })).toBeVisible()
+  const speakerTitle = await speakerHeading.locator('span').boundingBox()
+  const playButton = await speakerHeading.getByRole('button').boundingBox()
+  expect(playButton!.x).toBeGreaterThan(speakerTitle!.x + speakerTitle!.width)
   await page.getByRole('button', { name: '播放测试语音' }).click()
+  await expect(speakerHeading.getByRole('button', { name: '重播测试语音', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '听到了' }).click()
   await page.getByRole('button', { name: '录制测试语音' }).click()
   await page.waitForTimeout(500)
   await page.getByRole('button', { name: '完成识别' }).click()
   await expect(page.getByLabel('识别结果')).toHaveValue('我已准备好参加模拟面试。')
   await page.getByRole('button', { name: '识别基本正确' }).click()
+  await expect(page.getByRole('button', { name: '进入面试', exact: true })).toBeEnabled()
+  await microphone.click()
+  await page.getByRole('option', { name: '测试麦克风 1', exact: true }).click()
+  await expect(microphone).toHaveAttribute('aria-valuetext', 'mic-first')
+  await expect(page.getByRole('button', { name: '完成必需检测后继续', exact: true })).toBeDisabled()
+  await expect(page.getByLabel('识别结果')).toHaveCount(0)
+  await page.getByRole('button', { name: '录制测试语音' }).click()
+  await expect(microphone).toBeDisabled()
+  await page.waitForTimeout(500)
+  await page.getByRole('button', { name: '完成识别' }).click()
+  await page.getByRole('button', { name: '识别基本正确' }).click()
+
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.screenshot({ path: 'test-results/interview-preflight-a.png', fullPage: true })
   await page.getByRole('button', { name: '进入面试' }).click()
   await expect(page.getByRole('heading', { name: '请做一个简短的自我介绍。' })).toBeVisible()
   await expect(page.locator('.module-progress')).toContainText('自我介绍与求职动机')
+  await expect(page.getByLabel('面试用时')).toBeVisible()
+  await expect(page.getByLabel('面试用时')).not.toContainText('分钟')
   await expect.poll(() => played).toEqual(['opening', 'question'])
   await expect(page.getByRole('button', { name: '回答结束' })).toBeVisible()
   expect(created).toBe(true)
   const controls = page.locator('#interview-room-controls')
+  const clock = page.getByLabel('面试用时')
+  await expect.poll(async () => clock.textContent()).not.toBe('0:00')
+  await controls.getByRole('button', { name: '暂停面试', exact: true }).click()
+  await expect(controls.getByRole('button', { name: '继续回答', exact: true })).toBeVisible()
+  const pausedClock = await clock.textContent()
+  await page.waitForTimeout(2100)
+  await expect(clock).toHaveText(pausedClock!)
+  await controls.getByRole('button', { name: '继续回答', exact: true }).click()
+  await expect.poll(async () => clock.textContent()).not.toBe(pausedClock)
   await expect(controls.getByRole('button', { name: '回答结束', exact: true })).toBeVisible()
   await expect(controls.getByRole('button', { name: '暂停面试', exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: '实时语音回答' })).toBeVisible()
@@ -259,14 +334,24 @@ test('voice interview checks devices before creating a session and begins with s
   await page.mouse.up()
   const afterDrag = await camera.boundingBox()
   expect(afterDrag!.x).toBeLessThan(beforeDrag!.x)
-  await page.getByRole('button', { name: '暂停并编辑', exact: true }).click()
+  await expect(page.getByLabel('实时转写')).toBeEditable()
   await expect(page.getByLabel('实时转写')).toBeEditable()
   await page.getByLabel('实时转写').fill('这是暂停后编辑的回答。')
+  await expect(controls.getByRole('button', { name: '暂停面试', exact: true })).toBeVisible()
+  await expect(page.locator('#interview-device-controls').getByRole('button', { name: '关闭麦克风', exact: true })).toBeVisible()
+  await controls.getByRole('button', { name: '回答结束', exact: true }).click()
+  await expect.poll(() => submitted).toEqual(['这是暂停后编辑的回答。'])
   await expect(controls.getByRole('button', { name: '继续回答', exact: true })).toBeVisible()
   await expect(page.locator('.transcript-footer')).toContainText('11 字')
   const stage = page.locator('.interviewer-stage')
   await expect(stage).not.toContainText('简历：')
   await expect(stage).not.toContainText('数据分析师')
+  failQuestion!()
+  await expect(page.getByRole('alert')).toContainText('不符合提问或评分规则')
+  await expect(page.getByRole('alert')).toContainText('已提交回答已保存')
+  await page.locator('.response-stage').getByRole('button', { name: '重试 AI 处理', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(stage).toContainText('请说明你的项目验证方法。')
   await page.getByRole('button', { name: '结束面试' }).first().click()
   const exitDialog = page.getByRole('dialog', { name: '结束面试' })
   await expect(exitDialog.getByRole('button', { name: '完成并查看复盘' })).toBeVisible()

@@ -19,6 +19,7 @@ const cameraOptions = computed(() => cameras.value.map((item, index) => ({ value
 const microphoneOptions = computed(() => microphones.value.map((item, index) => ({ value: item.deviceId, label: item.label || `麦克风 ${index + 1}` })).concat(microphones.value.length ? [] : [{ value: '', label: '未检测到麦克风' }]))
 const speakerOptions = computed(() => speakers.value.map((item, index) => ({ value: item.deviceId, label: item.label || `扬声器 ${index + 1}` })).concat(canChooseSpeaker ? [] : [{ value: '', label: '使用系统默认扬声器（浏览器不支持选择）' }]))
 const checking = ref(false)
+const switchingMicrophone = ref(false)
 const networkOk = ref(false)
 const speechConfigured = ref(false)
 const ttsOk = ref(false)
@@ -34,7 +35,7 @@ const error = ref('')
 const video = ref<HTMLVideoElement | null>(null)
 const canChooseSpeaker = typeof AudioContext !== 'undefined' && 'setSinkId' in AudioContext.prototype
 const canEnter = computed(() => networkOk.value && speechConfigured.value && ttsOk.value && heardAudio.value &&
-  asrAvailable.value && recognized.value && !!microphoneId.value)
+  asrAvailable.value && recognized.value && !!microphoneId.value && !switchingMicrophone.value)
 let audio: AudioContext | undefined
 let capture: AudioWorkletNode | undefined
 let source: MediaStreamAudioSourceNode | undefined
@@ -67,13 +68,19 @@ async function useCamera() {
   } catch { cameraStream.value = null }
 }
 async function useMicrophone() {
+  const selectedId = microphoneId.value
+  switchingMicrophone.value = true
+  recognized.value = false
+  asrAvailable.value = false
+  transcript.value = ''
   stopMic()
-  if (!navigator.mediaDevices?.getUserMedia) { micError.value = '当前浏览器不支持麦克风。'; return }
   try {
-    microphoneStream.value = await navigator.mediaDevices.getUserMedia({ audio: { ...(microphoneId.value ? { deviceId: { exact: microphoneId.value } } : {}), channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
-    microphoneId.value = microphoneStream.value.getAudioTracks()[0]?.getSettings().deviceId || microphoneId.value
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('当前浏览器不支持麦克风。')
+    microphoneStream.value = await navigator.mediaDevices.getUserMedia({ audio: { ...(selectedId ? { deviceId: { exact: selectedId } } : {}), channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+    microphoneId.value = microphoneStream.value.getAudioTracks()[0]?.getSettings().deviceId || selectedId
     micError.value = ''
   } catch { microphoneId.value = ''; micError.value = '无法使用所选麦克风，请更换设备或检查浏览器权限。' }
+  finally { switchingMicrophone.value = false }
 }
 async function startChecks() {
   if (!consent.value || checking.value) return
@@ -98,10 +105,6 @@ async function startChecks() {
     } catch { cameras.value = []; speakers.value = [] }
   } catch (cause) { error.value = cause instanceof Error ? cause.message : '网络或语音服务检查失败。' }
   finally { checking.value = false }
-}
-async function refreshDevices() {
-  await useMicrophone()
-  if (cameraEnabled.value) await useCamera()
 }
 function audioFromBase64(value: string) {
   const raw = atob(value)
@@ -226,15 +229,14 @@ onBeforeUnmount(() => {
         </div>
         <label class="toggle-row"><input v-model="cameraEnabled" type="checkbox">开启摄像头本地预览</label>
         <div class="device-settings"><label>摄像头<StyledSelect v-model="cameraId" label="摄像头" :options="cameraOptions" :disabled="!cameraEnabled || !cameras.length" @change="useCamera" /></label>
-        <label>麦克风<StyledSelect v-model="microphoneId" label="麦克风" :options="microphoneOptions" :disabled="!microphones.length" @change="refreshDevices" /></label>
+        <label>麦克风<StyledSelect v-model="microphoneId" label="麦克风" :options="microphoneOptions" :disabled="!microphones.length || switchingMicrophone || checking || recording || recognizing" @change="useMicrophone" /></label>
         <label>扬声器<StyledSelect v-model="speakerId" label="扬声器" :options="speakerOptions" :disabled="!speakers.length || !canChooseSpeaker" /></label></div>
       </div>
       <div class="checklist">
         <p class="check-line"><span>网络与语音服务</span><strong :class="networkOk && speechConfigured ? 'ok' : ''">{{ networkOk && speechConfigured ? '可用' : '待检查' }}</strong></p>
         <p class="check-line"><span>麦克风</span><strong :class="microphoneId ? 'ok' : ''">{{ micError || (microphoneId ? '可用' : '待检查') }}</strong></p>
         <div class="speaker-check">
-          <div class="check-line"><span>语音与扬声器</span><strong :class="ttsOk && heardAudio ? 'ok' : ''">{{ !ttsOk ? '待检查' : textOnly ? '使用屏幕文字' : heardAudio ? '播放正常' : '请确认是否听到' }}</strong></div>
-          <button class="link" type="button" :disabled="!speechConfigured" @click="playSample">{{ ttsOk ? '重播测试语音' : '播放测试语音' }}</button>
+          <div class="speaker-heading"><div><span>语音与扬声器</span><strong :class="ttsOk && heardAudio ? 'ok' : ''">{{ !ttsOk ? '待检查' : textOnly ? '使用屏幕文字' : heardAudio ? '播放正常' : '请确认是否听到' }}</strong></div><button class="secondary" type="button" :disabled="!speechConfigured" @click="playSample">{{ ttsOk ? '重播测试语音' : '播放测试语音' }}</button></div>
           <div v-if="ttsOk" class="actions"><button type="button" class="secondary" @click="confirmSpeaker(true)">听到了</button><button type="button" class="secondary" @click="confirmSpeaker(false)">听不到，使用屏幕文字</button></div>
         </div>
         <div class="mic-check">
@@ -242,7 +244,7 @@ onBeforeUnmount(() => {
           <div class="actions"><button v-if="!recording" type="button" class="secondary" :disabled="!microphoneId || recognizing" @click="beginRecording">录制测试语音</button><button v-else type="button" class="primary" @click="finishRecording">完成识别</button></div>
           <p v-if="recognizing" role="status">正在识别测试语音…</p>
           <label v-if="transcript">识别结果<textarea v-model="transcript" rows="2" maxlength="2000" /></label>
-          <button v-if="transcript && !recognized" type="button" class="link" @click="acceptTranscript">识别基本正确</button>
+          <button v-if="transcript && !recognized" type="button" class="primary" @click="acceptTranscript">识别基本正确</button>
           <strong v-if="recognized" class="ok" role="status">麦克风与语音识别通过</strong>
         </div>
         <p v-if="textOnly" class="note">扬声器检测未通过。正式面试将显示面试官文字提示，语音回答和转写仍可使用。</p>
@@ -276,6 +278,11 @@ onBeforeUnmount(() => {
 .check-line { display:flex; justify-content:space-between; gap:16px; border-bottom:1px solid var(--line); padding:10px 0; margin:0; }
 .ok { color:#13805c; }
 .speaker-check,.mic-check { border-bottom:1px solid var(--line); padding:8px 0 14px; }
+.speaker-heading { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; }
+.speaker-heading > div { display:grid; gap:5px; font-size:13px; }
+.speaker-heading strong { font-size:12px; color:var(--muted); font-weight:500; }
+.speaker-heading strong.ok { color:#13805c; }
+.speaker-heading > button { flex-shrink:0; }
 .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
 .footer-actions { justify-content:flex-end; margin-top:14px; }
 @media(max-width:760px) { .device-layout { grid-template-columns:1fr; }.local-preview,.checklist { padding:22px; }.device-heading { flex-wrap:wrap; }.preflight-action { padding:20px; } }

@@ -2,12 +2,21 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, json } from './api'
 import type { Interview } from './api'
+import { mergeTranscript } from './transcript'
 
 const props = defineProps<{ session: Interview; microphoneDeviceId?: string; speakerDeviceId?: string; textOnly?: boolean; autoConnect?: boolean }>()
-const emit = defineEmits<{ updated: [session: Interview]; elapsed: [seconds: number]; exitRequest: []; announcement: [text: string] }>()
+const emit = defineEmits<{ updated: [session: Interview]; elapsed: [seconds: number]; clockRunning: [running: boolean]; exitRequest: []; announcement: [text: string] }>()
+let userPaused = false
 const state = ref('disconnected')
 const transcript = ref('')
+let serverTranscript = ''
+let draftEdited = false
+function receiveTranscript(text: string) {
+  transcript.value = draftEdited ? mergeTranscript(serverTranscript, transcript.value, text).slice(0, 10000) : text
+  serverTranscript = text
+}
 const error = ref('')
+let aiFailure = false
 const connected = ref(false)
 const connecting = ref(false)
 const muted = ref(false)
@@ -115,9 +124,11 @@ async function play(bytes: ArrayBuffer) {
   source.start(start)
 }
 function requestQuestion() {
+  if (userPaused) return
   if (props.session.status !== 'active' || props.session.pending_question || props.session.pending_closing || !connected.value) return
   stopCapture()
   stopPlayback()
+  emit('clockRunning', true)
   if (props.textOnly) {
     state.value = 'synthesizing'
     send('text_question', { question_index: props.session.question_index })
@@ -128,10 +139,14 @@ function requestQuestion() {
 }
 function updateSession(session: Interview) {
   emit('updated', session)
+  if (aiFailure && !session.voice_error) { error.value = ''; aiFailure = false }
   if (session.voice_error) {
+    aiFailure = true
+    stopCapture(); stopPlayback()
     state.value = 'paused'
-    error.value = 'AI 处理失败，回答已保存。请点击重试。'
+    error.value = `${session.voice_error_message || 'AI 处理失败，请重试。'} 已提交回答已保存。`
   } else if (session.status === 'reviewing') {
+    emit('clockRunning', false)
     stopCapture(); stopPlayback(); state.value = 'finished'
   } else if (session.status === 'completed') {
     disconnect()
@@ -140,10 +155,11 @@ function updateSession(session: Interview) {
     state.value = 'synthesizing'
     send(props.textOnly ? 'text_closing' : 'play_closing')
   } else if (session.pending_question) {
-    state.value = 'generating'
+    state.value = userPaused ? 'paused' : 'generating'
   }
 }
 function disconnect() {
+  emit('clockRunning', false)
   if (openingTimer) { clearTimeout(openingTimer); openingTimer = undefined }
   if (heartbeat) clearInterval(heartbeat)
   heartbeat = undefined
@@ -177,7 +193,7 @@ async function connect() {
     await audio.resume()
     const root = `/interviews/${props.session.id}`
     const checkpoint = await api<{ transcript: string; elapsed_seconds: number; played_index: number; interview: Interview }>(root + '/voice-state')
-    transcript.value = checkpoint.transcript
+    receiveTranscript(checkpoint.transcript)
     emit('elapsed', checkpoint.elapsed_seconds)
     updateSession(checkpoint.interview)
     const connection = await api<{ url: string; protocols: string[] }>(root + '/voice-session', json('POST', { consent: true }))
@@ -197,11 +213,11 @@ async function connect() {
         if (event.type === 'ready') {
           connected.value = true
           state.value = 'paused'
-          transcript.value = event.transcript
+          receiveTranscript(event.transcript)
           updateSession(event.interview)
           await nextTick()
           // Reconnection restores the draft and stays paused. First use plays the question.
-          if (event.interview.status === 'active' && checkpoint.played_index !== event.interview.question_index) requestQuestion()
+          if (event.interview.status === 'active' && !event.interview.voice_error && checkpoint.played_index !== event.interview.question_index) requestQuestion()
         } else if (event.type === 'question_text') {
           if (event.purpose === 'opening') {
             emit('announcement', event.question)
@@ -227,18 +243,19 @@ async function connect() {
         } else if (event.type === 'listening') {
           emit('announcement', '')
           intent = ''
-          transcript.value = event.transcript
+          receiveTranscript(event.transcript)
           state.value = 'listening'
           if (!muted.value) await startCapture()
         } else if (event.type === 'transcript') {
-          transcript.value = event.text
+          receiveTranscript(event.text)
         } else if (event.type === 'paused') {
           state.value = 'paused'
           if (intent === 'resume') { intent = ''; resume() }
         } else if (event.type === 'heartbeat') {
           emit('elapsed', event.elapsed_seconds)
+          if (typeof event.clock_running === 'boolean') emit('clockRunning', event.clock_running && !userPaused && props.session.status === 'active')
         } else if (event.type === 'answer_saved') {
-          transcript.value = ''
+          transcript.value = ''; serverTranscript = ''; draftEdited = false
           updateSession(event.interview)
         } else if (event.type === 'interview') {
           const previousIndex = props.session.question_index
@@ -249,7 +266,7 @@ async function connect() {
             closingRequestedFor = event.interview.id
             state.value = 'synthesizing'
             send(props.textOnly ? 'text_closing' : 'play_closing')
-          } else if (event.interview.status === 'active' && !event.interview.pending_question && !event.interview.pending_closing &&
+          } else if (event.interview.status === 'active' && !event.interview.voice_error && !event.interview.pending_question && !event.interview.pending_closing &&
             (event.interview.question_index > previousIndex || state.value === 'generating')) requestQuestion()
         } else if (event.type === 'closing_skipped') {
           closingPlayback = false
@@ -263,6 +280,7 @@ async function connect() {
     ws.onclose = () => {
       if (socket !== ws) return
       connected.value = false
+      emit('clockRunning', false)
       stopCapture(); stopPlayback()
       state.value = 'disconnected'
       if (heartbeat) clearInterval(heartbeat)
@@ -277,14 +295,18 @@ async function connect() {
   } finally { connecting.value = false }
 }
 function pause() {
+  userPaused = true
+  emit('clockRunning', false)
   stopCapture(); stopPlayback()
   state.value = 'paused'
   send('pause')
 }
 function resume() {
   error.value = ''
+  userPaused = false
+  emit('clockRunning', true)
   if (props.session.voice_error) { intent = 'resume'; send('retry'); return }
-  if (props.session.pending_question || props.session.status !== 'active') return
+  if (props.session.status !== 'active') return
   if (state.value === 'paused') {
     // The server knows whether this question finished playback.
     send('resume')
@@ -297,8 +319,9 @@ function toggleMute() {
 }
 async function answerEnd() {
   try {
-    if (muted.value || state.value === 'paused') {
+    if (draftEdited || muted.value || state.value === 'paused') {
       if (!transcript.value.trim()) { error.value = '请填写回答。'; return }
+      stopCapture()
       send('text_answer', { text: transcript.value, submission_id: crypto.randomUUID(), question_index: props.session.question_index })
       state.value = 'finalizing'
       return
@@ -324,10 +347,8 @@ function skipReverse() {
   send('text_answer', { text: '跳过反向提问', submission_id: crypto.randomUUID(), question_index: props.session.question_index })
   state.value = 'finalizing'
 }
-function visibility() { if (document.visibilityState === 'hidden' && connected.value) pause() }
-document.addEventListener('visibilitychange', visibility)
 onMounted(() => { if (props.autoConnect) void connect() })
-onBeforeUnmount(() => { destroyed = true; if (openingTimer) clearTimeout(openingTimer); document.removeEventListener('visibilitychange', visibility); disconnect() })
+onBeforeUnmount(() => { destroyed = true; if (openingTimer) clearTimeout(openingTimer); disconnect() })
 </script>
 
 <template>
@@ -340,19 +361,20 @@ onBeforeUnmount(() => { destroyed = true; if (openingTimer) clearTimeout(opening
       <button v-if="!connecting" type="button" class="primary" @click="connect">重新连接</button>
     </template>
     <template v-else>
+      <Teleport v-if="session.status === 'active'" to="#interview-device-controls" defer><button type="button" class="secondary" :disabled="!['listening', 'paused'].includes(state)" @click="toggleMute">{{ muted ? '打开麦克风' : '关闭麦克风' }}</button></Teleport>
       <Teleport v-if="session.status === 'active'" to="#interview-room-controls" defer><div class="voice-controls">
         <button v-if="session.modules?.[session.question_index] === '反向提问'" type="button" class="secondary" :disabled="!['listening', 'paused'].includes(state)" @click="skipReverse">跳过反向提问</button>
         <button type="button" class="primary" :disabled="!['listening', 'paused'].includes(state)" @click="answerEnd">回答结束</button>
-        <button type="button" class="secondary" :disabled="!['listening', 'paused'].includes(state)" @click="toggleMute">{{ muted ? '打开麦克风' : '关闭麦克风' }}</button>
-        <button v-if="state === 'paused'" type="button" class="secondary" :disabled="session.pending_question || !!session.voice_error" @click="resume">继续回答</button>
-        <button v-else type="button" class="secondary" :disabled="['generating', 'finalizing'].includes(state)" @click="pause">暂停面试</button>
+
+        <button v-if="state === 'paused'" type="button" class="secondary" :disabled="!!session.voice_error" @click="resume">继续回答</button>
+        <button v-else type="button" class="secondary" @click="pause">暂停面试</button>
         <button type="button" class="danger" :disabled="!!session.pending_question || !!session.pending_closing || state === 'finalizing'" @click="emit('exitRequest')">结束面试</button>
       </div></Teleport>
       <button v-if="session.voice_error" type="button" class="secondary" @click="error = ''; send('retry')">重试 AI 处理</button>
       <label v-if="session.status === 'active'" class="transcript-field"><span class="sr-only">实时转写</span>
-        <textarea v-model="transcript" rows="9" maxlength="10000" :readonly="state !== 'paused' && !muted" @change="state === 'paused' && send('revise_draft', { text: transcript })" placeholder="回答内容会实时显示；点击“回答结束”后才会提交。" />
+        <textarea v-model="transcript" rows="9" maxlength="10000" :readonly="!['listening', 'paused'].includes(state)" @input="draftEdited = true" placeholder="回答内容会实时显示；点击“回答结束”后才会提交。" />
       </label>
-      <div v-if="session.status === 'active'" class="transcript-footer"><span>{{ transcript.length }} 字</span><button v-if="state === 'listening'" type="button" class="link" @click="pause">暂停并编辑</button><span v-else-if="state === 'paused'">可编辑当前回答</span></div>
+      <div v-if="session.status === 'active'" class="transcript-footer"><span>{{ transcript.length }} 字</span><span v-if="['listening', 'paused'].includes(state)">可直接编辑当前回答</span></div>
       <button v-if="session.scoring_version !== 'evidence-v2' && state === 'paused' && lastTurn?.id" type="button" class="link" @click="editing = !editing; correction = lastTurn.answer">修正上一条转写</button>
       <form v-if="editing" @submit.prevent="saveCorrection">
         <label>修正上一条回答<textarea v-model="correction" rows="4" required maxlength="10000" /></label>

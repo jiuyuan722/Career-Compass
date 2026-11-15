@@ -378,3 +378,90 @@ def test_raw_scores_must_be_integers_1_to_5(invalid):
     from pydantic import ValidationError
     with pytest.raises(ValidationError):
         v2.IndicatorScore(indicator_id='tools', raw_score=invalid, reason='依据', evidence=[{'turn_id': '1', 'quote': '真实回答'}])
+
+
+def test_time_is_display_only_and_invalid_extra_followup_is_replanned(monkeypatch):
+    current = record()
+    current['question_snapshots'][-1].update(module=v2.MODULES[2], topic='SQL调试', followup_count=2)
+    contexts = []
+    def generate(schema, task, context, config):
+        contexts.append(context)
+        assert 'remaining_seconds' not in context
+        assert 'target_minutes' not in context
+        if len(contexts) == 1:
+            return schema(action='ask', question='继续调试？', module=v2.MODULES[2], topic='SQL调试',
+                          indicator_ids=['tools'], reference_answer='验证', reference_points=['验证'], anchors=v2.ANCHORS, followup=True)
+        assert context['validation_feedback']
+        return schema(action='ask', question='如何测试接口边界？', module=v2.MODULES[2], topic='边界测试',
+                      indicator_ids=['quality'], reference_answer='边界用例', reference_points=['边界'], anchors=v2.ANCHORS)
+    monkeypatch.setattr(llm, 'generate', generate)
+    result = v2.ask(current, -36000, None)
+    assert result['topic'] == '边界测试' and result['followup_count'] == 0
+    assert len(contexts) == 2
+
+
+def test_preparation_does_not_send_time_budget_to_model(monkeypatch):
+    def generate(schema, task, context, config):
+        assert 'target_minutes' not in context
+        return schema(adaptations=[], focus=['经历', '专业'])
+    monkeypatch.setattr(llm, 'generate', generate)
+    assert v2.prepare({'title': '开发', 'description': '开发'}, {'text': '简历'}, 15, None)['question_snapshots']
+
+
+@pytest.mark.parametrize('text,expected', [
+    ('你独立完成了哪些部分（如数据增强、SE注意力嵌入、超参数调整） ，哪些参考了他人？', '你独立完成了哪些部分，哪些参考了他人？'),
+    ('如何验证效果(例如比较准确率)？', '如何验证效果？'),
+    ('如何解释复杂度O(log n)与事务隔离（PostgreSQL 16）？', '如何解释复杂度O(log n)与事务隔离（PostgreSQL 16）？'),
+])
+def test_interview_question_removes_parenthetical_hints_only(text, expected):
+    from app.adaptive_interview import question_text
+    assert question_text(text) == expected
+
+
+def test_existing_session_hides_hints_without_changing_internal_snapshot():
+    current = record()
+    current['questions'][0] = '你负责哪些部分（如后端、数据库）？'
+    current['turns'][0]['question'] = current['questions'][0]
+    public = v2.public(current)
+    assert public['questions'][0] == '你负责哪些部分？'
+    assert public['turns'][0]['question'] == '你负责哪些部分？'
+    assert '（如' in current['questions'][0]
+
+
+def test_generated_question_removes_hint_before_saving(model, monkeypatch):
+    def generate(schema, task, context, config):
+        assert '不添加括号' in task
+        return schema(action='ask', question='如何验证查询（例如查看执行计划）？', module=v2.MODULES[2],
+                      topic='SQL验证', indicator_ids=['tools'], reference_answer='查看执行计划',
+                      reference_points=['验证'], anchors=v2.ANCHORS)
+    monkeypatch.setattr(llm, 'generate', generate)
+    assert v2.ask(record(), 0, None)['question'] == '如何验证查询？'
+
+
+def test_invalid_question_retries_are_bounded_and_preserve_saved_answers(signed, app, model, monkeypatch):
+    current = record()
+    current['pending_question'] = True
+    current['question_snapshots'][-1].update(module=v2.MODULES[2], topic='SQL', followup_count=2)
+    rid = persist(app, current)
+    calls = []
+    def repeat(schema, task, context, config):
+        calls.append(context)
+        return schema(action='ask', question='继续SQL？', module=v2.MODULES[2], topic='SQL',
+                      indicator_ids=['tools'], reference_answer='验证', reference_points=['验证'], anchors=v2.ANCHORS, followup=True)
+    monkeypatch.setattr(llm, 'generate', repeat)
+    worker = Coordinator(app.state.sessions)
+    worker.work(rid, 'question')
+    failed = load(app, rid)
+    assert len(calls) == 3
+    assert failed['voice_error'] == 'question_failed'
+    assert failed['voice_error_code'] == 'validation'
+    assert failed['voice_error_message']
+    assert failed['turns'] == current['turns']
+    assert failed['pending_question']
+    response = signed.post(f'/api/v1/interviews/{rid}/retry')
+    assert response.status_code == 200
+    assert not any(key.startswith('voice_error') for key in load(app, rid))
+    monkeypatch.setattr(llm, 'generate', model)
+    worker.work(rid, 'question')
+    assert load(app, rid)['modules'][-1] == '反向提问'
+    assert load(app, rid)['turns'] == current['turns']
