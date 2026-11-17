@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, json, uploadResume, canAnalyze, canStartInterview, currentVersion, categoryName, statusName, savedResumes } from './api'
-import type { User, Resume, Version, Job, Report, Interview, SharedJob, ResumeDraft, JobExpectation } from './api'
+import type { User, Resume, Version, Job, Report, Interview, SharedJob, ResumeDraft, JobExpectation, CareerProfile } from './api'
 import { clone, emptyContent, hasExpectationFilters, hasResumeContent } from './resumeContent'
 import JobExpectationWorkspace from './JobExpectationWorkspace.vue'
 import AiInterviewWorkspace from './AiInterviewWorkspace.vue'
@@ -81,6 +81,17 @@ const showResumeUploadWait = ref(false)
 const error = ref('')
 const notice = ref('')
 const resumes = ref<Resume[]>([])
+const careerProfileRequests = new Map<string, Promise<void>>()
+function generateCareerProfile(id: string) {
+  const pending = careerProfileRequests.get(id)
+  if (pending) return pending
+  const request = api<CareerProfile>(`/resume-versions/${id}/career-profile`, json('POST')).then(profile => {
+    const saved = currentVersion(resumes.value, id)
+    if (saved) saved.career_profile = profile
+  }).finally(() => { careerProfileRequests.delete(id) })
+  careerProfileRequests.set(id, request)
+  return request
+}
 const jobs = ref<Job[]>([])
 const reports = ref<Report[]>([])
 const interviews = ref<Interview[]>([])
@@ -491,7 +502,7 @@ onMounted(async () => {
           <ProcessingIndicator v-if="showResumeUploadWait" card aria-label="简历解析等待" />
           <ResumeDiagnosisWorkspace v-if="section === 'resume' && resumeScreen === 'home' && displayedRow"
             :resume-id="displayedRow.id" :resume-options="resumeRowOptions" :version="displayedRow.version"
-            :draft="manualDrafts.get(displayedRow.id)?.draft" :busy="busy" :model-configured="config.model_configured"
+            :draft="manualDrafts.get(displayedRow.id)?.draft" :busy="busy" :model-configured="config.model_configured" :generate-profile="generateCareerProfile"
             @select-resume="displayedResumeId = $event" @saved="inlineResumeSaved">
             <template #heading-actions="{ disabled }">
               <button class="secondary" type="button" :disabled="disabled" @click="newResume">上传简历</button>
@@ -507,7 +518,7 @@ onMounted(async () => {
             <template #after-resume-header>
               <div v-if="resumeDeleteCandidate === displayedRow.id" class="resume-delete-confirm" role="group" :aria-label="`删除 ${displayedRow.name}确认`" @keydown.esc.prevent="cancelResumeDeletion">
                 <strong>确认删除这份简历？</strong>
-                <p>将删除原文件、全部版本及关联的诊断、报告和面试记录，删除后无法恢复。</p>
+                <p>将删除原文件、全部版本及关联的画像、诊断、报告和面试记录，删除后无法恢复。</p>
                 <div class="resume-actions">
                   <button :id="`cancel-resume-delete-${displayedRow.id}`" class="secondary" type="button" :disabled="busy" @click="cancelResumeDeletion">取消</button>
                   <button class="danger" type="button" :disabled="busy" @click="removeResume(displayedRow.id)">{{ busy ? '正在删除…' : '确认删除' }}</button>

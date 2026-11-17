@@ -11,7 +11,7 @@ test('My Resume switches the preview, keeps editing and stacks diagnosis on mobi
   await page.goto('/?section=resume')
   const list = resumeList(page)
   const preview = list.getByRole('article', { name: '简历正文' })
-  const diagnosis = list.getByRole('complementary', { name: '诊断建议' })
+  const diagnosis = list.getByRole('complementary', { name: '简历工具' })
   await expect(list.getByRole('heading', { name: '我的简历', exact: true })).toBeVisible()
   const switcher = page.getByRole('combobox', { name: '切换简历' })
   await switcher.click()

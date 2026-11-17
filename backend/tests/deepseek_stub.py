@@ -31,6 +31,9 @@ class Handler(BaseHTTPRequestHandler):
         prompt = request['messages'][0]['content']
         context = json.loads(request['messages'][1]['content'])
         source = context.get('resume', '')
+        profile_schema = '"title": "CareerProfileOutput"' in prompt
+        if profile_schema:
+            source = json.dumps(context['sources'], ensure_ascii=False)
         interview_schema = any(f'"title": "{title}"' in prompt for title in ('QuestionDecision', 'Assessment', 'CoachReview', 'InterviewPlan', 'Question', 'EvidenceAssessment', 'ReverseResponse'))
         if 'DS_UI_' not in source and 'zhang@example.com' not in source and '"title": "Feedback"' not in prompt and not interview_schema:
             return self.reply(503, {'error': 'Synthetic test documents only'})
@@ -56,6 +59,17 @@ class Handler(BaseHTTPRequestHandler):
             if 'DS_UI_RETRY_INTENT' in source:
                 goal = '求职意向：Java工程师，意向城市：郑州，期望月薪：8000元'
                 value['expectations'] = [{'source': goal, 'positions': [{'value': 'Java工程师', 'quote': goal}], 'locations': [{'value': '郑州', 'quote': goal}], 'min_salary': {'value': '8000', 'quote': '期望月薪：8000元'}}]
+        elif profile_schema:
+            counts[source] += 1
+            if 'DS_UI_PROFILE_RETRY' in source and counts[source] == 1:
+                return self.reply(503, {'error': 'First profile intentionally unavailable'})
+            quote = '使用 SQL 清洗数据'
+            source_id = next((key for key, item in context['sources'].items() if any(quote in text for text in item['excerpts'])), None)
+            evidence = {'source_id': source_id, 'quote': quote}
+            value = {
+                'strengths': [{'title': '数据清洗能力', 'reason': '在项目中用 SQL 完成数据清洗。', **evidence}] if source_id else [],
+                'directions': [{'title': '数据分析', 'reason': '已有使用 SQL 处理数据的经历。', **evidence}] if source_id else [],
+            }
         elif '"title": "MatchOutput"' in prompt:
             value = {'items': [{'index': index, 'status': '满足' if req['label'] == 'SQL' else '信息不足', 'evidence': 'SQL' if req['label'] == 'SQL' else '', 'explanation': '按输入文字判断'} for index, req in enumerate(context['requirements'])]}
         elif '"title": "DiagnosticOutput"' in prompt:

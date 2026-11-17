@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 from .database import Base, DATA_DIR, JobExpectation, JobSyncRun, LoginSession, Resource, SharedJob, User, VoiceSession, VoiceSubmission, database, now
-from . import adaptive_interview, analysis, documents, job_filters, job_roles, local_env, materials, llm, resume_diagnosis, smart_resume
+from . import adaptive_interview, analysis, career_profile, documents, job_filters, job_roles, local_env, materials, llm, resume_diagnosis, smart_resume
 from . import speech, voice_interview, interview_v2, interview_questions, admin_workspace, question_imports
 from .admin_audit import audit
 from .sources import zzu
@@ -678,6 +678,25 @@ def create_app(database_url=None, storage_path=None):
         remove_related(session, user, records, ids)
         if record.payload.get('file_key'):
             storage.delete(record.payload['file_key'])
+    @app.post('/api/v1/resume-versions/{version_id}/career-profile', response_model=career_profile.SavedCareerProfile)
+    def generate_career_profile(version_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        version = resource(session, user, version_id, 'version')
+        if version.payload['status'] != 'confirmed':
+            raise HTTPException(409, '请先保存当前简历，再生成 AI 画像。')
+        profile = version.payload.get('career_profile')
+        if profile is not None:
+            return profile
+        profile = career_profile.generate(version.payload)
+        version.payload = {**version.payload, 'career_profile': profile}
+        try:
+            session.flush()
+        except StaleDataError:
+            session.rollback()
+            saved = resource(session, user, version_id, 'version').payload.get('career_profile')
+            if saved is None:
+                raise HTTPException(409, '简历已更新，请重试。') from None
+            return saved
+        return profile
     @app.post('/api/v1/resume-diagnoses', status_code=201)
     def create_resume_diagnosis(payload: ResumeDiagnosisInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         version = resource(session, user, payload.resume_version_id, 'version').payload

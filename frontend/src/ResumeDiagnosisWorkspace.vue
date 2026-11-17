@@ -6,6 +6,7 @@ import StyledSelect from './StyledSelect.vue'
 import DiagnosisAnnotatedText from './DiagnosisAnnotatedText.vue'
 import InlineResumeEditor from './InlineResumeEditor.vue'
 import ProcessingIndicator from './ProcessingIndicator.vue'
+import ResumeCareerProfile from './ResumeCareerProfile.vue'
 import { annotationSegments, orderDiagnosisIssues } from './diagnosisAnnotations'
 
 const props = defineProps<{
@@ -15,6 +16,7 @@ const props = defineProps<{
   draft?: ResumeDraft
   busy: boolean
   modelConfigured: boolean
+  generateProfile: (versionId: string) => Promise<void>
 }>()
 const emit = defineEmits<{ selectResume: [id: string]; saved: [version: Version] }>()
 const editing = ref(false)
@@ -22,6 +24,9 @@ const selectedReport = ref<ResumeDiagnosis | null>(null)
 const reports = ref<ResumeDiagnosis[]>([])
 const activeIssue = ref(0)
 const showHistory = ref(false)
+const showProfile = ref(false)
+const workspaceHeading = ref<HTMLElement | null>(null)
+const profileEntry = ref<HTMLButtonElement | null>(null)
 const loading = ref(false)
 const diagnosingModel = ref(false)
 const error = ref('')
@@ -84,10 +89,18 @@ async function selectIssue(index: number, locate = false) {
 
 watch(() => props.resumeId, id => {
   editing.value = false
+  showProfile.value = false
   modelFailed.value = false
   if (!historyUnavailable.value) error.value = ''
   if (selectedReport.value?.resume_snapshot.resume_id !== id) selectedReport.value = null
 })
+
+async function changeProfileView(open: boolean) {
+  showProfile.value = open
+  await nextTick()
+  const focusTarget = open ? workspaceHeading.value : profileEntry.value
+  focusTarget?.focus()
+}
 
 async function refresh() {
   if (retryTimer) clearTimeout(retryTimer)
@@ -156,17 +169,30 @@ onUnmounted(() => {
   <section class="diagnosis-workspace" aria-label="简历工作台">
     <ProcessingIndicator v-if="diagnosingModel" card label="正在诊断简历" />
     <header class="diagnosis-heading">
-      <div><h1>我的简历</h1><p class="workspace-subtitle">让每一段经历，都有清晰的表达。</p></div>
+      <div>
+        <h1 id="resume-workspace-heading" ref="workspaceHeading" tabindex="-1">{{ showProfile ? '能力画像' : '我的简历' }}</h1>
+        <p v-if="showProfile" class="workspace-subtitle">
+          {{ version?.name || draft?.name || '当前简历' }}<template v-if="version"> · v{{ version.number }}</template>
+        </p>
+        <p v-else class="workspace-subtitle">让每一段经历，都有清晰的表达。</p>
+      </div>
       <div class="diagnosis-actions">
-        <slot name="heading-actions" :disabled="disabled" />
-        <button type="button" class="secondary" :disabled="disabled || editing" @click="selectedReport = null; showHistory = !showHistory">{{ showHistory ? '返回简历' : '诊断记录' }}</button>
+        <button v-if="showProfile" type="button" class="secondary" @click="changeProfileView(false)">返回简历</button>
+        <template v-else>
+          <slot name="heading-actions" :disabled="disabled" />
+          <button type="button" class="secondary" :disabled="disabled || editing" @click="selectedReport = null; showHistory = !showHistory">{{ showHistory ? '返回简历' : '诊断记录' }}</button>
+        </template>
       </div>
     </header>
-    <div v-if="error" class="diagnosis-error" role="alert">{{ error }}<button v-if="historyUnavailable" type="button" class="secondary" @click="refresh">重试加载诊断记录</button></div>
-    <p v-if="version?.parse_error" class="diagnosis-warning">解析提示：{{ version.parse_error }}</p>
-    <p v-if="canDiagnose && !modelConfigured" class="diagnosis-warning">AI 诊断暂不可用。</p>
-    <p v-if="modelFailed" class="diagnosis-warning">AI 诊断失败，请稍后重试。</p>
-    <section v-if="showHistory" class="diagnosis-history" aria-label="诊断记录">
+    <template v-if="!showProfile">
+      <div v-if="error" class="diagnosis-error" role="alert">{{ error }}<button v-if="historyUnavailable" type="button" class="secondary" @click="refresh">重试加载诊断记录</button></div>
+      <p v-if="version?.parse_error" class="diagnosis-warning">解析提示：{{ version.parse_error }}</p>
+      <p v-if="canDiagnose && !modelConfigured" class="diagnosis-warning">AI 诊断暂不可用。</p>
+      <p v-if="modelFailed" class="diagnosis-warning">AI 诊断失败，请稍后重试。</p>
+    </template>
+    <ResumeCareerProfile v-if="showProfile" :key="version?.id || resumeId" :version="version" :draft-content="draft?.content"
+      labelled-by="resume-workspace-heading" :disabled="disabled" :model-configured="modelConfigured" :generate="generateProfile" />
+    <section v-else-if="showHistory" class="diagnosis-history" aria-label="诊断记录">
       <h2>诊断记录</h2><p v-if="!visibleReports.length" class="muted">暂无诊断记录</p>
       <div v-for="report in visibleReports" :key="report.id" class="diagnosis-history-row"><button type="button" class="diagnosis-history-open" :disabled="disabled" @click="openReport(report)"><strong>{{ report.resume_snapshot.name }} · v{{ report.resume_snapshot.number }}</strong><small>{{ new Date(report.created_at).toLocaleString() }} · {{ report.mode === 'model' ? 'AI 诊断' : '基础检查' }} · {{ report.issues.length }} 项</small></button><button type="button" class="diagnosis-delete" :disabled="disabled" :aria-label="`删除 ${report.resume_snapshot.name} 的诊断记录`" @click="removeReport(report)">删除</button></div>
     </section>
@@ -193,7 +219,7 @@ onUnmounted(() => {
         <details v-if="selectedReport" class="diagnosis-snapshot"><summary>查看诊断时的简历快照</summary><pre>{{ selectedReport.resume_snapshot.text }}</pre></details>
       </article>
       </div>
-      <aside class="diagnosis-sidebar" aria-label="诊断建议">
+      <aside class="diagnosis-sidebar" :aria-label="selectedReport ? '诊断建议' : '简历工具'">
         <template v-if="selectedReport">
           <section class="diagnosis-summary"><div class="summary-heading"><h2>诊断建议</h2><span>{{ issues.length }} <small>项待处理</small></span></div>
             <p v-if="!issues.length">本次未发现可确定的问题。</p>
@@ -214,7 +240,14 @@ onUnmounted(() => {
             <p v-else>编辑并保存简历正文后即可开始诊断。</p>
             <div class="diagnosis-start-actions"><button type="button" class="primary" :disabled="disabled || editing || !canDiagnose || !modelConfigured" @click="runDiagnosis('model')">开始诊断</button></div>
           </section>
-          <section class="recent-history" aria-label="诊断记录"><h2>最近诊断</h2><p v-if="!visibleReports.length" class="muted">暂无诊断记录</p><button v-for="report in visibleReports.slice(0, 3)" :key="report.id" type="button" class="diagnosis-history-open" :disabled="disabled" @click="openReport(report)"><strong>{{ report.resume_snapshot.name }} · v{{ report.resume_snapshot.number }}</strong><small>{{ new Date(report.created_at).toLocaleString() }} · {{ report.issues.length }} 项建议</small></button><button v-if="visibleReports.length" type="button" class="secondary" :disabled="disabled" @click="showHistory = true">全部诊断记录</button></section>
+          <section class="diagnosis-guide" aria-labelledby="career-profile-entry-title">
+            <div class="diagnosis-orb" aria-hidden="true">✦</div>
+            <h2 id="career-profile-entry-title">能力画像</h2>
+            <p>查看当前简历的技能、经历和 AI 职业方向。</p>
+            <div class="diagnosis-start-actions">
+              <button ref="profileEntry" type="button" class="primary" :disabled="disabled || editing" @click="changeProfileView(true)">查看能力画像</button>
+            </div>
+          </section>
         </template>
         <slot name="resume-actions" :disabled="disabled || editing" />
       </aside>
@@ -223,9 +256,9 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.diagnosis-workspace{max-width:1280px;margin:0 auto;min-width:0}.diagnosis-heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px 20px;margin-bottom:26px}.diagnosis-heading h1{margin:0;font-size:30px}.diagnosis-toolbar{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 22px;background:white;border:1px solid var(--line);border-radius:18px;margin-bottom:24px}.diagnosis-choice{display:flex;align-items:center;gap:16px;min-width:0}.diagnosis-choice label{margin:0;font-size:13px;color:var(--muted);white-space:nowrap}.diagnosis-choice :deep(.styled-select){width:clamp(240px,32vw,380px)}.diagnosis-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.diagnosis-layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;align-items:start}.diagnosis-resume{background:white;padding:36px 40px;border:1px solid #c2d0c7;border-radius:16px 40px 40px 40px;min-width:0}.resume-header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:start;gap:12px 20px;padding-bottom:24px;border-bottom:1px solid var(--line)}.resume-header > div{flex:1 1 180px;min-width:0}.resume-header h2{font-size:29px;margin:0 0 10px;overflow-wrap:anywhere}.resume-header p{font-size:12px;color:var(--muted);margin:6px 0;overflow-wrap:anywhere}.resume-section{padding-top:26px}.resume-section h3{display:flex;gap:12px;align-items:center;font-size:16px;margin:0 0 14px}.resume-section h3:before{content:'';width:4px;height:16px;background:#00cf8a;border-radius:3px;flex-shrink:0}.resume-section p{font-size:14px;line-height:2;color:var(--body);margin:8px 0;overflow-wrap:anywhere}.diagnosis-sidebar{display:grid;gap:16px;min-width:0}.diagnosis-summary,.diagnosis-guide,.diagnosis-suggestion,.recent-history{border:1px solid var(--line);border-radius:22px;padding:24px;background:white;min-width:0}.diagnosis-summary,.diagnosis-guide{background:#ecffe0}.summary-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.summary-heading h2,.diagnosis-guide h2,.recent-history h2{font-size:18px;margin:0}.summary-heading span{font-size:11px;color:#187150}.issue-total{display:block;font-size:36px;margin:18px 0}.issue-total small{font-size:13px;font-weight:500;color:#55705c}.diagnosis-stats{display:flex;gap:18px;font-size:12px;color:#55705c}.diagnosis-issue-list{display:grid;gap:6px;max-height:340px;overflow:auto}.issue-tab{display:flex;gap:12px;align-items:center;width:100%;padding:12px;text-align:left;border:1px solid transparent;border-radius:12px;background:transparent;cursor:pointer;color:var(--ink);min-width:0}.issue-tab[aria-pressed=true]{border-color:#bdd8c6;background:white}.issue-tab:hover{background:#f0f5f0}.issue-index{flex-shrink:0;background:#e8f7f0;color:#167453;width:25px;height:25px;border-radius:7px;display:grid;place-items:center;font-size:12px}.issue-index.urgent{background:#fff1d3;color:#986215}.issue-tab strong{display:block;font-size:13px;overflow-wrap:anywhere}.issue-tab small{display:block;font-size:11px;color:var(--muted);margin-top:5px}.diagnosis-suggestion{scroll-margin-top:24px;overflow-wrap:anywhere}.diagnosis-suggestion header{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--muted)}.diagnosis-suggestion header span{padding:5px 8px;border-radius:6px;background:#fff1d3;color:#976110}.diagnosis-suggestion h3{font-size:18px;margin:18px 0 14px}.diagnosis-suggestion blockquote{margin:0 0 16px;padding:12px 14px;background:#f6f8f6;border-left:2px solid #d5dfd8;border-radius:0 10px 10px 0;font-size:13px;line-height:1.9;white-space:pre-wrap;color:var(--body)}.diagnosis-suggestion p{font-size:13px;line-height:1.9;white-space:pre-wrap;margin:7px 0;color:var(--body)}.diagnosis-suggestion h4{font-size:13px;margin:20px 0 7px}.confirm-fact{background:#ecffe0;padding:14px;border-radius:12px}.next-issue{margin-top:20px}.diagnosis-guide p{font-size:13px;line-height:1.9;color:#55705c;margin:14px 0 0}.diagnosis-history{padding:24px;background:white;border:1px solid var(--line);border-radius:22px}.diagnosis-history-row{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line)}.diagnosis-history-open{display:grid;gap:5px;width:100%;min-width:0;text-align:left;padding:16px 0;background:transparent;border:0;cursor:pointer;color:var(--ink);overflow-wrap:anywhere}.diagnosis-history-open small{font-size:12px;color:var(--muted)}.diagnosis-delete{border:0;background:transparent;color:#a33532;padding:10px;cursor:pointer;flex-shrink:0}.diagnosis-snapshot{margin-top:28px;border-top:1px solid var(--line);padding-top:18px}.diagnosis-snapshot summary{cursor:pointer;font-size:13px;color:#187150}.diagnosis-snapshot pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px;line-height:1.9;max-height:45vh;overflow:auto}.diagnosis-warning,.unlocated{color:#9a4b12;font-size:13px}.diagnosis-error{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;margin-bottom:16px;background:#fff0ed;color:#a32b24}
+.diagnosis-workspace{max-width:1280px;margin:0 auto;min-width:0}.diagnosis-heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px 20px;margin-bottom:26px}.diagnosis-heading h1{margin:0;font-size:30px}.diagnosis-toolbar{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 22px;background:white;border:1px solid var(--line);border-radius:18px;margin-bottom:24px}.diagnosis-choice{display:flex;align-items:center;gap:16px;min-width:0}.diagnosis-choice label{margin:0;font-size:13px;color:var(--muted);white-space:nowrap}.diagnosis-choice :deep(.styled-select){width:clamp(240px,32vw,380px)}.diagnosis-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.diagnosis-layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;align-items:start}.diagnosis-resume{background:white;padding:36px 40px;border:1px solid #c2d0c7;border-radius:16px 40px 40px 40px;min-width:0}.resume-header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:start;gap:12px 20px;padding-bottom:24px;border-bottom:1px solid var(--line)}.resume-header > div{flex:1 1 180px;min-width:0}.resume-header h2{font-size:29px;margin:0 0 10px;overflow-wrap:anywhere}.resume-header p{font-size:12px;color:var(--muted);margin:6px 0;overflow-wrap:anywhere}.resume-section{padding-top:26px}.resume-section h3{display:flex;gap:12px;align-items:center;font-size:16px;margin:0 0 14px}.resume-section h3:before{content:'';width:4px;height:16px;background:#00cf8a;border-radius:3px;flex-shrink:0}.resume-section p{font-size:14px;line-height:2;color:var(--body);margin:8px 0;overflow-wrap:anywhere}.diagnosis-sidebar{display:grid;gap:16px;min-width:0}.diagnosis-summary,.diagnosis-guide,.diagnosis-suggestion{border:1px solid var(--line);border-radius:22px;padding:24px;background:white;min-width:0}.diagnosis-summary,.diagnosis-guide{background:#ecffe0}.summary-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.summary-heading h2,.diagnosis-guide h2{font-size:18px;margin:0}.summary-heading span{font-size:11px;color:#187150}.issue-total{display:block;font-size:36px;margin:18px 0}.issue-total small{font-size:13px;font-weight:500;color:#55705c}.diagnosis-stats{display:flex;gap:18px;font-size:12px;color:#55705c}.diagnosis-issue-list{display:grid;gap:6px;max-height:340px;overflow:auto}.issue-tab{display:flex;gap:12px;align-items:center;width:100%;padding:12px;text-align:left;border:1px solid transparent;border-radius:12px;background:transparent;cursor:pointer;color:var(--ink);min-width:0}.issue-tab[aria-pressed=true]{border-color:#bdd8c6;background:white}.issue-tab:hover{background:#f0f5f0}.issue-index{flex-shrink:0;background:#e8f7f0;color:#167453;width:25px;height:25px;border-radius:7px;display:grid;place-items:center;font-size:12px}.issue-index.urgent{background:#fff1d3;color:#986215}.issue-tab strong{display:block;font-size:13px;overflow-wrap:anywhere}.issue-tab small{display:block;font-size:11px;color:var(--muted);margin-top:5px}.diagnosis-suggestion{scroll-margin-top:24px;overflow-wrap:anywhere}.diagnosis-suggestion header{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--muted)}.diagnosis-suggestion header span{padding:5px 8px;border-radius:6px;background:#fff1d3;color:#976110}.diagnosis-suggestion h3{font-size:18px;margin:18px 0 14px}.diagnosis-suggestion blockquote{margin:0 0 16px;padding:12px 14px;background:#f6f8f6;border-left:2px solid #d5dfd8;border-radius:0 10px 10px 0;font-size:13px;line-height:1.9;white-space:pre-wrap;color:var(--body)}.diagnosis-suggestion p{font-size:13px;line-height:1.9;white-space:pre-wrap;margin:7px 0;color:var(--body)}.diagnosis-suggestion h4{font-size:13px;margin:20px 0 7px}.confirm-fact{background:#ecffe0;padding:14px;border-radius:12px}.next-issue{margin-top:20px}.diagnosis-guide p{font-size:13px;line-height:1.9;color:#55705c;margin:14px 0 0}.diagnosis-history{padding:24px;background:white;border:1px solid var(--line);border-radius:22px}.diagnosis-history-row{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line)}.diagnosis-history-open{display:grid;gap:5px;width:100%;min-width:0;text-align:left;padding:16px 0;background:transparent;border:0;cursor:pointer;color:var(--ink);overflow-wrap:anywhere}.diagnosis-history-open small{font-size:12px;color:var(--muted)}.diagnosis-delete{border:0;background:transparent;color:#a33532;padding:10px;cursor:pointer;flex-shrink:0}.diagnosis-snapshot{margin-top:28px;border-top:1px solid var(--line);padding-top:18px}.diagnosis-snapshot summary{cursor:pointer;font-size:13px;color:#187150}.diagnosis-snapshot pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px;line-height:1.9;max-height:45vh;overflow:auto}.diagnosis-warning,.unlocated{color:#9a4b12;font-size:13px}.diagnosis-error{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;margin-bottom:16px;background:#fff0ed;color:#a32b24}
 @media(max-width:1050px){.diagnosis-layout{grid-template-columns:minmax(0,1fr) 300px;gap:18px}.diagnosis-resume{padding:28px}.diagnosis-toolbar{flex-wrap:wrap}}
-@media(max-width:760px){.diagnosis-heading h1{font-size:26px}.diagnosis-toolbar{padding:16px}.diagnosis-choice{width:100%;flex-wrap:wrap;gap:10px}.diagnosis-choice :deep(.styled-select){min-width:0;width:100%}.diagnosis-toolbar .diagnosis-actions{width:100%}.diagnosis-layout{grid-template-columns:minmax(0,1fr)}.diagnosis-resume{padding:24px 20px;border-radius:14px 28px 28px 28px}.resume-header h2{font-size:25px}.diagnosis-summary,.diagnosis-suggestion,.diagnosis-guide,.recent-history{padding:20px}.diagnosis-history{padding:18px}.diagnosis-history-open strong{font-size:14px}.diagnosis-stats{flex-wrap:wrap}}
+@media(max-width:760px){.diagnosis-heading h1{font-size:26px}.diagnosis-toolbar{padding:16px}.diagnosis-choice{width:100%;flex-wrap:wrap;gap:10px}.diagnosis-choice :deep(.styled-select){min-width:0;width:100%}.diagnosis-toolbar .diagnosis-actions{width:100%}.diagnosis-layout{grid-template-columns:minmax(0,1fr)}.diagnosis-resume{padding:24px 20px;border-radius:14px 28px 28px 28px}.resume-header h2{font-size:25px}.diagnosis-summary,.diagnosis-suggestion,.diagnosis-guide{padding:20px}.diagnosis-history{padding:18px}.diagnosis-history-open strong{font-size:14px}.diagnosis-stats{flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 
 .workspace-subtitle{font-size:13px;color:var(--muted);margin:10px 0 0}.resume-column{min-width:0}.diagnosis-toolbar{margin:0;border-radius:18px 18px 0 0;border-bottom:0;padding:16px 20px}.diagnosis-layout{grid-template-columns:minmax(0,1fr) 310px;gap:28px}.diagnosis-resume{border-color:var(--line);border-radius:0 0 24px 24px;padding:40px 44px;box-shadow:0 12px 35px #18321e05}.resume-header{border-bottom:2px solid var(--ink)}.diagnosis-sidebar{position:sticky;top:24px}.diagnosis-guide{padding:26px}.diagnosis-orb{width:45px;height:45px;display:grid;place-items:center;border-radius:15px;background:var(--ink);color:var(--mint);font-size:24px;margin-bottom:22px}.diagnosis-start-actions{display:grid;gap:10px;margin-top:24px}.diagnosis-start-actions .primary{background:var(--mint);color:var(--ink);border:1px solid var(--ink)}.diagnosis-summary{background:white}.diagnosis-issue-list{max-height:none;overflow:visible}.issue-row{border-bottom:1px solid var(--line);padding:12px 0}.diagnosis-suggestion{border:0;border-radius:0;padding:8px 4px;background:transparent}.diagnosis-suggestion h4{margin-top:12px}.issue-tab[aria-pressed=true]{border-color:transparent;background:transparent;color:#00885b}.diagnosis-choice :deep(.styled-select){width:260px}
