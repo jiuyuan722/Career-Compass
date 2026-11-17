@@ -15,6 +15,8 @@ import JobDetailPage from "./JobDetailPage.vue";
 import JobCatalogCard from './JobCatalogCard.vue';
 import StyledSelect from './StyledSelect.vue';
 import ProcessingIndicator from './ProcessingIndicator.vue';
+import JobMatchDetailPage from './JobMatchDetailPage.vue';
+import type { JobMatchDetail } from './api';
 
 const props = defineProps<{
   initialExpectationId?: string;
@@ -28,7 +30,7 @@ const emit = defineEmits<{
   chooseVersion: [id: string];
   targetAdded: [job: Job];
   viewTarget: [id: string];
-  matchTarget: [];
+  matchTarget: [job: Job];
   removeTarget: [job: Job];
 }>();
 const defaults = (): ExpectationFilters => ({
@@ -69,6 +71,7 @@ const searchMode = ref<"search" | "match" | null>(null);
 const searching = computed(() => searchMode.value !== null);
 const searched = ref(false);
 const result = ref<Recommendation | null>(null);
+const matchDetail = ref<JobMatchDetail | null>(null);
 const filteredJobs = ref<SharedJob[]>([]);
 const adding = ref<string[]>([]);
 const page = ref(1);
@@ -77,6 +80,11 @@ const matching = ref(false);
 const draftVersion = ref(props.versionId);
 watch(() => props.versionId, value => { draftVersion.value = value; });
 const selectedResume = computed(() => props.resumes.flatMap(resume => resume.versions).find(version => version.id === draftVersion.value));
+watch(() => [props.versionId, selectedResume.value?.text], () => {
+  result.value = null;
+  matchDetail.value = null;
+});
+
 const resumeOptions = computed(() => props.resumes.flatMap(resume => resume.versions.filter(version => version.status === 'confirmed').map(version => ({ value: version.id, label: version.name, group: resume.name }))));
 const ready = computed(() =>
   props.resumes.some((resume) =>
@@ -207,6 +215,7 @@ const visibleEntries = computed(() =>
 const stale = computed(
   () =>
     searched.value &&
+    !error.value &&
     !searching.value &&
     (keyword.value !== appliedKeyword.value ||
       sortVersion.value !== appliedVersion.value),
@@ -301,9 +310,6 @@ async function searchJobs() {
   const expectation = activeId.value;
   error.value = "";
   searchMode.value = version ? "match" : "search";
-  searched.value = true;
-  result.value = null;
-  filteredJobs.value = [];
   page.value = 1;
   closeDetails();
   try {
@@ -312,11 +318,12 @@ async function searchJobs() {
       ...(expectation === 'all' ? { expectation_ids: expectations.value.map(item => item.id) } : expectation ? { expectation_id: expectation } : {}),
     };
     if (version) {
-      const ranked = await api<Recommendation>("/recommendations", {
+      const ranked = await api<Recommendation>("/job-matching/recommendations", {
         ...json("POST", { ...criteria, resume_version_id: version }),
         signal: controller.signal,
       });
       if (current !== requestId || !alive) return;
+      if (props.versionId !== version || draftVersion.value !== version) return;
       result.value = ranked;
     } else {
       const params = new URLSearchParams({ keyword: query });
@@ -327,9 +334,11 @@ async function searchJobs() {
       });
       if (current !== requestId || !alive) return;
       filteredJobs.value = jobs;
+      result.value = null;
     }
     appliedKeyword.value = requestedKeyword;
     appliedVersion.value = version;
+    searched.value = true;
   } catch (e) {
     if (current === requestId && alive)
       error.value = e instanceof Error ? e.message : "查找失败，请重试";
@@ -447,6 +456,16 @@ function setListing(targetsOnly: boolean) {
 }
 function openDetails(entry: Entry) { selected.value = entry; }
 function closeDetails() { selected.value = null; }
+async function openMatchDetails(entry: Entry) {
+  if (!result.value) return;
+  try {
+    matchDetail.value = await api<JobMatchDetail>(`/job-matching/${result.value.id}/jobs/${entry.job.id}`);
+  } catch (e) { error.value = e instanceof Error ? e.message : '加载失败'; }
+}
+function matchEntryTarget(entry: Entry) {
+  const target = props.targets.find(item => item.id === entry.targetId);
+  if (target) emit('matchTarget', target);
+}
 </script>
 
 <template>
@@ -463,7 +482,8 @@ function closeDetails() { selected.value = null; }
       </button>
     </div>
     <p v-if="notice" class="note" role="status">{{ notice }}</p>
-    <JobDetailPage v-if="selected" :job="selected.job" @back="closeDetails">
+    <JobMatchDetailPage v-if="matchDetail" :detail="matchDetail" @back="matchDetail = null" />
+    <JobDetailPage v-else-if="selected" :job="selected.job" @back="closeDetails">
       <template #actions>
         <button type="button" :class="selected.targetId || targets.has(selected.job.id) ? 'secondary' : 'primary'" :disabled="!!selected.targetId || targets.has(selected.job.id) || adding.includes(selected.job.id)" @click="addTarget(selected.job)">{{ selected.targetId || targets.has(selected.job.id) ? '已添加' : adding.includes(selected.job.id) ? '添加中…' : '添加为目标' }}</button>
         <button v-if="selected.targetId || targets.has(selected.job.id)" type="button" class="link" @click="viewEntryTarget(selected)">查看目标</button>
@@ -615,7 +635,7 @@ function closeDetails() { selected.value = null; }
           <div class="section-heading"><h2 id="resume-match-heading">根据简历匹配</h2><small v-if="result">匹配已开启</small></div>
           <div class="resume-summary"><strong>{{ selectedResume?.name || '选择一份简历' }}</strong><p>{{ selectedResume ? '已保存的简历' : '暂无选择' }}</p></div>
           <div class="resume-choice"><StyledSelect label="选择已保存简历" :model-value="draftVersion" :options="resumeOptions" :placeholder="'选择已保存的简历'" @update:model-value="draftVersion = String($event); emit('chooseVersion', String($event))" /><button type="button" class="primary" :disabled="!ready || !enabled || loading || searching" @click="matchResume">{{ searchMode === 'match' ? '匹配中…' : '开始匹配' }}</button></div>
-          <div v-if="result || matching" class="match-controls"><span>{{ result ? '简历相关度优先' : '' }}</span><button type="button" class="link" @click="stopMatching">取消匹配</button></div>
+          <div v-if="result || matching" class="match-controls"><span>{{ result ? '匹配度从高到低' : '' }}</span><button type="button" class="link" @click="stopMatching">取消匹配</button></div>
         </section>
       </div>
       <form class="explorer-search" role="search" aria-label="岗位查找" @submit.prevent="searchJobs"><input v-model="keyword" type="search" role="searchbox" aria-label="搜索岗位" maxlength="120" placeholder="输入岗位、公司或 JD 关键词"><button class="primary" :disabled="!enabled || loading">{{ searchMode === 'search' ? '查找中…' : '查找岗位' }}</button></form>
@@ -626,7 +646,7 @@ function closeDetails() { selected.value = null; }
         <p v-if="stale" class="note" role="status">条件已变更，请重新查找或匹配。</p>
         <ProcessingIndicator v-if="searchMode" class="muted" :label="searchMode === 'match' ? '正在匹配简历' : '正在查找岗位'" />
         <div v-if="!entries.length && !searching && enabled" class="card empty"><h3>{{ showingTargets ? '还没有目标岗位' : searched ? '没有符合条件的岗位' : '暂时没有可浏览的岗位' }}</h3><p>{{ showingTargets ? '在浏览岗位中添加目标岗位后，会显示在这里。' : searched ? '试试清空关键词，或调整求职期望。' : '暂无已发布岗位。' }}</p></div>
-        <div class="job-catalog-grid" :aria-busy="searching"><JobCatalogCard v-for="entry in visibleEntries" :key="entry.targetId || entry.job.id" :job="entry.job" :target-mode="showingTargets" :match="entry.match" :added="!!entry.targetId || targets.has(entry.job.id)" :adding="adding.includes(entry.job.id)" @details="openDetails(entry)" @add="addTarget(entry.job)" @view-target="viewEntryTarget(entry)" @match-target="emit('matchTarget')" @remove-target="removeEntryTarget(entry)" /></div>
+        <div class="job-catalog-grid" :aria-busy="searching"><JobCatalogCard v-for="entry in visibleEntries" :key="entry.targetId || entry.job.id" :job="entry.job" :target-mode="showingTargets" :match="entry.match" :added="!!entry.targetId || targets.has(entry.job.id)" :adding="adding.includes(entry.job.id)" @details="openDetails(entry)" @add="addTarget(entry.job)" @view-target="viewEntryTarget(entry)" @match-target="matchEntryTarget(entry)" @match-details="openMatchDetails(entry)" @remove-target="removeEntryTarget(entry)" /></div>
         <div v-if="pages > 1" class="actions job-pagination" aria-label="岗位分页"><button class="secondary" :disabled="page <= 1" @click="page--">上一页</button><span>第 {{ page }} / {{ pages }} 页 · 共 {{ entries.length }} 个岗位</span><button class="secondary" :disabled="page >= pages" @click="page++">下一页</button></div>
       </section>
     </template>

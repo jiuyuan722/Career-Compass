@@ -130,5 +130,8 @@ def generate(schema, task, context, config=None):
     except (httpx.HTTPError, ImportError):
         logger.warning('Model request failed provider=%s', config.provider)
         raise ModelError('upstream', '模型服务暂时不可用，已保留当前内容，请重试。') from None
-    except (ValidationError, KeyError, ValueError, IndexError, TypeError):
+    except ValidationError as exc:
+        logger.warning('Model schema validation failed schema=%s errors=%s', schema.__name__, [(e['loc'], e['type']) for e in exc.errors()])
+        raise ModelError('invalid_output', '模型返回格式不符合约束，本次结果未保存，请重试。') from None
+    except (KeyError, ValueError, IndexError, TypeError):
         raise ModelError('invalid_output', '模型返回格式不符合约束，本次结果未保存，请重试。') from None

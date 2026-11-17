@@ -23,7 +23,8 @@ from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 from .database import Base, DATA_DIR, JobExpectation, JobSyncRun, LoginSession, Resource, SharedJob, User, VoiceSession, VoiceSubmission, database, now
 from . import adaptive_interview, analysis, documents, job_filters, job_roles, local_env, materials, llm, resume_diagnosis, smart_resume
-from . import speech, voice_interview, interview_v2, interview_questions, admin_workspace, question_imports
+from . import speech, voice_interview, interview_v2, interview_questions, admin_workspace, question_imports, job_matching
+from .database import MatchingArtifact
 from .admin_audit import audit
 from .sources import zzu
 from .storage import file_store
@@ -50,6 +51,21 @@ class Account(BaseModel):
 class PasswordChange(BaseModel):
     password: str = Field(min_length=10, max_length=128)
     current_password: str = Field(default='', max_length=128)
+class PersonalInfoChange(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    age: int | None = Field(default=None, ge=1, le=120, strict=True)
+    gender: Literal['', '男', '女', '不愿透露'] = ''
+    university: str = Field(default='', max_length=200)
+    education: Literal['', '高中及以下', '中专/中职', '大专', '本科', '硕士', '博士', '其他'] = ''
+    @field_validator('name')
+    @classmethod
+    def valid_name(cls, value):
+        return Account.nonblank_name(value)
+    @field_validator('university')
+    @classmethod
+    def trim_university(cls, value):
+        return value.strip()
+
 class ProfileChange(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     username: str = Field(min_length=3, max_length=254)
@@ -247,6 +263,8 @@ def password_hash(password, salt=None):
     return salt + ':' + value
 
 def create_app(database_url=None, storage_path=None):
+    if database_url is None and storage_path is None:
+        local_env.load_project_env()
     engine, sessions = database(database_url)
     storage = file_store(storage_path or DATA_DIR / 'files')
     @asynccontextmanager
@@ -348,7 +366,7 @@ def create_app(database_url=None, storage_path=None):
     def public_user(user):
         # Keep the legacy storage key/API field so existing accounts and databases remain usable.
         return {'id': user.id, 'name': user.name, 'username': user.email, 'email': user.email, 'is_admin': user.is_admin,
-                'must_change_password': user.must_change_password, 'avatar': user.avatar}
+                'must_change_password': user.must_change_password, 'avatar': user.avatar, 'personal_info': user.personal_info or {}}
     def catalogue_visible(job):
         return (job.get('status') == 'published' and job.get('active') and
                 (urlsplit(job.get('source_url', '')).hostname != 'job.zzu.edu.cn' or
@@ -482,6 +500,11 @@ def create_app(database_url=None, storage_path=None):
         return public_user(user)
     @app.get('/api/v1/auth/me')
     def me(user=Depends(current_user, scope='function')):
+        return public_user(user)
+    @app.patch('/api/v1/auth/personal-info')
+    def update_personal_info(payload: PersonalInfoChange, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        user.name = payload.name
+        user.personal_info = payload.model_dump(exclude={'name'})
         return public_user(user)
     @app.patch('/api/v1/auth/profile')
     def update_profile(payload: ProfileChange, response: Response, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
@@ -1034,6 +1057,57 @@ def create_app(database_url=None, storage_path=None):
         snapshot = {'resume_version_id': version['id'], 'resume_snapshot': version, 'criteria': criteria, 'jobs': ranked, 'excluded_count': excluded_count, 'engine': 'literal-evidence-ranking-v1', 'note': '仅将已选择的条件作为限制，未选条件不限；筛选后按已确认简历中的字面证据排序，不代表录用概率；“信息不足”表示简历未提供证据。'}
         record = put(session, user, 'recommendation', snapshot)
         return record.payload
+    def matching_resume(session, user, version_id):
+        record = resource(session, user, version_id, 'version')
+        if record.payload.get('status') != 'confirmed' or not record.payload.get('text', '').strip():
+            raise HTTPException(409, '请选择已保存的简历')
+        siblings = collection(session, user, 'version', record.parent_id)
+        latest = max((r for r in siblings if r.payload.get('status') != 'parse_failed'), key=lambda r: r.payload.get('number', 0), default=record)
+        if latest.id != record.id:
+            raise HTTPException(409, '请选择当前已保存的简历')
+        return record.payload
+    @app.post('/api/v1/job-matching/recommendations', status_code=201)
+    def matching_recommendations(payload: RecommendationInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        if os.getenv('SHARED_JOBS_ENABLED', 'true').lower() != 'true':
+            raise HTTPException(503, '共享岗位推荐暂未开放')
+        version = matching_resume(session, user, payload.resume_version_id)
+        groups, expectation_groups = filter_groups(session, user, payload)
+        jobs = [{**row.payload, 'id': row.id} for row in session.scalars(select(SharedJob)) if catalogue_visible(row.payload) and row.payload.get('description_quality') not in {'missing', 'obfuscated', 'needs_review'} and any(job_filters.meets_constraints(row.payload, group) for group in groups)]
+        ranked = []
+        if jobs:
+            candidates = job_matching.candidates(session, jobs, version, user.id)
+            # Persist shared vectors independently of private scoring, avoiding
+            # rebuilding an otherwise successful index after model failure.
+            session.commit()
+            initial = min(len(candidates), max(50, min(200, int(os.getenv('MATCH_CANDIDATE_COUNT', '80')))))
+            # Expand recall only when conflicts / unreadable requirements reduce
+            # successful eligible results below fifty.
+            cursor = 0
+            while cursor < len(candidates) and len(ranked) < 50:
+                end = initial if cursor == 0 else min(cursor + 50, len(candidates))
+                batch = job_matching.rerank(candidates[cursor:end], version['text'])
+                ranked.extend(job_matching.match_many(session, batch, version, user.id))
+                cursor = end
+        ranked.sort(key=lambda item: (-item['priority_score'], -item['coverage'], item['job']['id']))
+        snapshot = {'resume_version_id': version['id'], 'resume_name': version.get('name', ''), 'resume_snapshot': version, 'criteria': {**payload.model_dump(mode='json'), 'expectation_groups': expectation_groups}, 'jobs': ranked[:50], 'excluded_count': len(jobs) - len(ranked), 'engine': job_matching.VERSION, 'note': ''}
+        return put(session, user, 'job_matching', snapshot).payload
+    @app.get('/api/v1/job-matching/{result_id}/jobs/{job_id}')
+    def matching_detail(result_id: UUID, job_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        result = resource(session, user, result_id, 'job_matching').payload
+        item = next((item for item in result['jobs'] if item['job']['id'] == str(job_id)), None)
+        if item is None:
+            raise HTTPException(404, '匹配结果不存在')
+        return {**item, 'resume_name': result['resume_name'], 'resume_version_id': result['resume_version_id'], 'engine': result['engine']}
+    @app.post('/api/v1/job-matching/targets', status_code=201)
+    def matching_target(payload: MatchInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        version = matching_resume(session, user, payload.resume_version_id)
+        target = resource(session, user, payload.job_id, 'job').payload
+        job = {**target.get('source_snapshot', {}), **target, 'id': str(payload.job_id)}
+        if not job.get('description', '').strip() or target.get('description_warning'):
+            raise HTTPException(409, '岗位JD缺失或异常，暂无法匹配')
+        item = job_matching.match_many(session, [job], version, user.id, single=True)[0]
+        result = put(session, user, 'job_matching', {'resume_version_id': version['id'], 'resume_name': version.get('name', ''), 'jobs': [item], 'engine': job_matching.VERSION})
+        return {**item, 'resume_name': version.get('name', ''), 'resume_version_id': version['id'], 'engine': job_matching.VERSION, 'result_id': result.id}
     @app.get('/api/v1/recommendations')
     def recommendations(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         return [row.payload for row in collection(session, user, 'recommendation')]
@@ -1235,6 +1309,7 @@ def create_app(database_url=None, storage_path=None):
         session.execute(delete(JobExpectation).where(JobExpectation.owner_id == user.id))
         session.execute(delete(Resource).where(Resource.owner_id == user.id))
         session.execute(delete(LoginSession).where(LoginSession.owner_id == user.id))
+        session.execute(delete(MatchingArtifact).where(MatchingArtifact.owner_id == user.id))
         session.delete(user)
     @app.post('/api/v1/interviews/{interview_id}/retry')
     def retry_interview(interview_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):

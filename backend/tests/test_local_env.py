@@ -27,7 +27,24 @@ def test_local_env_supplies_missing_keys_without_overriding_explicit_settings(mo
             os.environ['DASHSCOPE_API_KEY'] = previous
 
 
+def test_database_settings_loaded_before_engine_creation(monkeypatch, tmp_path):
+    from app import main
+    from app.database import database
+    url = f"sqlite:///{(tmp_path / 'configured.db').as_posix()}"
+    monkeypatch.delenv('DATABASE_URL', raising=False)
+    monkeypatch.setattr(main.local_env, 'load_project_env', lambda: monkeypatch.setenv('DATABASE_URL', url))
+    seen = []
+    def configured_database(explicit=None):
+        seen.append(os.environ.get('DATABASE_URL'))
+        return database(explicit)
+    monkeypatch.setattr(main, 'database', configured_database)
+    app = main.create_app()
+    assert seen == [url]
+    assert app is not None
+
+
 def test_default_app_loads_local_env_on_startup_but_isolated_app_does_not(monkeypatch, tmp_path):
+    monkeypatch.setenv('AUTO_CREATE_SCHEMA', 'true')
     from app import main
     from app.database import database
 

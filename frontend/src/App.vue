@@ -13,12 +13,16 @@ import ResumeVersionHistory from './ResumeVersionHistory.vue'
 import MaterialsWorkspace from './MaterialsWorkspace.vue'
 import TargetJobList from './TargetJobList.vue'
 import JobDetailPage from './JobDetailPage.vue'
+import JobMatchDetailPage from './JobMatchDetailPage.vue'
+import type { JobMatchDetail } from './api'
 import ResumeDiagnosisWorkspace from './ResumeDiagnosisWorkspace.vue'
 import GuestWorkspace from './GuestWorkspace.vue'
 import PreparationCards from './PreparationCards.vue'
 import ResumePaper from './ResumePaper.vue'
 import HomeIntroduction from './HomeIntroduction.vue'
 import StyledSelect from './StyledSelect.vue'
+import AccountInfoPage from './AccountInfoPage.vue'
+import PersonalInfoPage from './PersonalInfoPage.vue'
 import AccountMenu from './AccountMenu.vue'
 import AdminWorkspace from './AdminWorkspace.vue'
 
@@ -28,7 +32,7 @@ const loginRole = ref<'student' | 'admin'>('student')
 const loginAccount = ref({ username: '', password: '', name: '' })
 const registrationAccount = ref({ username: '', password: '', name: '' })
 const account = computed(() => authMode.value === 'register' ? registrationAccount.value : loginAccount.value)
-const destinations = ['overview', 'resume', 'materials', 'recommend', 'jobs', 'interview', 'history', 'admin']
+const destinations = ['account', 'personal', 'overview', 'resume', 'materials', 'recommend', 'jobs', 'interview', 'history', 'admin']
 function readLocationSection() {
   const url = new URL(location.href)
   const destination = url.searchParams.get('section') || ''
@@ -236,7 +240,7 @@ function editHistoricalVersion(saved: Version) { return run(async () => {
 async function load() {
   if (user.value?.must_change_password) return
   if (user.value?.is_admin) {
-    section.value = 'admin'
+    if (!['personal', 'account'].includes(section.value)) section.value = 'admin'
     return
   }
   const [r, j, p, i, c, shared] = await Promise.all([api<Resume[]>('/resumes'), api<Job[]>('/jobs'), api<Report[]>('/reports'), api<Interview[]>('/interviews'), api<typeof config.value>('/config'), api<SharedJob[]>('/shared-jobs')])
@@ -399,7 +403,18 @@ function removeJob() {
   return run(async () => { await api(`/jobs/${id}`, json('DELETE')); editingJob.value = null; targetDetails.value = null; jobEditorOpen.value = false; jobDraft.value = { title: '', company: '', location: '', description: '', requirements: [] }; await load(); notice.value = '岗位及关联数据已删除。' })
 }
 function removeTarget(job: Job) { editingJob.value = job; return removeJob() }
-function showTargetMatch() { notice.value = '匹配度功能开发中，暂未计算简历匹配度。' }
+const targetMatchSelection = ref<Job | null>(null)
+const targetMatchDetail = ref<JobMatchDetail | null>(null)
+async function showTargetMatch(job?: Job) {
+  targetMatchSelection.value = job || targetDetails.value || null
+}
+async function calculateTargetMatch() {
+  if (!targetMatchSelection.value || !versionId.value) return
+  return run(async () => {
+    targetMatchDetail.value = await api<JobMatchDetail>('/job-matching/targets', json('POST', {resume_version_id: versionId.value, job_id: targetMatchSelection.value!.id}))
+    targetMatchSelection.value = null
+  })
+}
 const inputs = () => ({ resume_version_id: versionId.value, job_id: jobId.value, mode: mode.value })
 function createMatch() { return run(async () => {
   match.value = await api<Report>('/matches', json('POST', inputs()))
@@ -461,7 +476,7 @@ onMounted(async () => {
   <header class="topbar">
     <button class="brand" type="button" @click="navigate(user?.is_admin ? 'admin' : 'overview')"><span class="brand-mark">↗</span>职途领航</button>
     <nav v-if="!user?.is_admin" class="top-navigation" :class="{ expanded: menuOpen }" aria-label="主导航"><button v-for="item in nav" :key="item.key" type="button" :disabled="initializing || busy" :class="{ active: section === item.key && !authVisible }" :aria-current="section === item.key && !authVisible ? 'page' : undefined" @click="navigate(item.key)">{{ item.label }}</button></nav>
-    <div class="user"><AccountMenu v-if="user" :user="user" :disabled="busy || initializing" @updated="user = $event" @logout="logout" @switch="switchAccount" /><button v-else type="button" class="avatar-login" aria-label="头像，登录账号" :disabled="initializing || busy" @click="requestLogin('登录你的职途领航账号')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></button><button v-if="!user?.is_admin" type="button" class="mobile-menu" aria-label="展开主导航" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">☰</button></div>
+    <div class="user"><AccountMenu v-if="user" :user="user" :disabled="busy || initializing" @logout="logout" @switch="switchAccount" @personal="navigate('personal')" @account="navigate('account')" /><button v-else type="button" class="avatar-login" aria-label="头像，登录账号" :disabled="initializing || busy" @click="requestLogin('登录你的职途领航账号')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></button><button v-if="!user?.is_admin" type="button" class="mobile-menu" aria-label="展开主导航" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">☰</button></div>
   </header>
   <div v-if="error" class="banner error" role="alert">{{ error }}<button aria-label="关闭错误" @click="error=''">×</button></div>
   <div v-if="notice" class="banner success" role="status">{{ notice }}<button aria-label="关闭提示" @click="notice=''">×</button></div>
@@ -486,6 +501,10 @@ onMounted(async () => {
   <main v-else-if="user.must_change_password" class="main"><form class="card" style="max-width:480px;margin:60px auto" @submit.prevent="changeTemporaryPassword"><h1>设置新密码</h1><p>临时密码需修改后才能使用工作台。</p><label>新密码<input v-model="newPassword" type="password" autocomplete="new-password" required minlength="10" maxlength="128" /></label><button class="primary" :disabled="busy">保存并继续</button></form></main>
   <div v-else class="layout">
     <main class="main">
+      <JobMatchDetailPage v-if="targetMatchDetail" :detail="targetMatchDetail" @back="targetMatchDetail = null" />
+      <div v-show="!targetMatchDetail">
+      <AccountInfoPage v-if="section === 'account'" :user="user" @updated="user = $event" @back="navigate(user.is_admin ? 'admin' : 'overview')" />
+      <PersonalInfoPage v-if="section === 'personal'" :user="user" @updated="user = $event" @back="navigate(user.is_admin ? 'admin' : 'overview')" />
       <div v-if="!user.is_admin" v-show="section === 'resume'">
         <div class="resume-workspace">
           <ProcessingIndicator v-if="showResumeUploadWait" card aria-label="简历解析等待" />
@@ -538,7 +557,7 @@ onMounted(async () => {
       </template>
       <AdminWorkspace v-else-if="section === 'admin' && user.is_admin" />
       <template v-else-if="section === 'jobs'">
-        <JobDetailPage v-if="targetDetails && targetDetailsJob" :job="targetDetailsJob" @back="targetDetails = null"><template #actions><button type="button" class="secondary" :disabled="busy" @click="showTargetMatch">查看匹配度</button><button type="button" class="danger" :disabled="busy" @click="removeTarget(targetDetails)">删除岗位</button></template></JobDetailPage>
+        <JobDetailPage v-if="targetDetails && targetDetailsJob" :job="targetDetailsJob" @back="targetDetails = null"><template #actions><button type="button" class="secondary" :disabled="busy" @click="showTargetMatch(targetDetails || undefined)">查看匹配度</button><button type="button" class="danger" :disabled="busy" @click="removeTarget(targetDetails)">删除岗位</button></template></JobDetailPage>
         <template v-else>
         <div class="heading"><div><h1>目标岗位</h1><p>{{ jobEditorOpen ? '核对岗位描述与要求，确认后用于匹配分析和面试。' : '管理已添加的目标岗位，查看详情与匹配度。' }}</p></div><button v-if="jobEditorOpen" type="button" class="secondary" :disabled="busy" @click="jobEditorOpen = false">返回目标岗位</button><button v-else type="button" class="primary" :disabled="busy" @click="browseRecommendedTargets">新增岗位</button></div>
         <TargetJobList v-if="!jobEditorOpen" :jobs="jobs" :disabled="busy" @details="targetDetails = $event" @match="showTargetMatch" @browse="browseRecommendedTargets" />
@@ -568,6 +587,8 @@ onMounted(async () => {
         <div class="split"><div class="card"><h2>匹配报告</h2><p v-if="!reports.length" class="empty">暂无报告</p><button v-for="r in reports" :key="r.id" class="job" @click="viewReport(r)"><span><strong>{{ r.job_snapshot.title }} · {{ r.score }} 分</strong><small>{{ new Date(r.created_at).toLocaleString() }} · {{ r.engine === 'rules' ? '文本证据匹配' : 'AI 辅助分析' }}</small></span><span>查看 →</span></button></div><div class="card"><h2>面试练习</h2><p v-if="!interviews.length" class="empty">暂无面试</p><button v-for="i in interviews" :key="i.id" class="job" @click="interview=i; section='interview'; answer=''"><span><strong>{{ i.job_snapshot.title }}</strong><small>{{ i.turns.length }} 轮已保存 · {{ statusName(i.status) }}</small></span><span>继续 / 复盘 →</span></button></div></div>
         <div class="account-settings"><span class="muted">{{ user.username }} · 数据会保留至你主动删除。</span><button class="link danger-text" :disabled="busy" @click="removeAccount">删除账号及全部数据</button></div>
       </template>
+      </div>
+      <dialog :open="!!targetMatchSelection" aria-label="选择匹配简历"><form @submit.prevent="calculateTargetMatch"><h2>选择简历</h2><StyledSelect label="已保存简历" v-model="versionId" :options="confirmedResumes.flatMap(r => r.versions.map(v => ({value:v.id,label:v.name})))" /><div class="actions"><button type="button" class="secondary" :disabled="busy" @click="targetMatchSelection=null">返回</button><button class="primary" :disabled="busy || !versionId">{{ busy ? '匹配中…' : '开始匹配' }}</button></div></form></dialog>
     </main>
   </div>
   <footer class="site-footer"><div><strong>职途领航</strong><span>为下一步做好准备。</span></div><span>简历 · 岗位 · 模拟面试</span></footer>

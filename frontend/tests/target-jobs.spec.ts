@@ -31,7 +31,8 @@ test('target jobs show cards without a side form and preserve review and deletio
   const matchingRequests: string[] = []
   page.on('request', request => { if (request.method() === 'POST' && /\/api\/v1\/(matches|recommendations)$/.test(new URL(request.url()).pathname)) matchingRequests.push(request.url()) })
   await card.getByRole('button', { name: '查看匹配', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('匹配度功能开发中')
+  await expect(page.getByRole('dialog',{name:'选择匹配简历'})).toBeVisible()
+  await page.getByRole('dialog',{name:'选择匹配简历'}).getByRole('button',{name:'返回',exact:true}).click()
   expect(matchingRequests).toEqual([])
   await expect(card).toContainText('薪资未提供')
   await expect(card).not.toContainText('undefined')

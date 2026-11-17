@@ -1,4 +1,5 @@
-export type User = { avatar?: string | null; id: string; name: string; username: string; email?: string; is_admin: boolean; must_change_password?: boolean }
+export type PersonalInfo = { age?: number | null; gender?: string; university?: string; education?: string }
+export type User = { personal_info?: PersonalInfo; avatar?: string | null; id: string; name: string; username: string; email?: string; is_admin: boolean; must_change_password?: boolean }
 export type ParsedProfile = { fields: Partial<ExpectationFilters>; evidence: Record<string, string>; missing_fields: string[]; method: string }
 export type ExtractionPage = { page: number; method: string; lines: { text: string; confidence: number }[] }
 export type ResumePersonal = { name: string; gender: string; birth_date: string; identity: string; phone: string; wechat: string; email: string; birthplace: string }
@@ -74,6 +75,13 @@ export async function uploadResume(form: FormData, onParsingStart: () => void): 
   }
 }
 export const json = (method: string, body?: unknown): RequestInit => ({ method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+export type JobMatchDetail = {
+  job: SharedJob; priority_score: number; base_score: number; coverage: number;
+  dimensions: Record<string, number>; resume_name: string; resume_version_id: string;
+  scorable: boolean; conflict: boolean; bonus: number;
+  achievements: {label: string; evidence: string; reason: string}[];
+  items: {requirement: string; category: string; importance: string; score: number; status: string; explanation: string; job_evidence: string; resume_evidence: string}[];
+}
 export function currentVersion(resumes: Resume[], id: string): Version | undefined {
   return resumes.flatMap(r => r.versions).find(v => v.id === id)
 }

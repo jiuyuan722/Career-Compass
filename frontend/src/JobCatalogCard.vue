@@ -11,7 +11,7 @@ const props = defineProps<{
   targetMode?: boolean
   adding?: boolean
 }>()
-defineEmits<{ details: []; add: []; viewTarget: []; matchTarget: []; removeTarget: [] }>()
+defineEmits<{ details: []; add: []; viewTarget: []; matchTarget: []; removeTarget: []; matchDetails: [] }>()
 const evidence = computed(() => [...new Set(props.match?.items
   .filter(item => item.resume_evidence?.trim())
   .map(item => item.resume_evidence.trim()) || [])].slice(0, 2))
@@ -25,7 +25,7 @@ const workSummary = computed(() => {
   <article class="card job-catalog-card explorer-job-card">
     <div class="job-card-heading">
       <div><h3>{{ job.title }}</h3><p class="company-name">{{ job.company || '单位未提供' }} · {{ job.location || '地点未提供' }}</p></div>
-      <span v-if="match" class="match-priority">{{ match.priority }}</span>
+      <span v-if="match" class="match-priority">{{ match.priority_score }}% 匹配度</span>
     </div>
     <div class="job-salary">{{ job.salary || '薪资未提供' }}<small>· {{ jobCategoryName(job.category) }}</small></div>
     <div class="job-tags">
@@ -43,6 +43,7 @@ const workSummary = computed(() => {
       <small>{{ job.source || '岗位来源' }}</small><small>{{ job.published_at || '发布日期未提供' }}</small>
     </div>
     <div class="target-actions">
+      <button v-if="match" type="button" class="detail-button" @click="$emit('matchDetails')">查看匹配详情</button>
       <button v-if="targetMode" type="button" class="target-button" @click="$emit('matchTarget')">岗位匹配</button>
       <button v-else type="button" class="target-button" :class="{ added }" :disabled="added || adding" @click="$emit('add')">{{ added ? '已添加到目标' : adding ? '添加中…' : '添加为目标' }}</button>
       <button type="button" class="detail-button" @click="$emit('details')">查看详细信息</button>

@@ -21,6 +21,7 @@ class User(Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[str | None] = mapped_column(String(40), default=now, nullable=True)
     last_login_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    personal_info: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     avatar: Mapped[str | None] = mapped_column(String(200000), nullable=True)
 class LoginSession(Base):
     __tablename__ = 'login_sessions'
@@ -127,6 +128,15 @@ class QuestionImport(Base):
     payload: Mapped[dict] = mapped_column(JSON)
     revision: Mapped[int] = mapped_column(default=1)
     __mapper_args__ = {'version_id_col': revision}
+
+
+class MatchingArtifact(Base):
+    __tablename__ = 'matching_artifacts'
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
+    kind: Mapped[str] = mapped_column(String(30), index=True)
+    created_at: Mapped[str] = mapped_column(String(40), default=now)
+    payload: Mapped[dict] = mapped_column(JSON)
 
 def database(url=None):
     DATA_DIR.mkdir(parents=True, exist_ok=True)

@@ -19,7 +19,7 @@ test('search, expectations and explicit resume matching compose without automati
     searches.push(params)
     return route.fulfill({ json: params.get('keyword') === '空结果' ? [] : [job] })
   })
-  await page.route('**/api/v1/recommendations', async route => {
+  await page.route('**/api/v1/job-matching/recommendations', async route => {
     const criteria = route.request().postDataJSON()
     matching.push(criteria)
     await pendingMatch
@@ -75,6 +75,16 @@ test('search, expectations and explicit resume matching compose without automati
   } finally { finishMatch() }
   await expect(cards.locator('.match-evidence')).toContainText('校园服务平台使用 Java 和 MySQL')
   await expect(waiting).toHaveCount(0)
+  await expect(cards.locator('.match-priority')).toContainText('80% 匹配度')
+  await page.route('**/api/v1/job-matching/match-demo/jobs/explorer-job', route => route.fulfill({json:{job,priority_score:80,base_score:80,coverage:80,resume_name:version.name,resume_version_id:version.id,scorable:true,conflict:false,bonus:0,achievements:[],dimensions:{skill:80},items:[{requirement:'Java',category:'skill',importance:'core',score:85,status:'matched',explanation:'项目支撑',job_evidence:'Java',resume_evidence:'校园服务平台使用 Java 和 MySQL'}]}}))
+  await page.getByRole('button',{name:'查看匹配详情',exact:true}).click()
+  await expect(page.getByRole('region',{name:'岗位匹配详情'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'逐项核对'})).toBeVisible()
+  await page.setViewportSize({width:390,height:844})
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true)
+  await page.getByRole('region',{name:'岗位匹配详情'}).getByRole('button',{name:'返回',exact:true}).click()
+  await page.setViewportSize({width:1280,height:900})
+
   expect(matching.at(-1)).toMatchObject({ keyword: 'Java', expectation_id: expectationId, resume_version_id: version.id })
   await page.getByRole('button', { name: '取消匹配', exact: true }).click()
   await expect(cards.locator('.match-evidence')).toHaveCount(0)
@@ -106,7 +116,8 @@ test('search, expectations and explicit resume matching compose without automati
   await expect(cards.getByRole('button', { name: '岗位匹配', exact: true })).toBeEnabled()
   await expect(cards.getByRole('button', { name: '查看目标', exact: true })).toHaveCount(0)
   await cards.getByRole('button', { name: '岗位匹配', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('匹配度功能开发中')
+  await expect(page.getByRole('dialog',{name:'选择匹配简历'})).toBeVisible()
+  await page.getByRole('dialog',{name:'选择匹配简历'}).getByRole('button',{name:'返回',exact:true}).click()
   page.once('dialog', dialog => dialog.dismiss())
   await cards.getByRole('button', { name: '删除', exact: true }).click()
   await expect(cards).toHaveCount(1)
@@ -166,4 +177,20 @@ test('expectation panel keeps two rows and scrolls remaining expectations with c
   await expect(apply).toHaveText('应用')
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('failed matching preserves catalogue without stale or empty result messages', async ({page}) => {
+  await page.request.post('/api/v1/auth/register',{data:{username:`match-failure-${Date.now()}`,password:'workflow-test-123'}})
+  const version={id:'failure-version',resume_id:'failure-resume',number:1,status:'confirmed',name:'已保存简历',text:'熟悉Java',parse_error:null}
+  await page.route('**/api/v1/resumes',r=>r.fulfill({json:[{id:'failure-resume',name:'已保存简历',versions:[version]}]}))
+  await page.route('**/api/v1/shared-jobs',r=>r.fulfill({json:[{id:'failure-job',title:'Java开发工程师',company:'测试公司',description:'Java开发',category:'full_time'}]}))
+  await page.route('**/api/v1/job-matching/recommendations',r=>r.fulfill({status:502,json:{detail:{message:'模型返回格式不符合约束，请重试。'}}}))
+  await page.goto('/?section=recommend')
+  await expect(page.getByRole('heading',{name:'Java开发工程师',exact:true})).toBeVisible()
+  await selectStyled(page,'选择已保存简历','已保存简历')
+  await page.getByRole('button',{name:'开始匹配',exact:true}).click()
+  await expect(page.getByRole('alert')).toContainText('模型返回格式')
+  await expect(page.getByText('条件已变更，请重新查找或匹配。',{exact:true})).toHaveCount(0)
+  await expect(page.getByText('没有符合条件的岗位',{exact:true})).toHaveCount(0)
+  await expect(page.getByRole('heading',{name:'Java开发工程师',exact:true})).toBeVisible()
 })
