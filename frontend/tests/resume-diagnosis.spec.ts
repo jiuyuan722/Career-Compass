@@ -97,8 +97,9 @@ test('resume diagnosis history survives reload and follows resume deletion', asy
   await expect(page.locator('.diagnosis-snapshot pre')).toContainText('完成数据清洗')
   await page.reload()
   await nav.getByRole('button', { name: '我的简历', exact: true }).click()
-  await expect(page.getByRole('region', { name: '诊断记录' })).toContainText('诊断专用简历')
+  await expect(page.getByRole('heading', { name: '最近诊断', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: '诊断记录', exact: true }).click()
+  await expect(page.getByRole('region', { name: '诊断记录' })).toContainText('诊断专用简历')
   page.on('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: '删除 诊断专用简历 的诊断记录' }).click()
   await expect(page.getByRole('region', { name: '诊断记录' })).toContainText('暂无诊断记录')
@@ -134,6 +135,7 @@ test('diagnosis and deletion follow the selected resume', async ({ page }) => {
   await expect(page.getByRole('button', { name: '编辑 简历甲', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '编辑 简历乙', exact: true })).toBeVisible()
   await expect(page.getByRole('article', { name: '简历正文' })).toContainText('简历乙的项目经历')
+  await page.getByRole('button', { name: '诊断记录', exact: true }).click()
   await expect(page.getByRole('region', { name: '诊断记录' })).toContainText('暂无诊断记录')
 })
 
