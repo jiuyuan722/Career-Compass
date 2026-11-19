@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
 import { openResume } from './helpers'
 
-test('local OCR supports image resume and material confirmation, persistence and deletion', async ({ page }) => {
+test('local OCR supports image resume and material confirmation, persistence and deletion', async ({ page }, testInfo) => {
   await page.setContent('<div id="sample" style="width:1000px;padding:40px;background:white;color:black;font:44px SimHei,sans-serif;line-height:1.8">姓名：张三<br>证书编号：ABC123<br>发证机构：测试学校</div>')
   const buffer = await page.locator('#sample').screenshot()
   const account = `ocr-ui-${Date.now()}`
@@ -25,7 +26,7 @@ test('local OCR supports image resume and material confirmation, persistence and
   await panel.getByRole('button', { name: '修改识别信息' }).click()
   await expect(panel.getByLabel('材料文字')).toHaveValue('姓名：李四\n编号：CONFIRMED123')
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.screenshot({ path: '../.scratch/local-ocr/materials-mobile.png', fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath('materials-mobile.png'), fullPage: true })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   page.once('dialog', dialog => dialog.accept())
   await panel.getByRole('button', { name: '删除材料', exact: true }).click()
@@ -35,4 +36,81 @@ test('local OCR supports image resume and material confirmation, persistence and
   await page.getByLabel('上传已有简历', { exact: true }).setInputFiles({ name: '简历.png', mimeType: 'image/png', buffer })
   await openResume(page, '简历')
   await expect(page.getByRole('region', { name: '个人信息', exact: true }).getByLabel('姓名', { exact: true })).toHaveValue('张三', { timeout: 60000 })
+})
+
+test('students can compare a material draft and save the selected resume version', async ({ page }) => {
+  await page.setContent('<div id="sample" style="width:1000px;padding:40px;background:white;color:black;font:44px SimHei,sans-serif;line-height:1.8">姓名：林同学<br>实习单位：测试公司<br>实习岗位：后端实习<br>开始日期：2025.07<br>结束日期：2025.10</div>')
+  const buffer = await page.locator('#sample').screenshot()
+  expect((await page.request.post('/api/v1/auth/register', {
+    data: { username: `material-compare-${randomUUID()}`, password: 'ocr-workflow-123' },
+  })).ok()).toBe(true)
+  const resume = await page.request.post('/api/v1/resumes/structured', {
+    data: { request_id: randomUUID(), resume: { name: '校招简历', content: {
+      personal: { name: '林同学' },
+      work: [{ organization: '测试公司', role: '后端实习', start: '2025-07', end: '2025-09' }],
+    } } },
+  })
+  expect(resume.ok()).toBe(true)
+  const { version } = await resume.json()
+
+  await page.goto('/?section=materials')
+  await page.getByRole('button', { name: '上传材料', exact: true }).click()
+  await page.getByRole('combobox', { name: '上传材料类型', exact: true }).click()
+  await page.getByRole('option', { name: '实习证明', exact: true }).click()
+  await page.getByLabel('选择就业材料文件').setInputFiles({ name: '实习证明.png', mimeType: 'image/png', buffer })
+  const panel = page.getByRole('region', { name: '核对就业材料', exact: true })
+  const comparison = panel.getByRole('region', { name: '对照简历', exact: true })
+  const selector = comparison.getByRole('combobox', { name: '对照简历', exact: true })
+  await expect(selector).toBeVisible({ timeout: 20000 })
+  await selector.click()
+  await page.getByRole('option', { name: '校招简历 · v1', exact: true }).click()
+  const endDate = comparison.getByRole('listitem').filter({ hasText: '结束日期' })
+  await expect(endDate).toContainText('有差异')
+  await expect(endDate).toContainText('2025.10')
+  await expect(endDate).toContainText('2025-09')
+
+  await panel.getByRole('button', { name: '修改识别信息' }).click()
+  await panel.getByLabel('材料文字').fill('姓名：林同学\n实习单位：测试公司\n实习岗位：后端实习\n开始日期：2025.07\n结束日期：2025.09')
+  await comparison.getByRole('button', { name: '对照当前文字', exact: true }).click()
+  await expect(endDate).toContainText('一致')
+  await panel.getByRole('button', { name: '确认并保存材料' }).click()
+  await expect(page.getByRole('status')).toHaveText('材料已确认保存。')
+  await page.reload()
+  await expect(selector).toContainText('校招简历 · v1')
+  await expect(endDate).toContainText('一致')
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+
+  expect((await page.request.delete(`/api/v1/resumes/${version.resume_id}`)).ok()).toBe(true)
+  await page.reload()
+  await expect(selector).toContainText('所选简历版本已不可用')
+  await expect(page.getByRole('img', { name: '材料原件', exact: true })).toBeVisible()
+  await selector.click()
+  await page.getByRole('option', { name: '不对照简历', exact: true }).click()
+  await panel.getByRole('button', { name: '确认并保存材料' }).click()
+  await expect(page.getByRole('status')).toHaveText('材料已确认保存。')
+})
+
+test('material upload uses the configured model to fill unlabeled facts with OCR evidence', async ({ page }) => {
+  await page.setContent('<div id="sample" style="width:1000px;padding:40px;background:white;color:black;font:44px SimHei,sans-serif;line-height:1.8">李明获得软件设计师证书<br>由测试中心颁发</div>')
+  const buffer = await page.locator('#sample').screenshot()
+  expect((await page.request.post('/api/v1/auth/register', {
+    data: { username: `material-ai-${randomUUID()}`, password: 'ocr-workflow-123' },
+  })).ok()).toBe(true)
+  await page.goto('/?section=materials')
+  await page.getByRole('button', { name: '上传材料', exact: true }).click()
+  await page.getByLabel('选择就业材料文件').setInputFiles({ name: '软件设计师.png', mimeType: 'image/png', buffer })
+  const panel = page.getByRole('region', { name: '核对就业材料', exact: true })
+  const fields = panel.getByRole('tab', { name: '识别信息', exact: true })
+  await expect(fields).toBeVisible({ timeout: 30000 })
+  await fields.click()
+  const name = panel.locator('dl').filter({ hasText: '材料名称' })
+  await expect(name).toContainText('AI 补充')
+  await expect(name).toContainText('软件设计师')
+  await expect(name.locator('small')).toContainText('李明获得软件设计师证书')
+  await panel.getByRole('button', { name: '确认并保存材料' }).click()
+  await expect(page.getByRole('status')).toHaveText('材料已确认保存。')
+  await page.reload()
+  await fields.click()
+  await expect(name).toContainText('AI 补充')
 })

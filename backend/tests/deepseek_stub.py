@@ -30,6 +30,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401, {'error': 'Test authentication required'})
         prompt = request['messages'][0]['content']
         context = json.loads(request['messages'][1]['content'])
+        if '"title": "MaterialFillOutput"' in prompt:
+            excerpts = context['material_text'].splitlines()
+            suggestions = []
+            if '李明' in context['material_text'] and context['category'] == 'certificate':
+                for label, value in [('姓名', '李明'), ('材料名称', '软件设计师'), ('单位或机构', '测试中心')]:
+                    quote = next((line for line in excerpts if value in line), None)
+                    if quote:
+                        suggestions.append({'label': label, 'value': value, 'source': quote})
+            return self.reply(200, {'choices': [{'finish_reason': 'stop', 'message': {
+                'content': json.dumps({'fields': suggestions}, ensure_ascii=False),
+            }}]})
         source = context.get('resume', '')
         profile_schema = '"title": "CareerProfileOutput"' in prompt
         if profile_schema:

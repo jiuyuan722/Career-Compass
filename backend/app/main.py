@@ -134,9 +134,25 @@ class ResumeConfirmation(BaseModel):
         if any(len(path) > 200 for path in self.protected_paths):
             raise ValueError('编辑标记无效')
         return self
+MaterialCategory = Literal['education', 'certificate', 'internship', 'agreement', 'other']
+
+
 class MaterialText(ResumeText):
-    category: Literal['education', 'certificate', 'internship', 'agreement', 'other'] = 'other'
+    category: MaterialCategory = 'other'
     revision: int = Field(ge=1)
+    resume_version_id: UUID | None = None
+
+
+class MaterialResumeComparison(BaseModel):
+    resume_version_id: UUID
+    text: str | None = Field(default=None, max_length=40000)
+    category: MaterialCategory | None = None
+
+
+class MaterialAutofill(BaseModel):
+    revision: int = Field(ge=1)
+
+
 class JobInput(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     company: str = Field(default='', max_length=120)
@@ -697,6 +713,9 @@ def create_app(database_url=None, storage_path=None):
         return result
     def remove_related(session, user, records, ids):
         for record in records:
+            if record.kind == 'material':
+                # A comparison reference does not make the uploaded material dependent on the resume.
+                continue
             p = record.payload
             if record.id in ids or record.parent_id in ids or p.get('resume_version_id') in ids or p.get('job_id') in ids:
                 session.delete(record)
@@ -756,19 +775,36 @@ def create_app(database_url=None, storage_path=None):
     def delete_resume_diagnosis(diagnosis_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         session.delete(resource(session, user, diagnosis_id, 'resume_diagnosis'))
     def material_data(record):
-        return {**record.payload, 'fields': materials.fields(record.payload['text']), 'checks': materials.checks(record.payload['text'], record.payload['category']), 'revision': record.revision}
+        text, category = record.payload['text'], record.payload['category']
+        observed = materials.review_fields(text, category, record.payload.get('ai_fields', []))
+        return {**record.payload, 'fields': observed, 'checks': materials.checks(text, category, observed), 'revision': record.revision}
+    def extract_material(raw, suffix, category):
+        result = documents.extract_detail(raw, suffix)
+        ai_fields, ai_status = [], None
+        if not result['error'] and result['text'].strip():
+            ai_fields, ai_status = materials.autofill(result['text'], category)
+        return {
+            'status': 'parse_failed' if result['error'] else 'needs_confirmation',
+            'text': result['text'], 'parse_error': result['error'], 'extraction_pages': result['pages'],
+            'ai_fields': ai_fields, 'ai_status': ai_status,
+        }
+    def material_resume_version(session, user, version_id):
+        version = resource(session, user, version_id, 'version').payload
+        if version['status'] != 'confirmed' or not version['text'].strip():
+            raise HTTPException(422, '请选择已保存的简历版本')
+        return version
     @app.get('/api/v1/materials')
     def list_materials(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         return [material_data(r) for r in collection(session, user, 'material')]
     @app.post('/api/v1/materials', status_code=201)
-    async def upload_material(file: UploadFile = File(), category: Literal['education', 'certificate', 'internship', 'agreement', 'other'] = Form('other'), user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+    async def upload_material(file: UploadFile = File(), category: MaterialCategory = Form('other'), user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         raw = await file.read(documents.MAX_UPLOAD + 1)
         suffix = documents.check_upload(file.filename or '', file.content_type or '', raw)
         if suffix not in {'.pdf', '.png', '.jpg', '.jpeg'}:
             raise HTTPException(415, '就业材料仅支持 PDF、PNG 和 JPEG')
-        result = await run_in_threadpool(documents.extract_detail, raw, suffix)
+        result = await run_in_threadpool(extract_material, raw, suffix, category)
         filename = (file.filename or '材料').replace('\\', '/').split('/')[-1][:200]
-        record = put(session, user, 'material', {'name': filename[:120], 'filename': filename, 'category': category, 'status': 'parse_failed' if result['error'] else 'needs_confirmation', 'text': result['text'], 'parse_error': result['error'], 'extraction_pages': result['pages'], 'fields': materials.fields(result['text'])})
+        record = put(session, user, 'material', {'name': filename[:120], 'filename': filename, 'category': category, **result})
         key = record.id + suffix
         storage.put(key, raw)
         record.payload = {**record.payload, 'file_key': key}
@@ -778,12 +814,45 @@ def create_app(database_url=None, storage_path=None):
             storage.delete(key)
             raise
         return material_data(record)
+    @app.post('/api/v1/materials/{material_id}/resume-comparison')
+    def compare_material_resume(material_id: UUID, payload: MaterialResumeComparison, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, material_id, 'material')
+        version = material_resume_version(session, user, payload.resume_version_id)
+        text = record.payload['text'] if payload.text is None else payload.text
+        category = payload.category or record.payload['category']
+        candidates = record.payload.get('ai_fields', []) if category == record.payload['category'] else []
+        return materials.compare_with_resume(text, category, version, candidates)
+    @app.post('/api/v1/materials/{material_id}/autofill')
+    def autofill_material(material_id: UUID, payload: MaterialAutofill, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        record = resource(session, user, material_id, 'material')
+        if record.revision != payload.revision:
+            raise HTTPException(409, '材料已更新，请刷新后再试')
+        text, category = record.payload['text'], record.payload['category']
+        if not text.strip():
+            raise HTTPException(422, '请先识别或录入材料文字')
+        previous = record.payload.get('ai_fields', [])
+        ai_fields, ai_status = materials.autofill(text, category, previous)
+        status = 'needs_confirmation' if ai_fields != previous else record.payload['status']
+        record.payload = {**record.payload, 'ai_fields': ai_fields, 'ai_status': ai_status, 'status': status, 'updated_at': now()}
+        session.flush()
+        return material_data(record)
     @app.patch('/api/v1/materials/{material_id}')
     def confirm_material(material_id: UUID, payload: MaterialText, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         record = resource(session, user, material_id, 'material')
         if record.revision != payload.revision:
             raise HTTPException(409, '材料已更新，请刷新后再试')
-        record.payload = {**record.payload, 'name': payload.name, 'text': payload.text, 'category': payload.category, 'status': 'confirmed', 'parse_error': None, 'fields': materials.fields(payload.text), 'updated_at': now()}
+        updated = {**record.payload, 'name': payload.name, 'text': payload.text, 'category': payload.category, 'status': 'confirmed', 'parse_error': None, 'updated_at': now()}
+        if payload.text != record.payload['text'] or payload.category != record.payload['category']:
+            updated['ai_status'] = None
+            candidates = record.payload.get('ai_fields', []) if payload.category == record.payload['category'] else []
+            updated['ai_fields'] = materials.grounded_supplements(payload.text, payload.category, candidates, materials.fields(payload.text))
+        if 'resume_version_id' in payload.model_fields_set:
+            if payload.resume_version_id is not None:
+                version = material_resume_version(session, user, payload.resume_version_id)
+                updated['resume_version_id'] = version['id']
+            else:
+                updated.pop('resume_version_id', None)
+        record.payload = updated
         session.flush()
         return material_data(record)
     @app.post('/api/v1/materials/{material_id}/reparse')
@@ -792,8 +861,8 @@ def create_app(database_url=None, storage_path=None):
         if record.payload['status'] == 'confirmed':
             raise HTTPException(409, '已确认材料不重新解析，请直接修改或上传新材料')
         key = record.payload['file_key']
-        result = documents.extract_detail(storage.read(key), Path(key).suffix)
-        record.payload = {**record.payload, 'text': result['text'], 'parse_error': result['error'], 'extraction_pages': result['pages'], 'fields': materials.fields(result['text']), 'status': 'parse_failed' if result['error'] else 'needs_confirmation', 'updated_at': now()}
+        result = extract_material(storage.read(key), Path(key).suffix, record.payload['category'])
+        record.payload = {**record.payload, **result, 'updated_at': now()}
         session.flush()
         return material_data(record)
     @app.get('/api/v1/materials/{material_id}/file')

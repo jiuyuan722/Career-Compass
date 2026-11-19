@@ -554,7 +554,7 @@ onMounted(async () => {
             @update:draft="updateResumeDraft" @back="backResume" @save="saveResume" />
         </div>
       </div>
-      <MaterialsWorkspace v-if="!user.is_admin && section === 'materials'" />
+      <MaterialsWorkspace v-if="!user.is_admin && section === 'materials'" :resumes="resumes" />
       <JobExpectationWorkspace v-if="!user.is_admin" ref="expectationWorkspace" :key="expectationRevision" v-show="section === 'recommend'" :initial-expectation-id="savedExpectationId" :resumes="confirmedResumes" :version-id="versionId" :enabled="config.shared_jobs_enabled" :jobs="sharedJobs" :targets="jobs" @choose-version="chooseVersion" @target-added="targetAdded" @view-target="viewTarget" @match-target="showTargetMatch" @remove-target="removeTarget" />
       <template v-if="section === 'overview'">
         <section class="overview-workflow" aria-label="求职准备">
