@@ -44,7 +44,10 @@ test('diagnosis links original evidence and suggestions on desktop and mobile', 
     await expect(waiting.locator('.wait-spinner')).toBeVisible()
     await expect(start).toBeDisabled()
   } finally { finishDiagnosis() }
-  await expect(page.getByText('项待处理', { exact: true })).toBeVisible()
+  await expect(page.locator('.summary-heading').getByRole('button', { name: '收起诊断标记' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '收起诊断标记' })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: '返回诊断记录' })).toHaveCount(0)
+  await expect(page.getByText('项待处理', { exact: true })).toHaveCount(0)
   await expect(waiting).toHaveCount(0)
   await expect(resume.locator('.diagnosis-mark')).toHaveCount(2)
   const tabs = page.locator('.issue-tab')
@@ -56,6 +59,16 @@ test('diagnosis links original evidence and suggestions on desktop and mobile', 
   await expect(page.getByRole('region', { name: '当前修改建议' })).toContainText('缺少验证依据')
   await resume.locator('.diagnosis-mark').first().click()
   await expect(tabs.first()).toHaveAttribute('aria-pressed', 'true')
+  const sidebar = page.getByRole('complementary', { name: '诊断建议' })
+  for (const index of [1, 0, 1]) {
+    await resume.locator('.diagnosis-mark').nth(index).click()
+    await expect.poll(async () => {
+      const title = await tabs.nth(index).boundingBox()
+      const pane = await sidebar.boundingBox()
+      return Math.abs(title!.y - pane!.y)
+    }).toBeLessThan(2)
+  }
+  await resume.locator('.diagnosis-mark').first().click()
   await expect(page.getByRole('region', { name: '当前修改建议' })).toBeInViewport()
   await expect(page.getByRole('region', { name: '当前修改建议' })).toContainText('核实独立完成的功能')
   await page.screenshot({ path: 'test-results/diagnosis-workspace-desktop.png', fullPage: true })
@@ -73,6 +86,14 @@ test('diagnosis links original evidence and suggestions on desktop and mobile', 
   await page.locator('.diagnosis-history-open').first().click()
   await expect(resume).toContainText('校园交易平台')
   await expect(resume.locator('.diagnosis-mark')).toHaveCount(2)
+  let repeatedCalls = 0
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/resume-diagnoses')) repeatedCalls++
+  })
+  await page.getByRole('button', { name: '收起诊断标记' }).click()
+  await page.getByRole('button', { name: '开始诊断', exact: true }).click()
+  await expect(resume.locator('.diagnosis-mark')).toHaveCount(2)
+  expect(repeatedCalls).toBe(0)
   await page.getByText('查看诊断时的简历快照').click()
   await expect(page.locator('.diagnosis-snapshot pre')).toContainText('负责用户模块')
 })
@@ -92,7 +113,7 @@ test('resume diagnosis history survives reload and follows resume deletion', asy
   const diagnosis = page.waitForRequest(request => request.url().endsWith('/resume-diagnoses') && request.method() === 'POST')
   await page.getByRole('button', { name: '开始诊断' }).click()
   expect((await diagnosis).postDataJSON()).toMatchObject({ resume_version_id: saved.id, mode: 'model' })
-  await expect(page.getByText('项待处理')).toBeVisible()
+  await expect(page.locator('.summary-heading').getByRole('button', { name: '收起诊断标记' })).toBeVisible()
   await page.getByText('查看诊断时的简历快照').click()
   await expect(page.locator('.diagnosis-snapshot pre')).toContainText('完成数据清洗')
   await page.reload()
@@ -105,7 +126,7 @@ test('resume diagnosis history survives reload and follows resume deletion', asy
   await expect(page.getByRole('region', { name: '诊断记录' })).toContainText('暂无诊断记录')
   await page.getByRole('button', { name: '返回简历', exact: true }).click()
   await page.getByRole('button', { name: '开始诊断' }).click()
-  await page.getByRole('button', { name: '返回诊断记录' }).click()
+  await page.getByRole('button', { name: '诊断记录', exact: true }).click()
   await nav.getByRole('button', { name: '总览' }).click()
   await page.getByRole('button', { name: '历史记录' }).click()
   await page.getByRole('button', { name: '删除简历' }).click()

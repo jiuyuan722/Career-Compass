@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { api, jobCategoryName, json } from "./api";
+import { api, jobCategoryName, json, streamRecommendations } from "./api";
 import type {
   ExpectationFilters,
   FilterOptions,
@@ -167,11 +167,15 @@ const salaryChoice = computed({
     draft.value.min_salary = Number(values[0] || 0);
   },
 });
+function cardContentPriority(job: SharedJob) {
+  const summary = job.card_summary;
+  return summary?.status === 'ready' ? Number(summary.duties.some(point => point.text.trim())) + Number(summary.qualifications.some(point => point.text.trim())) : 0;
+}
 type Entry = { job: SharedJob; match?: Recommendation["jobs"][number]; targetId?: string };
 const browseEntries = computed<Entry[]>(() =>
   result.value
     ? result.value.jobs.map((item) => ({ job: item.job, match: item }))
-    : (searched.value ? filteredJobs.value : props.jobs).map((job) => ({
+    : [...(searched.value ? filteredJobs.value : props.jobs)].sort((a,b) => cardContentPriority(b)-cardContentPriority(a)).map((job) => ({
         job,
       })),
 );
@@ -312,15 +316,18 @@ async function searchJobs() {
   searchMode.value = version ? "match" : "search";
   page.value = 1;
   closeDetails();
+  const previousResult = result.value;
   try {
     const criteria: { keyword: string; expectation_id?: string; expectation_ids?: string[] } = {
       keyword: query,
       ...(expectation === 'all' ? { expectation_ids: expectations.value.map(item => item.id) } : expectation ? { expectation_id: expectation } : {}),
     };
     if (version) {
-      const ranked = await api<Recommendation>("/job-matching/recommendations", {
+      const ranked = await streamRecommendations({
         ...json("POST", { ...criteria, resume_version_id: version }),
         signal: controller.signal,
+      }, partial => {
+        if (current === requestId && alive && props.versionId === version && draftVersion.value === version) result.value = partial;
       });
       if (current !== requestId || !alive) return;
       if (props.versionId !== version || draftVersion.value !== version) return;
@@ -340,6 +347,7 @@ async function searchJobs() {
     appliedVersion.value = version;
     searched.value = true;
   } catch (e) {
+    if (current === requestId && alive) result.value = previousResult;
     if (current === requestId && alive)
       error.value = e instanceof Error ? e.message : "查找失败，请重试";
   } finally {
@@ -458,6 +466,10 @@ function openDetails(entry: Entry) { selected.value = entry; }
 function closeDetails() { selected.value = null; }
 async function openMatchDetails(entry: Entry) {
   if (!result.value) return;
+  if (!result.value.id) {
+    matchDetail.value = { ...entry.match, resume_name: selectedResume.value?.name || '', resume_version_id: draftVersion.value } as JobMatchDetail;
+    return;
+  }
   try {
     matchDetail.value = await api<JobMatchDetail>(`/job-matching/${result.value.id}/jobs/${entry.job.id}`);
   } catch (e) { error.value = e instanceof Error ? e.message : '加载失败'; }
@@ -631,11 +643,14 @@ function matchEntryTarget(entry: Entry) {
           </div>
           <p v-else-if="!loading && !initializationFailed" class="empty expectation-empty">请上传求职期望</p>
         </section>
-        <section class="tool-panel" aria-labelledby="resume-match-heading">
-          <div class="section-heading"><h2 id="resume-match-heading">根据简历匹配</h2><small v-if="result">匹配已开启</small></div>
-          <div class="resume-summary"><strong>{{ selectedResume?.name || '选择一份简历' }}</strong><p>{{ selectedResume ? '已保存的简历' : '暂无选择' }}</p></div>
-          <div class="resume-choice"><StyledSelect label="选择已保存简历" :model-value="draftVersion" :options="resumeOptions" :placeholder="'选择已保存的简历'" @update:model-value="draftVersion = String($event); emit('chooseVersion', String($event))" /><button type="button" class="primary" :disabled="!ready || !enabled || loading || searching" @click="matchResume">{{ searchMode === 'match' ? '匹配中…' : '开始匹配' }}</button></div>
-          <div v-if="result || matching" class="match-controls"><span>{{ result ? '匹配度从高到低' : '' }}</span><button type="button" class="link" @click="stopMatching">取消匹配</button></div>
+        <section class="tool-panel atelier-match" aria-labelledby="resume-match-heading">
+          <div class="atelier-top"><span class="atelier-label"><i></i>简历 × 机会</span><span class="atelier-mark" aria-hidden="true">✳</span></div>
+          <div class="atelier-heading"><h2 id="resume-match-heading">让你的经历，<br>遇见合适的岗位<span>。</span></h2><p>选择简历，开启你的下一步。</p></div>
+          <div class="atelier-bottom">
+            <div class="atelier-picker"><span class="atelier-paper" aria-hidden="true"><i></i><i></i><i></i></span><div class="atelier-file"><small>使用简历</small><StyledSelect label="选择已保存简历" :model-value="draftVersion" :options="resumeOptions" placeholder="选择已保存的简历" :disabled="loading || searching" @update:model-value="draftVersion = String($event); emit('chooseVersion', String($event))" /></div></div>
+            <button type="button" class="atelier-start" :disabled="!ready || !enabled || loading || searching" @click="matchResume">{{ searchMode === 'match' ? '匹配中…' : result ? '重新匹配' : '开始匹配' }}<span aria-hidden="true">↗</span></button>
+          </div>
+          <div class="atelier-status"><span>{{ searchMode === 'match' ? (result && !result.id ? `已找到 ${result.jobs.length} 个岗位，继续匹配中…` : '正在寻找适合你的岗位…') : result ? '已按匹配度排序' : '尚未匹配' }}</span><button v-if="result || matching" type="button" class="atelier-cancel" @click="stopMatching">取消匹配</button><span v-else>可结合求职期望筛选</span></div>
         </section>
       </div>
       <form class="explorer-search" role="search" aria-label="岗位查找" @submit.prevent="searchJobs"><input v-model="keyword" type="search" role="searchbox" aria-label="搜索岗位" maxlength="120" placeholder="输入岗位、公司或 JD 关键词"><button class="primary" :disabled="!enabled || loading">{{ searchMode === 'search' ? '查找中…' : '查找岗位' }}</button></form>
@@ -661,4 +676,10 @@ function matchEntryTarget(entry: Entry) {
 .expectation-empty { margin-top:20px; }
 @media(max-width:1100px) { .editor-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:650px) { .editor-grid { grid-template-columns:1fr; } }
+
+.atelier-match{position:relative;isolation:isolate;overflow:hidden;background:#183c30!important;border:1px solid #244d3e!important;border-radius:26px!important;padding:25px 28px 21px!important;min-height:326px;color:#fff;box-shadow:0 12px 30px #14332512;display:block}
+.atelier-match:before{content:'';position:absolute;width:260px;height:260px;right:-90px;top:-115px;border:1px solid #ffffff0c;border-radius:50%;box-shadow:0 0 0 38px #ffffff03,0 0 0 78px #ffffff02;z-index:-1;pointer-events:none}
+.atelier-top{display:flex;align-items:center;justify-content:space-between;height:25px}.atelier-label{font-size:10px;color:#bbcebf;letter-spacing:2px;display:flex;align-items:center;gap:8px}.atelier-label i{width:5px;height:5px;background:#b8f3b9;border-radius:50%}.atelier-mark{font-size:29px;color:#bfd8bf;font-weight:400;line-height:1}.atelier-heading{padding:17px 0 24px}.atelier-heading h2{font-size:27px;line-height:1.5;letter-spacing:1px;font-weight:600;color:#f5f9ef;margin:0}.atelier-heading h2>span{color:#b8f3b9}.atelier-heading p{font-size:11px;color:#9eb7a6;letter-spacing:.5px;margin:9px 0 0}
+.atelier-bottom{display:flex;gap:10px;align-items:stretch}.atelier-picker{position:relative;background:#ffffff09;border:1px solid #ffffff21;border-radius:12px;padding:12px 14px;display:flex;align-items:center;gap:12px;flex:1;min-width:0;transition:background .2s,border-color .2s}.atelier-picker:hover,.atelier-picker:focus-within{background:#ffffff10;border-color:#abc5ab88}.atelier-paper{width:24px;height:31px;background:#cfdfc9;border-radius:3px;display:flex;flex-direction:column;gap:4px;padding:8px 5px;flex-shrink:0;transform:rotate(-5deg)}.atelier-paper i{height:1px;width:14px;background:#587b60}.atelier-paper i:last-child{width:9px}.atelier-file{min-width:0;flex:1}.atelier-file>small{font-size:9px;color:#a5b9a9;display:block;margin-bottom:3px;letter-spacing:.5px}.atelier-file :deep(.styled-select){width:100%;min-width:0}.atelier-file :deep(.styled-select > button){border:0!important;background:transparent!important;color:#eef5e9!important;font-size:12px!important;min-height:20px!important;padding:0!important;border-radius:0!important;box-shadow:none!important}.atelier-start{background:#dbefcc;color:#173e2c;border:0;border-radius:12px;padding:12px 16px;font-size:12px;font-weight:650;display:flex;gap:19px;align-items:center;box-shadow:0 2px 0 #ffffff18 inset;min-width:115px;justify-content:space-between;white-space:nowrap}.atelier-start:hover{background:#edffdf}.atelier-start>span{font-size:18px;font-weight:400}.atelier-status{display:flex;justify-content:space-between;gap:10px;margin-top:13px;min-height:17px;align-items:center;font-size:10px;color:#99b4a2}.atelier-cancel{border:0;background:none;color:#d9e9cd;font-size:10px;padding:0}.atelier-start:focus-visible,.atelier-cancel:focus-visible{outline:2px solid #d8efcb;outline-offset:4px}
+@media(max-width:650px){.atelier-match{padding:23px 22px!important;min-height:320px}.atelier-heading h2{font-size:25px}.atelier-picker{padding:11px 10px;gap:9px}.atelier-start{min-width:95px;padding:10px 12px;gap:10px}.atelier-paper{display:none}.atelier-file :deep(.styled-select > button){font-size:11px!important}.atelier-status{gap:8px;font-size:9px}}
 </style>

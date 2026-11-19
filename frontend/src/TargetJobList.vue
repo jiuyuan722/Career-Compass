@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { jobCategoryName } from "./api";
+import { jobSourceUrl, openJobSource } from "./jobSource";
 import type { Job } from "./api";
 
 defineProps<{ jobs: Job[]; disabled: boolean }>();
@@ -22,7 +23,7 @@ defineEmits<{ details: [job: Job]; match: [job: Job]; browse: [] }>();
       </button>
     </div>
     <div v-else class="target-job-grid">
-      <article v-for="job in jobs" :key="job.id" class="card target-job-card">
+      <article v-for="job in jobs" :key="job.id" class="card target-job-card" :tabindex="jobSourceUrl(job) ? 0 : undefined" @click="openJobSource(job)" @keydown.enter.self.prevent="openJobSource(job)" @keydown.space.self.prevent="openJobSource(job)">
         <div class="target-job-content">
           <h3>{{ job.title }}</h3>
           <p class="company-name">{{ job.company || "单位未提供" }}</p>
@@ -38,7 +39,7 @@ defineEmits<{ details: [job: Job]; match: [job: Job]; browse: [] }>();
             {{ job.description_warning }}
           </p>
         </div>
-        <div class="target-job-actions">
+        <div class="target-job-actions" @click.stop>
           <div class="target-match">
             <span>简历匹配度：<strong>暂未计算</strong></span
             ><button
@@ -57,8 +58,8 @@ defineEmits<{ details: [job: Job]; match: [job: Job]; browse: [] }>();
             <button
               type="button"
               class="detail-button"
-              :disabled="disabled"
-              @click="$emit('details', job)"
+              :disabled="disabled || !jobSourceUrl(job)"
+              @click="openJobSource(job)"
             >
               查看详细信息
             </button>

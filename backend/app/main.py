@@ -8,6 +8,8 @@ import os
 import re
 import secrets
 from collections import Counter
+from queue import Queue
+from threading import Thread, Event
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -23,7 +25,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 from .database import Base, DATA_DIR, JobExpectation, JobSyncRun, LoginSession, Resource, SharedJob, User, VoiceSession, VoiceSubmission, database, now
 from . import adaptive_interview, analysis, career_profile, documents, job_filters, job_roles, local_env, materials, llm, resume_diagnosis, smart_resume
-from . import speech, voice_interview, interview_v2, interview_questions, admin_workspace, question_imports, job_matching
+from . import speech, voice_interview, interview_v2, interview_questions, admin_workspace, question_imports, job_matching, job_summaries
 from .database import MatchingArtifact
 from .admin_audit import audit
 from .sources import zzu
@@ -133,7 +135,7 @@ class ResumeConfirmation(BaseModel):
             raise ValueError('编辑标记无效')
         return self
 class MaterialText(ResumeText):
-    category: Literal['certificate', 'agreement', 'other'] = 'other'
+    category: Literal['education', 'certificate', 'internship', 'agreement', 'other'] = 'other'
     revision: int = Field(ge=1)
 class JobInput(BaseModel):
     title: str = Field(min_length=1, max_length=120)
@@ -160,6 +162,8 @@ class InterviewStart(MatchInput):
             raise ValueError('语音面试需同意音频处理并使用真实 AI 模型')
         return self
 class AdminJobInput(BaseModel):
+    matching_profile: job_matching.Profile | None = None
+    matching_profile_hash: str | None = None
     title: str = Field(min_length=1, max_length=120)
     company: str = Field(default='', max_length=120)
     location: str = Field(default='', max_length=120)
@@ -279,12 +283,14 @@ def create_app(database_url=None, storage_path=None):
         worker = asyncio.create_task(coordinator.run())
         importer = question_imports.Worker(sessions)
         import_worker = asyncio.create_task(importer.run())
+        summary_worker = asyncio.create_task(job_summaries.worker(sessions))
         try:
             yield
         finally:
             worker.cancel()
             import_worker.cancel()
-            await asyncio.gather(worker, import_worker, return_exceptions=True)
+            summary_worker.cancel()
+            await asyncio.gather(worker, import_worker, summary_worker, return_exceptions=True)
             engine.dispose()
     app = FastAPI(title='职途领航 API', version='0.2.0', lifespan=lifespan)
     app.state.sessions = sessions
@@ -369,6 +375,7 @@ def create_app(database_url=None, storage_path=None):
                 'must_change_password': user.must_change_password, 'avatar': user.avatar, 'personal_info': user.personal_info or {}}
     def catalogue_visible(job):
         return (job.get('status') == 'published' and job.get('active') and
+                (not os.getenv('JOB_CATALOGUE_NAME') or job.get('database_name') == os.getenv('JOB_CATALOGUE_NAME')) and
                 (urlsplit(job.get('source_url', '')).hostname != 'job.zzu.edu.cn' or
                  os.getenv('ZZU_PUBLICATION_ENABLED', 'true').lower() == 'true'))
     def expectation_row(session, user, expectation_id):
@@ -411,7 +418,7 @@ def create_app(database_url=None, storage_path=None):
                     existing = session.scalar(select(SharedJob).where(SharedJob.source_key == incoming['source_key']))
                     if existing is None:
                         job_id = identifier()
-                        session.add(SharedJob(id=job_id, source_key=incoming['source_key'], created_at=stamp, updated_at=stamp, payload={**incoming, 'id': job_id, 'revision': 1}))
+                        session.add(SharedJob(id=job_id, source_key=incoming['source_key'], created_at=stamp, updated_at=stamp, payload=job_matching.prepare_job({**incoming, 'id': job_id, 'revision': 1})))
                         added += 1
                     else:
                         old = existing.payload
@@ -421,7 +428,7 @@ def create_app(database_url=None, storage_path=None):
                             merged.update({key: value for key, value in preserve.items() if value is not None})
                         if old.get('status') == 'published':
                             merged['status'] = 'published'
-                        existing.payload = merged
+                        existing.payload = job_matching.prepare_job(merged, old)
                         existing.updated_at = stamp
                         updated += 1
                 run = session.get(JobSyncRun, run_id)
@@ -725,6 +732,14 @@ def create_app(database_url=None, storage_path=None):
         version = resource(session, user, payload.resume_version_id, 'version').payload
         if not version.get('text', '').strip():
             raise HTTPException(409, version.get('parse_error') or '简历没有可读内容，请先补充。')
+        for row in collection(session, user, 'resume_diagnosis', version['resume_id']):
+            previous = row.payload
+            snapshot = previous.get('resume_snapshot', {})
+            if (previous.get('resume_version_id') == version['id']
+                    and previous.get('mode') == payload.mode
+                    and snapshot.get('text') == version.get('text')
+                    and snapshot.get('content') == version.get('content')):
+                return previous
         config = llm.resolve() if payload.mode == 'model' else None
         result = resume_diagnosis.diagnose(version, payload.mode, config)
         return put(session, user, 'resume_diagnosis', {'resume_version_id': version['id'],
@@ -741,12 +756,12 @@ def create_app(database_url=None, storage_path=None):
     def delete_resume_diagnosis(diagnosis_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         session.delete(resource(session, user, diagnosis_id, 'resume_diagnosis'))
     def material_data(record):
-        return {**record.payload, 'revision': record.revision}
+        return {**record.payload, 'fields': materials.fields(record.payload['text']), 'checks': materials.checks(record.payload['text'], record.payload['category']), 'revision': record.revision}
     @app.get('/api/v1/materials')
     def list_materials(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         return [material_data(r) for r in collection(session, user, 'material')]
     @app.post('/api/v1/materials', status_code=201)
-    async def upload_material(file: UploadFile = File(), category: Literal['certificate', 'agreement', 'other'] = Form('other'), user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+    async def upload_material(file: UploadFile = File(), category: Literal['education', 'certificate', 'internship', 'agreement', 'other'] = Form('other'), user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         raw = await file.read(documents.MAX_UPLOAD + 1)
         suffix = documents.check_upload(file.filename or '', file.content_type or '', raw)
         if suffix not in {'.pdf', '.png', '.jpg', '.jpeg'}:
@@ -798,7 +813,7 @@ def create_app(database_url=None, storage_path=None):
         for req in reqs:
             if not req['label'].strip() or not req['source'].strip() or req['source'] not in payload.description:
                 raise HTTPException(422, '每项要求必须引用 JD 中的连续原文')
-        return {**data, 'requirements': reqs, 'revision': revision, 'status': 'confirmed' if payload.confirmed else 'needs_confirmation'}
+        return job_matching.prepare_job({**data, 'requirements': reqs, 'revision': revision, 'status': 'confirmed' if payload.confirmed else 'needs_confirmation'})
     @app.get('/api/v1/jobs')
     def list_jobs(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         return [j.payload for j in collection(session, user, 'job')]
@@ -813,7 +828,9 @@ def create_app(database_url=None, storage_path=None):
         if record.payload.get('description_warning') and payload.description == record.payload['description'] and payload.confirmed:
             raise HTTPException(409, '来源 JD 尚未核实，请补全或修正岗位描述后再确认')
         warning = record.payload.get('description_warning', '') if payload.description == record.payload['description'] else ''
-        record.payload = {**record.payload, **job_payload(payload, record.payload['revision'] + 1), 'description_warning': warning}
+        previous = record.payload
+        data = {**previous, **job_payload(payload, previous['revision'] + 1), 'description_warning': warning}
+        record.payload = job_matching.prepare_job(data, previous)
         return record.payload
     @app.delete('/api/v1/jobs/{job_id}', status_code=204)
     def delete_job(job_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
@@ -846,7 +863,13 @@ def create_app(database_url=None, storage_path=None):
         stamp = now()
         description = payload.description.strip()
         data = payload.model_dump(exclude={'revision'})
+        if os.getenv('JOB_CATALOGUE_NAME'):
+            data['database_name'] = os.getenv('JOB_CATALOGUE_NAME')
         data.update({'id': job_id, 'source': 'admin', 'source_key': f'admin:{job_id}', 'source_job_id': '', 'published_at': '', 'collected_at': stamp, 'last_checked_at': stamp, 'active': payload.status != 'inactive', 'requirements': documents.requirements(description), 'description_quality': 'plain', 'admin_edited': True, 'revision': 1})
+        try:
+            data = job_matching.prepare_job(data, supplied=payload.matching_profile)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
         row = SharedJob(id=job_id, source_key=data['source_key'], created_at=stamp, updated_at=stamp, payload=data)
         session.add(row)
         audit(session, user, 'job.create', job_id, after=data)
@@ -871,6 +894,15 @@ def create_app(database_url=None, storage_path=None):
         description_changed = payload.description.strip() != current.get('description', '')
         data.update({key: current.get(key) for key in ('id', 'source', 'source_key', 'source_job_id', 'published_at', 'collected_at', 'last_checked_at')})
         data.update({'active': payload.status != 'inactive', 'requirements': documents.requirements(payload.description), 'description_quality': 'plain' if description_changed else current.get('description_quality', 'plain'), 'admin_edited': current.get('admin_edited', False) or description_changed, 'revision': current.get('revision', 1) + 1})
+        try:
+            # The admin form echoes the last saved profile. When JD changes,
+            # rebuild that old profile rather than treating it as a new override.
+            supplied = payload.matching_profile
+            if payload.matching_profile_hash and payload.matching_profile_hash != job_matching.digest(job_matching.job_text(data)):
+                supplied = None
+            data = job_matching.prepare_job(data, current, supplied)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
         if payload.status == 'published':
             data.update({'review_method': 'manual', 'reviewed_at': now(), 'reviewed_by': user.id})
         # Compare-and-swap also protects SQLite, where SELECT FOR UPDATE is ignored.
@@ -975,13 +1007,14 @@ def create_app(database_url=None, storage_path=None):
     @app.get('/api/v1/public/jobs')
     def public_jobs(keyword: str = Query(default='', max_length=200), page: int = Query(default=1, ge=1), session=Depends(db, scope='function')):
         # Public catalogue never resolves personal expectations or resume data.
-        fields = ('title', 'company', 'location', 'salary', 'category', 'description', 'education', 'major', 'industry', 'job_function', 'experience', 'source', 'source_url', 'published_at', 'last_checked_at', 'description_quality')
+        fields = ('title', 'company', 'location', 'salary', 'category', 'description', 'education', 'major', 'industry', 'job_function', 'experience', 'source', 'source_url', 'published_at', 'last_checked_at', 'description_quality', 'card_summary')
         visible = []
         if os.getenv('SHARED_JOBS_ENABLED', 'true').lower() == 'true':
             for row in session.scalars(select(SharedJob).order_by(SharedJob.updated_at.desc(), SharedJob.id)):
                 job = row.payload
                 if catalogue_visible(job) and (not keyword.strip() or keyword.strip().casefold() in ' '.join(str(job.get(key) or '') for key in ('title', 'company', 'description')).casefold()):
                     visible.append({'id': row.id, **{key: job.get(key) for key in fields}})
+        visible.sort(key=job_filters.card_content_priority, reverse=True)
         return {'items': visible[(page - 1) * 12:page * 12], 'total': len(visible), 'page': page}
 
     @app.get('/api/v1/shared-jobs')
@@ -990,7 +1023,8 @@ def create_app(database_url=None, storage_path=None):
         if os.getenv('SHARED_JOBS_ENABLED', 'true').lower() != 'true':
             return []
         rows = session.scalars(select(SharedJob).order_by(SharedJob.updated_at.desc()))
-        return [{**row.payload, 'id': row.id} for row in rows if catalogue_visible(row.payload) and any(job_filters.meets_constraints(row.payload, group) for group in groups)]
+        jobs = [{**row.payload, 'id': row.id} for row in rows if catalogue_visible(row.payload) and any(job_filters.meets_constraints(row.payload, group) for group in groups)]
+        return sorted(jobs, key=job_filters.card_content_priority, reverse=True)
     @app.get('/api/v1/shared-jobs/options')
     def shared_job_options(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         counts = {key: Counter() for key in ('locations', 'positions', 'industries', 'job_functions', 'majors')}
@@ -1029,6 +1063,7 @@ def create_app(database_url=None, storage_path=None):
         bad = source.get('description_quality') in {'missing', 'obfuscated', 'needs_review'} or not description.strip()
         stamp, target_id = now(), identifier()
         data = {'id': target_id, 'created_at': stamp, 'title': source['title'], 'company': source.get('company', ''), 'location': source.get('location', ''), 'description': description, 'requirements': [] if bad else documents.requirements(description), 'revision': 1, 'status': 'needs_confirmation', 'source_shared_job_id': str(job_id), 'source_url': source['source_url'], 'source_key': source_key, 'source_snapshot': source, 'description_warning': '来源 JD 尚未完整解析，请补全或修正描述后再确认。' if bad else ''}
+        data = job_matching.prepare_job({**source, **data})
         record = Resource(id=target_id, owner_id=user.id, kind='job', source_key=source_key, payload=data)
         try:
             with session.begin_nested():
@@ -1085,31 +1120,92 @@ def create_app(database_url=None, storage_path=None):
         if latest.id != record.id:
             raise HTTPException(409, '请选择当前已保存的简历')
         return record.payload
-    @app.post('/api/v1/job-matching/recommendations', status_code=201)
-    def matching_recommendations(payload: RecommendationInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+    def execute_recommendations(payload, user, session, progress=None):
         if os.getenv('SHARED_JOBS_ENABLED', 'true').lower() != 'true':
             raise HTTPException(503, '共享岗位推荐暂未开放')
         version = matching_resume(session, user, payload.resume_version_id)
         groups, expectation_groups = filter_groups(session, user, payload)
+        criteria = {**payload.model_dump(mode='json'), 'expectation_groups': expectation_groups}
+        snapshot_key = job_matching.snapshot_key(session, version, user.id,
+            {**criteria, 'resolved_groups': [group.model_dump(mode='json') for group in groups]})
+        previous = job_matching.cached(session, snapshot_key)
+        if previous:
+            record = session.get(Resource, previous['result_id'])
+            if record is not None and record.owner_id == user.id and record.kind == 'job_matching':
+                ids = [item['job']['id'] for item in record.payload['jobs']]
+                current = {row.id: row.payload for row in session.scalars(select(SharedJob).where(SharedJob.id.in_(ids)))} if ids else {}
+                return {**record.payload, 'jobs': [{**item, 'job': {**current[item['job']['id']], 'id': item['job']['id']}} for item in record.payload['jobs']]}
         jobs = [{**row.payload, 'id': row.id} for row in session.scalars(select(SharedJob)) if catalogue_visible(row.payload) and row.payload.get('description_quality') not in {'missing', 'obfuscated', 'needs_review'} and any(job_filters.meets_constraints(row.payload, group) for group in groups)]
-        ranked = []
-        if jobs:
-            candidates = job_matching.candidates(session, jobs, version, user.id)
-            # Persist shared vectors independently of private scoring, avoiding
-            # rebuilding an otherwise successful index after model failure.
-            session.commit()
-            initial = min(len(candidates), max(50, min(200, int(os.getenv('MATCH_CANDIDATE_COUNT', '80')))))
-            # Expand recall only when conflicts / unreadable requirements reduce
-            # successful eligible results below fifty.
-            cursor = 0
-            while cursor < len(candidates) and len(ranked) < 50:
-                end = initial if cursor == 0 else min(cursor + 50, len(candidates))
-                batch = job_matching.rerank(candidates[cursor:end], version['text'])
-                ranked.extend(job_matching.match_many(session, batch, version, user.id))
-                cursor = end
-        ranked.sort(key=lambda item: (-item['priority_score'], -item['coverage'], item['job']['id']))
+        cache_key = job_matching.recommendation_key(jobs, version, user.id, {**payload.model_dump(mode='json'), 'expectation_groups': expectation_groups})
+        saved = job_matching.cached(session, cache_key)
+        ranked = saved['jobs'] if saved is not None else []
+        if saved is not None:
+            current_jobs = {job['id']: job for job in jobs}
+            ranked = [{**item, 'job': current_jobs[item['job']['id']]} for item in ranked]
+        if saved is None:
+            if jobs:
+                candidates = job_matching.candidates(session, jobs, version, user.id)
+                # Persist shared vectors independently of private scoring, avoiding
+                # rebuilding an otherwise successful index after model failure.
+                session.commit()
+                initial = min(len(candidates), max(50, min(200, int(os.getenv('MATCH_CANDIDATE_COUNT', '80')))))
+                # Expand recall only when conflicts / unreadable requirements reduce
+                # successful eligible results below fifty.
+                cursor = 0
+                while cursor < len(candidates) and len(ranked) < 50:
+                    end = initial if cursor == 0 else min(cursor + 50, len(candidates))
+                    batch = job_matching.rerank(candidates[cursor:end], version['text'])
+                    def publish(items):
+                        combined = sorted(ranked + items, key=lambda item: (-item['priority_score'], -item['coverage'], item['job']['id']))[:50]
+                        progress({'id': '', 'jobs': combined, 'criteria': {**payload.model_dump(mode='json')}, 'engine': job_matching.VERSION, 'note': '', 'resume_name': version.get('name', ''), 'resume_version_id': version['id']})
+                    ranked.extend(job_matching.match_many(session, batch, version, user.id, **({'progress': publish} if progress else {})))
+                    cursor = end
+            ranked.sort(key=lambda item: (-item['priority_score'], -item['coverage'], item['job']['id']))
+            job_matching.store(session, cache_key, 'recommendation', {'jobs': ranked}, user.id)
         snapshot = {'resume_version_id': version['id'], 'resume_name': version.get('name', ''), 'resume_snapshot': version, 'criteria': {**payload.model_dump(mode='json'), 'expectation_groups': expectation_groups}, 'jobs': ranked[:50], 'excluded_count': len(jobs) - len(ranked), 'engine': job_matching.VERSION, 'note': ''}
-        return put(session, user, 'job_matching', snapshot).payload
+        result = put(session, user, 'job_matching', snapshot).payload
+        job_matching.store(session, snapshot_key, 'recommendation_snapshot', {'result_id': result['id']}, user.id)
+        return result
+    @app.post('/api/v1/job-matching/recommendations', status_code=201)
+    def matching_recommendations(payload: RecommendationInput, request: Request, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        if 'application/x-ndjson' not in request.headers.get('accept', ''):
+            return execute_recommendations(payload, user, session)
+        # Validate ownership before opening a successful HTTP stream. The worker
+        # owns its transaction; request-scoped sessions close before streaming.
+        matching_resume(session, user, payload.resume_version_id)
+        filter_groups(session, user, payload)
+        owner = user.id
+        events = Queue()
+        stopped = Event()
+        def publish(value):
+            if stopped.is_set():
+                raise RuntimeError('matching cancelled')
+            events.put({'type': 'progress', 'result': value})
+        def work():
+            try:
+                with sessions() as worker:
+                    result = execute_recommendations(payload, worker.get(User, owner), worker, publish)
+                    if stopped.is_set():
+                        raise RuntimeError('matching cancelled')
+                    worker.commit()
+                events.put({'type': 'complete', 'result': result})
+            except HTTPException as exc:
+                events.put({'detail': exc.detail})
+            except Exception:
+                events.put({'detail': '匹配未完成，请重试'})
+            finally:
+                events.put(None)
+        def stream():
+            Thread(target=work, daemon=True).start()
+            try:
+                while True:
+                    event = events.get()
+                    if event is None:
+                        break
+                    yield json.dumps(event, ensure_ascii=False) + '\n'
+            finally:
+                stopped.set()
+        return StreamingResponse(stream(), media_type='application/x-ndjson', headers={'X-Accel-Buffering': 'no', 'Cache-Control': 'no-store'})
     @app.get('/api/v1/job-matching/{result_id}/jobs/{job_id}')
     def matching_detail(result_id: UUID, job_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         result = resource(session, user, result_id, 'job_matching').payload

@@ -139,6 +139,7 @@ class MatchingArtifact(Base):
     payload: Mapped[dict] = mapped_column(JSON)
 
 def database(url=None):
+    from . import job_summaries  # Register ingestion invalidation for CLI imports too.
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     url = url or os.getenv('DATABASE_URL', f"sqlite:///{(DATA_DIR / 'career.db').as_posix()}")
     engine = create_engine(url, connect_args={'check_same_thread': False} if url.startswith('sqlite') else {})

@@ -13,6 +13,7 @@ import httpx
 from sqlalchemy import select
 
 from .database import DATA_DIR, SharedJob, database, now
+from .job_matching import prepare_job
 from .sources import zzu
 from .sources.font_text import map_from_index, reference_index
 
@@ -59,7 +60,7 @@ def run_import(sessions, client, *, reference_font=None, delay=0.25, progress=No
                                 payload = {**incoming, 'id': job_id, 'revision': 1, 'status': 'published',
                                            'review_method': 'initial_batch_default', 'reviewed_at': stamp,
                                            'collected_at': stamp, 'import_batch': 'zzu-initial-static'}
-                                session.add(SharedJob(id=job_id, source_key=incoming['source_key'], created_at=stamp, updated_at=stamp, payload=payload))
+                                session.add(SharedJob(id=job_id, source_key=incoming['source_key'], created_at=stamp, updated_at=stamp, payload=prepare_job(payload)))
                             elif not row.payload.get('review_method') and not row.payload.get('admin_edited'):
                                 row.payload = {**row.payload, 'status': 'published', 'review_method': 'initial_batch_default', 'reviewed_at': now()}
                     report['pages'][category] += 1
@@ -124,6 +125,7 @@ def run_import(sessions, client, *, reference_font=None, delay=0.25, progress=No
                                 changes.pop(field, None)
                         row.payload = {**current, **changes, 'detail_imported': True, 'last_checked_at': stamp,
                                        'revision': current.get('revision', 1) + 1}
+                        row.payload = prepare_job(row.payload, current)
                         row.updated_at = stamp
                         report['details_complete'] += 1
                         report['unreadable'] += row.payload.get('description_quality') != 'plain'

@@ -154,7 +154,10 @@ def parse_detail_metadata(page):
 
 
 def detail_unavailable(page):
-    if '数据正在审核中或审核未通过' in _text(page):
+    text = _text(page)
+    if any(notice in text for notice in ('信息已过期，无法查看', '信息已过期,无法查看', '数据不存在或已过期')):
+        return 'source_expired'
+    if '数据正在审核中或审核未通过' in text:
         return 'source_under_review_or_rejected'
     return ''
 

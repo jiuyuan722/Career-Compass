@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { watch, computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, json } from './api'
 import type { Interview } from './api'
 import { mergeTranscript } from './transcript'
 import ProcessingIndicator from './ProcessingIndicator.vue'
 
 const props = defineProps<{ session: Interview; microphoneDeviceId?: string; speakerDeviceId?: string; textOnly?: boolean; autoConnect?: boolean }>()
-const emit = defineEmits<{ updated: [session: Interview]; elapsed: [seconds: number]; clockRunning: [running: boolean]; exitRequest: []; announcement: [text: string] }>()
+const emit = defineEmits<{ updated: [session: Interview]; elapsed: [seconds: number]; clockRunning: [running: boolean]; exitRequest: []; announcement: [text: string]; phase: [state: string] }>()
 let userPaused = false
+let pendingQuestionPlayback = false
 const state = ref('disconnected')
+watch(state, value => emit('phase', value), { immediate: true })
 const transcript = ref('')
 let serverTranscript = ''
 let draftEdited = false
@@ -133,13 +135,16 @@ function requestQuestion() {
   emit('clockRunning', true)
   if (props.textOnly) {
     state.value = 'synthesizing'
+    pendingQuestionPlayback = false
     send('text_question', { question_index: props.session.question_index })
     return
   }
+  pendingQuestionPlayback = false
   state.value = 'synthesizing'
   send('play', { question_index: props.session.question_index })
 }
 function updateSession(session: Interview) {
+  if (session.pending_question) pendingQuestionPlayback = true
   emit('updated', session)
   if (aiFailure && !session.voice_error) { error.value = ''; aiFailure = false }
   if (session.voice_error) {
@@ -253,6 +258,7 @@ async function connect() {
         } else if (event.type === 'paused') {
           state.value = 'paused'
           if (intent === 'resume') { intent = ''; resume() }
+          else if (pendingQuestionPlayback && !userPaused) { await nextTick(); requestQuestion() }
         } else if (event.type === 'heartbeat') {
           emit('elapsed', event.elapsed_seconds)
           if (typeof event.clock_running === 'boolean') emit('clockRunning', event.clock_running && !userPaused && props.session.status === 'active')
@@ -269,7 +275,7 @@ async function connect() {
             state.value = 'synthesizing'
             send(props.textOnly ? 'text_closing' : 'play_closing')
           } else if (event.interview.status === 'active' && !event.interview.voice_error && !event.interview.pending_question && !event.interview.pending_closing &&
-            (event.interview.question_index > previousIndex || state.value === 'generating')) requestQuestion()
+            (pendingQuestionPlayback || event.interview.question_index > previousIndex || state.value === 'generating')) requestQuestion()
         } else if (event.type === 'closing_skipped') {
           closingPlayback = false
           updateSession(event.interview)

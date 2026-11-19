@@ -54,8 +54,9 @@
 .job-explorer .card-footer small { font-size: 11px; }
 .job-explorer .detail-button,.job-explorer .target-button { flex:1; min-width:0; min-height:38px; border:1px solid var(--line); border-radius:9px; padding:7px 9px; font-size:11px; font-weight:700; white-space:normal; }
 .job-explorer .detail-button { color:var(--ink); background:#fff; }
-.job-explorer .target-button { color:var(--accent-ink); background:#f0ffe7; border-color:#bce9cb; }
-.job-explorer .target-button.added { color:#fff; background:#006b47; border-color:#006b47; }
+.job-explorer .target-button { color:var(--ink); background:#fff; border-color:var(--line); }
+.job-explorer .target-button.added { color:#7c867f; background:#f3f5f3; border-color:var(--line); }
+.job-explorer .match-detail-button { color:#fff; background:#006b47; border-color:#006b47; }
 .job-explorer .target-actions { display: flex; align-items: stretch; gap:8px; padding-top:0; border:0; margin-top:2px; }
 .job-explorer .target-actions .link { flex:0 0 auto; align-self:center; font-size:11px; }
 .job-explorer .job-view-tabs { display:flex; align-items:center; gap:4px; padding:3px; border:1px solid var(--line); border-radius:10px; background:#f6f8f6; }
@@ -66,3 +67,19 @@
 @media(max-width:650px) { .job-explorer .explorer-hero { padding: 26px 22px; border-radius: 22px; } .job-explorer .tool-panel { padding: 20px; } .job-explorer .job-catalog-grid { grid-template-columns: 1fr; } .job-explorer .section-heading h2 { font-size: 19px; } .job-explorer .expectation-title { align-items: start; } .job-explorer .expectation-actions { flex-wrap: wrap; justify-content: flex-end; max-width: 116px; gap: 6px; } .job-explorer .resume-choice { gap: 8px; } .job-explorer .resume-choice > button { padding: 12px 14px; } .job-explorer .explorer-search { gap: 8px; padding-left: 15px; } .job-explorer .explorer-search button { padding: 12px 16px; } .job-explorer .job-heading { gap: 8px; } .job-explorer .job-heading h3,.job-explorer .job-heading .salary { font-size: 16px; } }
 
 .job-explorer .expectation-actions .expectation-apply { width:80px; min-width:80px; height:34px; padding:6px 11px; white-space:nowrap; }
+
+/* Task-led cards and evidence-based matching overview. */
+.job-explorer .job-work-summary{padding-top:17px;min-height:0;margin-top:4px;border-top:1px solid #edf0e8}
+.job-explorer .job-task-story{padding:18px 16px;background:#f3f7ef;border-radius:12px}
+.job-explorer .job-task-story h4{font-size:15px;font-weight:600;line-height:1.8;color:#355736;margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.job-explorer .job-task-story p{font-size:11px;line-height:1.9;color:#72866a;margin:9px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.job-explorer .job-task-skills{display:flex;gap:7px;margin-top:13px;flex-wrap:wrap}.job-explorer .job-task-skills span{font-size:10px;color:#76906a;border:1px solid #e1e9da;border-radius:20px;padding:4px 10px}
+.job-explorer .match-priority{display:flex;flex-direction:column;align-items:flex-end;line-height:1.2;background:transparent;padding:0;color:#25764f}.job-explorer .match-priority b{font-size:28px;font-weight:650;letter-spacing:-1px}.job-explorer .match-priority small{font-size:9px;margin-top:5px;white-space:nowrap;color:#7b967e}
+.job-explorer .match-evidence{background:#f5f8f1;border:1px solid #e9eee2;border-radius:12px;padding:15px 14px;margin:4px 0 9px}.job-explorer .match-insight-title{display:block;font-size:11px;font-weight:650;color:#4f6b4e;margin-bottom:12px}.job-explorer .match-insight-line{display:flex;gap:9px;align-items:start}.job-explorer .match-insight-line+.match-insight-line{margin-top:14px}.job-explorer .match-insight-line>div{min-width:0}.job-explorer .match-signal{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;flex-shrink:0;line-height:1;margin-top:1px;background:#e3efde;color:#40814b;font-size:12px}.job-explorer .gap .match-signal{background:#eeeae0;color:#9b865d;font-size:20px}.job-explorer .match-insight-line small{font-size:9px;color:#879881}.job-explorer .match-insight-line p{font-size:11px;line-height:1.8;color:#4f694e;margin:3px 0 0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.job-explorer .match-insight-line p+p{margin-top:7px}.job-explorer .gap p{color:#828875}
+.job-explorer .target-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}.job-explorer .target-actions .match-detail-button{grid-column:1/-1;display:flex;justify-content:space-between;background:#226342;border-color:#226342;padding:10px 12px}.job-explorer .match-detail-button:after{content:'↗';font-weight:400}.job-explorer .target-actions .link{justify-self:center}
+
+/* Stored, source-grounded summary: duties and requirements share typography. */
+.job-summary-sections { padding: 14px 15px; background: #f5f8f5; border-radius: 10px; }
+.job-summary-sections section + section { border-top: 1px solid #e0e7e1; margin-top: 11px; padding-top: 11px; }
+.job-summary-sections h4 { margin: 0 0 5px; color: #4d6557; font-size: 11px; font-weight: 600; letter-spacing: .05em; }
+.job-summary-sections p { margin: 0; font-size: 12px; font-weight: 400; line-height: 1.85; color: #3c4942; overflow-wrap: anywhere; }

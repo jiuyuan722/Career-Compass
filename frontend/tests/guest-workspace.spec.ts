@@ -33,9 +33,9 @@ test('visitors can explore every tool and public jobs without personal API calls
   }
   await nav.getByRole('button', { name: '岗位推荐', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Java 工程师' })).toBeVisible()
+  await page.evaluate(() => { window.open = (() => null) as typeof window.open })
   await page.getByRole('button', { name: '查看详细信息' }).click()
-  await expect(page.getByRole('article', { name: '岗位详情' })).toContainText('参与 Java 服务开发。')
-  await page.getByRole('article', { name: '岗位详情' }).getByRole('button', { name: '返回', exact: true }).click()
+  await expect(page.getByRole('article', { name: '岗位详情' })).toHaveCount(0)
   await page.getByRole('searchbox', { name: '搜索岗位' }).fill('缺失')
   await page.getByRole('button', { name: '查找岗位', exact: true }).click()
   const waiting = page.getByRole('status').filter({ hasText: '正在查找岗位' })

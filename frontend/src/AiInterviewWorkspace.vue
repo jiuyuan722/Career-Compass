@@ -16,6 +16,8 @@ const props = defineProps<{
   jobs: Job[]
   versionId: string
   jobId: string
+  userAvatar?: string | null
+  userName?: string
   modelConfigured: boolean
 }>()
 const emit = defineEmits<{
@@ -39,12 +41,28 @@ const devices = ref<InterviewDevices>({ microphoneId: '', cameraId: '', speakerI
 const video = ref<HTMLVideoElement | null>(null)
 const cameraElement = ref<HTMLElement | null>(null)
 const cameraPosition = ref<{ left: number | null; top: number }>({ left: null, top: 90 })
-const cameraDefaultLeft = 'clamp(110px, calc(50% + 280px), calc(100vw - 110px))'
 const cameraStyle = computed(() => cameraPosition.value.left === null
-  ? { top: `${cameraPosition.value.top}px`, left: cameraDefaultLeft, right: 'auto', transform: 'translateX(-50%)' }
-  : { top: `${cameraPosition.value.top}px`, left: `${cameraPosition.value.left}px`, right: 'auto', transform: 'none' })
+  ? {} : { position: 'fixed' as const, top: `${cameraPosition.value.top}px`, left: `${cameraPosition.value.left}px`, right: 'auto', transform: 'none' })
 const interviewerAnnouncement = ref('')
 const voiceAutoConnect = ref(false)
+const voicePhase = ref('disconnected')
+const revealedQuestion = ref('')
+let questionAnimation: ReturnType<typeof setInterval> | undefined
+const spokenContent = computed(() => interviewerAnnouncement.value || (props.session?.pending_question ? '' : props.session?.questions[props.session.question_index] || ''))
+watch(spokenContent, text => {
+  if (questionAnimation) clearInterval(questionAnimation)
+  revealedQuestion.value = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? text : ''
+  if (!text || revealedQuestion.value === text) return
+  const chars = Array.from(text)
+  let count = 0
+  questionAnimation = setInterval(() => {
+    if (voicePhase.value === 'paused') return
+    count = Math.min(chars.length, count + 2)
+    revealedQuestion.value = chars.slice(0, count).join('')
+    if (count === chars.length && questionAnimation) clearInterval(questionAnimation)
+  }, 45)
+}, { immediate: true })
+
 const selectedVersion = computed(() => currentVersion(props.resumes, props.versionId))
 const selectedJob = computed(() => props.jobs.find(job => job.id === props.jobId))
 const resumeOptions = computed(() => [
@@ -234,11 +252,11 @@ async function busyAction(task: () => Promise<void>) {
 }
 watch(() => props.session?.id, () => { activeSeconds.value = props.session?.elapsed_seconds || 0; clockRunning.value = false; lastTick = performance.now() }, { immediate: true })
 timer = setInterval(tick, 1000)
-onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCameraDrag(); releaseCamera() })
+onBeforeUnmount(() => { disposed = true; if (questionAnimation) clearInterval(questionAnimation); if (timer) clearInterval(timer); stopCameraDrag(); releaseCamera() })
 </script>
 
 <template>
-  <div class="ai-workspace interview-studio-a">
+  <div class="ai-workspace interview-studio-a" :class="{ 'conversation-room': screen === 'interview' && session?.status === 'active', 'interviewer-speaking': voicePhase === 'speaking' }">
     <div v-if="screen !== 'preflight'" class="studio-heading">
       <div><span class="studio-kicker">INTERVIEW STUDIO</span><h1>{{ screen === 'history' ? '面试历史记录' : screen === 'review' ? '面试复盘' : 'AI 模拟面试' }}</h1></div>
       <button v-if="screen === 'setup'" class="secondary" type="button" @click="showHistory">历史记录</button>
@@ -251,14 +269,17 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
 
     <section v-if="screen === 'setup'" class="setup-layout">
       <aside class="interview-introduction">
-        <h2>把经历讲清楚，<br>让实力被看见。</h2><p>一场围绕你的经历展开的面试。</p>
-        <div class="story-bottom"><ul><li><span>01</span>自我介绍</li><li><span>02</span>简历与项目深挖</li><li><span>03</span>岗位专业能力</li><li><span>04</span>行为与通用能力</li><li><span>05</span>情境与案例分析</li></ul><InterviewAvatar /></div>
+        <span class="interview-invitation">一场围绕你的面试</span>
+        <h2>让每一次练习，<br>更接近理想的 offer。</h2>
+        <p>从你的简历出发，深入项目与专业能力。<br>把熟悉的经历，表达得更有说服力。</p>
+        <div class="setup-mascot"><InterviewAvatar /></div>
+        <ol class="setup-flow" aria-label="面试流程"><li><span>01</span><strong>选择简历与岗位</strong><p>围绕真实经历展开</p></li><li><span>02</span><strong>检查设备与网络</strong><p>确认语音能够使用</p></li><li><span>03</span><strong>开始面试与复盘</strong><p>从自我介绍开始</p></li></ol>
       </aside>
       <div class="card setup">
       <h2>准备好，开始对话。</h2>
       <div class="setup-fields">
-        <label>简历版本<StyledSelect label="简历版本" :model-value="versionId" :options="resumeOptions" @update:model-value="emit('chooseVersion', String($event))" /></label>
-        <label>目标岗位<StyledSelect label="目标岗位" :model-value="jobId" :options="jobOptions" @update:model-value="emit('chooseJob', String($event))" /></label>
+        <label><span class="setup-field-title"><b>01</b>面试简历</span><StyledSelect label="简历版本" :model-value="versionId" :options="resumeOptions" @update:model-value="emit('chooseVersion', String($event))" /></label>
+        <label><span class="setup-field-title"><b>02</b>目标岗位</span><StyledSelect label="目标岗位" :model-value="jobId" :options="jobOptions" @update:model-value="emit('chooseJob', String($event))" /></label>
 
       </div>
       <div v-if="!ready" class="setup-guidance">
@@ -310,15 +331,17 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
       <div class="interview-columns" :class="{ review: session.status === 'completed' || session.status === 'reviewing' }">
         <section class="card interviewer-stage">
           <span v-if="session.status === 'completed'" class="pill">{{ session.completion_reason === 'user' ? '用户主动结束' : '面试已完成' }}</span>
-          <div class="interviewer-avatar" aria-label="AI 虚拟面试官"><InterviewAvatar /><small>职途面试官</small></div>
-          <p v-if="interviewerAnnouncement && session.status === 'active'" class="opening-announcement">{{ interviewerAnnouncement }}</p>
+          <div class="interviewer-avatar" aria-label="AI 虚拟面试官"><InterviewAvatar /><small>职途面试官</small><span v-if="session.status === 'active'" class="host-phase">{{ voicePhase === 'speaking' ? '正在提问' : voicePhase === 'listening' ? '正在认真倾听' : voicePhase === 'paused' ? '面试已暂停' : '正在准备对话' }}</span></div>
+          <div class="interviewer-speech">
+          <p v-if="interviewerAnnouncement && session.status === 'active'" class="opening-announcement">{{ revealedQuestion }}</p>
           <p v-if="session.status === 'active' && session.question_index < session.questions.length" class="module-progress">问题 {{ String(session.question_index + 1).padStart(2, '0') }} · {{ currentModule }}</p>
-          <h2 v-if="session.status === 'active' && !interviewerAnnouncement && session.questions[session.question_index]" class="current-question">{{ session.questions[session.question_index] }}</h2>
+          <h2 v-if="session.status === 'active' && !interviewerAnnouncement && session.questions[session.question_index]" class="current-question">{{ revealedQuestion }}</h2>
           <template v-else-if="session.status !== 'active'">
             <h2>{{ session.job_snapshot.title }}</h2>
             <p class="muted">简历：{{ session.resume_snapshot.name }} · 已回答 {{ session.turns.length }} 题</p>
             <p class="eyebrow">面试复盘</p>
           </template>
+          </div>
           <p v-if="devices.textOnly && session.status === 'active'" class="note">扬声器检测未通过；面试官提示以文字显示。</p>
           <ProcessingIndicator v-if="session.status === 'reviewing' && !session.voice_error" label="正在生成复盘" />
           <button v-if="session.voice_error" class="secondary" type="button" :disabled="busy" @click="retryProcessing(session)">重试 AI 处理</button>
@@ -332,7 +355,11 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
           </div>
         </section>
         <section v-if="session.status === 'active'" class="card response-stage">
-          <VoiceInterviewPanel :key="session.id" :session="session" :auto-connect="voiceAutoConnect" :microphone-device-id="devices.microphoneId" :speaker-device-id="devices.speakerId" :text-only="devices.textOnly" @updated="emit('updated', $event)" @elapsed="onVoiceElapsed" @clock-running="onClockRunning" @exit-request="exitDialog = true" @announcement="interviewerAnnouncement = $event" />
+          <div class="candidate-dialogue"><div class="candidate-speech"><h2 class="candidate-heading">我的回答</h2>
+          <VoiceInterviewPanel :key="session.id" :session="session" :auto-connect="voiceAutoConnect" :microphone-device-id="devices.microphoneId" :speaker-device-id="devices.speakerId" :text-only="devices.textOnly" @updated="emit('updated', $event)" @elapsed="onVoiceElapsed" @clock-running="onClockRunning" @exit-request="exitDialog = true" @announcement="interviewerAnnouncement = $event" @phase="voicePhase = $event" />
+          </div><div class="candidate-picture">
+      <div v-if="devices.cameraStream" ref="cameraElement" class="camera-preview" :style="cameraStyle"><div class="camera-drag-bar" @pointerdown.prevent="startCameraDrag"><span>本地预览</span><button type="button" aria-label="拖动摄像头预览" title="拖动摄像头预览">移动</button></div><video ref="video" autoplay muted playsinline aria-label="本地摄像头预览" /><button class="camera-toggle" type="button" title="关闭摄像头" aria-label="关闭摄像头" @click="disableCamera">×</button></div><div v-if="!devices.cameraStream" class="camera-unavailable" aria-label="我的头像，摄像头已关闭"><span class="candidate-avatar"><img v-if="userAvatar" :src="userAvatar" alt="我的头像" /><span v-else>{{ (userName || '我').slice(0, 1) }}</span></span></div><strong>我</strong></div></div>
+      <div v-if="session.status === 'active'" id="interview-room-controls" class="room-controls" aria-label="面试操作"><div id="interview-device-controls" class="device-controls"><button class="secondary camera-control" type="button" @click="devices.cameraStream ? disableCamera() : enableCamera()">{{ devices.cameraStream ? '关闭摄像头' : '开启摄像头' }}</button></div></div>
         </section>
         <aside v-else class="card transcript-history">
           <h2>回答与复盘</h2>
@@ -349,8 +376,7 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
           </section>
         </aside>
       </div>
-      <div v-if="session.status === 'active'" id="interview-room-controls" class="room-controls" aria-label="面试操作"><div id="interview-device-controls" class="device-controls"><button class="secondary camera-control" type="button" @click="devices.cameraStream ? disableCamera() : enableCamera()">{{ devices.cameraStream ? '关闭摄像头' : '开启摄像头' }}</button></div></div>
-      <div v-if="session.status === 'active' && devices.cameraStream" ref="cameraElement" class="camera-preview" :style="cameraStyle"><div class="camera-drag-bar" @pointerdown.prevent="startCameraDrag"><span>本地预览</span><button type="button" aria-label="拖动摄像头预览" title="拖动摄像头预览">移动</button></div><video ref="video" autoplay muted playsinline aria-label="本地摄像头预览" /><button class="camera-toggle" type="button" title="关闭摄像头" aria-label="关闭摄像头" @click="disableCamera">×</button></div>
+
 
     </template>
 
@@ -446,4 +472,61 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearInterval(timer); stopCa
 .resume-check { min-width:0; }
 @media(max-width:1000px) { .interview-introduction { padding:28px; }.interview-introduction h2 { font-size:35px; }.story-bottom { gap:12px; }.story-bottom :deep(.interview-orb) { width:98px; height:98px; } }
 @media(max-width:700px) { .ai-workspace { gap:18px; }.ai-workspace > .studio-heading { flex-direction:row; align-items:center; }.studio-heading h1 { font-size:24px; }.studio-kicker { font-size:9px; }.setup-layout,.interview-columns { grid-template-columns:1fr; gap:18px; }.interview-introduction { min-height:310px; padding:26px; }.interview-introduction h2 { font-size:32px; }.story-bottom { padding-top:28px; }.interview-introduction ul { gap:8px; }.setup { padding:25px; }.setup h2 { font-size:23px; }.interviewer-stage,.response-stage,.transcript-history { min-height:350px; padding:24px; }.interviewer-avatar { padding-top:10px; }.current-question { font-size:20px; }.saved-session { flex-direction:column; align-items:stretch; padding:22px; }.saved-session > .history-actions { justify-content:flex-start; }.room-controls { padding:14px; }.room-controls :deep(.voice-controls) { flex-basis:100%; justify-content:flex-start; }.camera-preview { width:132px; }.session-clock { font-size:19px; } }
+</style>
+
+<style scoped>
+.interview-introduction{position:relative;min-height:520px;padding:43px;background:#ecffe0;border-radius:28px}
+.interview-invitation{align-self:flex-start;display:inline-flex;align-items:center;gap:7px;background:#ffffff99;border-radius:20px;padding:7px 11px;font-size:10px;color:#446953;margin-bottom:25px}
+.interview-invitation:before{content:"";width:5px;height:5px;background:#409b6e;border-radius:50%}
+.interview-introduction h2{font-size:39px;line-height:1.4;letter-spacing:-1.5px}
+.interview-introduction>p{line-height:1.9;max-width:350px}
+.setup-mascot{display:flex;justify-content:flex-end;margin:18px 0 24px}
+.setup-mascot :deep(.interview-owl){width:116px;height:116px}
+.setup-flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));list-style:none;margin:auto 0 0;padding:26px 0 0;border-top:1px solid #cce1c4}
+.setup-flow li{display:block;padding:0 12px 0 0;min-width:0}
+.setup-flow li+li{border-left:1px solid #cce1c4;padding-left:16px}
+.setup-flow li>span{display:flex;align-items:center;gap:9px;font-size:12px;font-weight:700;color:#376349;margin-bottom:12px}
+.setup-flow li>span:after{content:"";width:24px;height:1px;background:#8caf92}
+.setup-flow strong{font-size:12px;line-height:1.6;display:block}
+.setup-flow p{font-size:11px;line-height:1.7;color:#6f826e;margin:7px 0 0}
+.setup-field-title{display:flex;align-items:center;gap:10px;font-size:14px}
+.setup-field-title b{display:grid;place-items:center;width:27px;height:27px;background:#edf7e9;border-radius:8px;color:#528168;font-size:11px}
+.setup-fields{gap:29px;margin-top:29px}
+.setup :deep(.styled-select>button){min-height:52px;border-radius:12px;padding:14px 16px}
+.setup-foot .primary{justify-content:space-between;padding:16px 22px}
+@media(max-width:700px){.interview-introduction{min-height:0;padding:28px}.interview-introduction h2{font-size:30px}.setup-mascot{margin:20px 0}.setup-mascot :deep(.interview-owl){width:100px;height:100px}.setup-flow{padding-top:22px}.setup-flow li{padding-right:8px}.setup-flow li+li{padding-left:10px}.setup-flow strong{font-size:11px}.setup-flow p{font-size:10px}}
+</style>
+
+<style scoped>
+.conversation-room{gap:14px;padding-top:20px}.conversation-room .interview-columns{display:flex;flex-direction:column;gap:20px;min-height:0}.conversation-room .interviewer-stage{display:grid;grid-template-columns:115px minmax(0,1fr);gap:22px;align-items:center;background:#f0f7eb;border:1px solid #dfe9d8;border-radius:24px;padding:20px 27px;min-height:0}.conversation-room .interviewer-avatar{padding:0;margin:0;gap:6px}.conversation-room .interviewer-avatar :deep(.interview-owl){width:88px;height:88px}.host-phase{font-size:9px;color:#71916b}.interviewer-speech{min-width:0}.conversation-room .module-progress{font-size:10px;margin:0 0 10px}.conversation-room .current-question,.conversation-room .opening-announcement{position:relative;background:white;border:1px solid #e1e8db;border-radius:4px 19px 19px 19px;padding:17px 22px;font-size:20px;line-height:1.7;margin:0}.conversation-room .current-question:before,.conversation-room .opening-announcement:before{content:"";position:absolute;left:-7px;top:24px;width:13px;height:13px;background:white;border-left:1px solid #e1e8db;border-bottom:1px solid #e1e8db;transform:rotate(45deg)}.conversation-room .interviewer-stage>.note,.conversation-room .interviewer-stage>button{grid-column:2}.conversation-room .response-stage{display:flex;flex-direction:column;min-height:0;border-radius:24px;padding:20px 27px}.candidate-dialogue{display:grid;grid-template-columns:minmax(0,1fr) 115px;gap:22px;flex:1;min-height:0}.candidate-speech{min-width:0;min-height:0;display:flex;flex-direction:column}.candidate-heading{font-size:12px;color:#63755d;margin:0 0 10px!important}.candidate-picture{display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:30px}.candidate-picture>strong{font-size:12px;color:#60745d}.conversation-room .camera-preview{position:relative;top:auto;left:auto;right:auto;transform:none;width:104px;height:96px;border-radius:17px;border:1px solid #d9e2d2;box-shadow:none;z-index:5}.conversation-room .camera-preview video{width:100%;height:100%;object-fit:cover}.conversation-room .camera-drag-bar{position:absolute;z-index:2;top:0;left:0;right:0;padding:4px;font-size:8px;background:#ffffffba}.conversation-room .camera-drag-bar button{font-size:8px;padding:2px 5px}.conversation-room .camera-toggle{display:none}.camera-unavailable{width:104px;height:96px;display:grid;place-items:center;background:#e9efe4;border:1px solid #d9e2d2;border-radius:17px;color:#81917b;font-size:10px}.conversation-room .room-controls{border:0;border-top:1px solid #e8eee3;border-radius:0;padding:13px 0 0;margin-top:15px;background:transparent;flex-shrink:0}.conversation-room :deep(.voice-panel){position:relative;flex:1;min-height:0;background:#f6f8f3;border:1px solid #e1e7dc;border-radius:19px 4px 19px 19px;padding:14px 20px;gap:10px}.conversation-room :deep(.voice-panel):after{content:"";position:absolute;right:-7px;top:24px;width:13px;height:13px;background:#f6f8f3;border-top:1px solid #e1e7dc;border-right:1px solid #e1e7dc;transform:rotate(45deg)}.conversation-room :deep(.response-heading h2){font-size:12px}.conversation-room :deep(.voice-status){font-size:11px}.conversation-room :deep(.transcript-field){min-height:0}.conversation-room :deep(.transcript-field textarea){min-height:0;resize:none;overflow-y:auto;font-size:14px;line-height:1.9}.conversation-room :deep(.transcript-footer){padding-top:6px;font-size:10px}.interviewer-speaking .interviewer-avatar :deep(.interview-owl){animation:owl-speak 1.6s ease-in-out infinite}@keyframes owl-speak{50%{transform:translateY(-3px) rotate(2deg)}}
+@media(min-width:801px){:global(.main:has(.conversation-room)){padding-bottom:0}.conversation-room{height:calc(100dvh - 78px);display:flex;flex-direction:column;padding-bottom:16px}.conversation-room>.studio-heading,.conversation-room>.time-row{flex-shrink:0}.conversation-room .interview-columns{flex:1}.conversation-room .response-stage{flex:1}.candidate-dialogue{grid-template-rows:minmax(0,1fr)}.conversation-room :deep(.voice-panel){overflow-y:auto}.conversation-room .room-controls button{padding:9px 12px;font-size:11px}.conversation-room .interviewer-stage{flex-shrink:0}.conversation-room .studio-kicker{display:none}}
+@media(min-width:801px) and (max-height:760px){.conversation-room{gap:10px;padding-top:12px;padding-bottom:10px}.conversation-room .interviewer-stage{padding:12px 22px;grid-template-columns:90px minmax(0,1fr)}.conversation-room .interviewer-avatar :deep(.interview-owl){width:66px;height:66px}.conversation-room .current-question,.conversation-room .opening-announcement{font-size:18px;padding:13px 18px}.conversation-room .response-stage{padding:14px 22px}.conversation-room .session-clock{font-size:18px}.conversation-room .room-controls{margin-top:10px;padding-top:10px}}
+@media(max-width:800px){.conversation-room .interviewer-stage{grid-template-columns:76px minmax(0,1fr);padding:20px;gap:16px}.conversation-room .interviewer-avatar :deep(.interview-owl){width:72px;height:72px}.conversation-room .current-question,.conversation-room .opening-announcement{font-size:18px;padding:16px}.conversation-room .response-stage{padding:20px}.candidate-dialogue{grid-template-columns:minmax(0,1fr) 76px;gap:15px}.conversation-room .camera-preview,.camera-unavailable{width:76px;height:85px}.conversation-room :deep(.voice-panel){padding:14px;min-height:280px}.conversation-room :deep(.transcript-field textarea){min-height:180px}.conversation-room .room-controls :deep(.voice-controls){flex-basis:100%}}
+@media(prefers-reduced-motion:reduce){.interviewer-speaking .interviewer-avatar :deep(.interview-owl){animation:none}}
+</style>
+
+<style scoped>
+@media(min-width:801px){:global(body:has(.conversation-room) .site-footer){display:none}:global(body:has(.conversation-room) .layout){min-height:0}:global(body:has(.conversation-room)){overflow:hidden}:global(body:has(.conversation-room) .main){padding-top:0;padding-bottom:0}.conversation-room{height:calc(100dvh - 76px);margin-top:0}}
+</style>
+
+<style scoped>
+.conversation-room .interviewer-stage{grid-template-columns:145px minmax(0,1fr);padding:20px 28px}.conversation-room .interviewer-avatar :deep(.interview-owl){width:120px;height:120px}.conversation-room .interviewer-avatar{position:relative}.interviewer-speaking .interviewer-avatar:before{content:"";position:absolute;width:120px;height:120px;border:2px solid #96bd89;border-radius:50%;animation:owl-ring 1.5s ease-out infinite;pointer-events:none}.interviewer-speaking .current-question:after,.interviewer-speaking .opening-announcement:after{content:"";display:inline-block;width:2px;height:19px;background:#6e9566;vertical-align:middle;margin-left:4px;animation:owl-cursor .6s infinite alternate}@keyframes owl-ring{from{transform:scale(.85);opacity:.6}to{transform:scale(1.18);opacity:0}}@keyframes owl-cursor{to{opacity:0}}
+@media(min-width:801px) and (max-height:760px){.conversation-room .interviewer-stage{grid-template-columns:120px minmax(0,1fr);padding:14px 22px}.conversation-room .interviewer-avatar :deep(.interview-owl){width:100px;height:100px}.interviewer-speaking .interviewer-avatar:before{width:100px;height:100px}}
+@media(max-width:800px){.conversation-room .interviewer-stage{grid-template-columns:90px minmax(0,1fr);gap:16px;padding:20px}.conversation-room .interviewer-avatar :deep(.interview-owl){width:88px;height:88px}}
+@media(prefers-reduced-motion:reduce){.interviewer-speaking .interviewer-avatar:before,.interviewer-speaking .current-question:after{animation:none}}
+</style>
+
+<style scoped>
+.conversation-room .candidate-dialogue{grid-template-columns:minmax(0,1fr) 160px;gap:25px}.conversation-room .candidate-picture{padding-top:28px}.conversation-room .camera-preview,.conversation-room .camera-unavailable{width:152px;height:114px;min-height:114px;border-radius:17px}.conversation-room .camera-preview video{aspect-ratio:4/3;object-fit:cover}.conversation-room .camera-drag-bar{padding:5px 7px;font-size:9px}.conversation-room .camera-drag-bar button{font-size:9px;padding:2px 6px}
+@media(min-width:801px) and (max-height:760px){.conversation-room .candidate-dialogue{grid-template-columns:minmax(0,1fr) 140px;gap:22px}.conversation-room .camera-preview,.conversation-room .camera-unavailable{width:132px;height:99px;min-height:99px}}
+@media(max-width:800px){.conversation-room .candidate-dialogue{grid-template-columns:minmax(0,1fr) 96px;gap:16px}.conversation-room .camera-preview,.conversation-room .camera-unavailable{width:92px;height:69px;min-height:69px;border-radius:12px}.conversation-room .camera-drag-bar span{display:none}}
+</style>
+
+<style scoped>
+@media(min-width:801px){.conversation-room :deep(.voice-panel){gap:7px}.conversation-room :deep(.voice-status){line-height:1.3}.conversation-room :deep(.response-heading){min-height:20px}.conversation-room :deep(.voice-wave){height:18px}.conversation-room :deep(.transcript-footer){padding-top:4px;line-height:1.3}.conversation-room .response-stage{padding-top:15px;padding-bottom:15px}.conversation-room .candidate-heading{margin-bottom:7px!important}}
+</style>
+
+<style scoped>
+.conversation-room :deep(.voice-panel){overflow-x:hidden;scrollbar-width:none}.conversation-room :deep(.voice-panel::-webkit-scrollbar){display:none}.conversation-room :deep(.transcript-field){min-width:0;width:100%}.conversation-room :deep(.transcript-field textarea){min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:hidden;scrollbar-width:none}.conversation-room :deep(.transcript-field textarea::-webkit-scrollbar){display:none}.candidate-avatar{display:grid;place-items:center;width:72px;height:72px;border-radius:50%;overflow:hidden;background:#d6e6cc;color:#365a40;font-size:27px;font-weight:600}.candidate-avatar img{width:100%;height:100%;object-fit:cover}.conversation-room .camera-unavailable{padding:10px}.conversation-room :deep(.transcript-footer){flex-wrap:wrap}
+@media(min-width:801px) and (max-height:760px){.candidate-avatar{width:64px;height:64px;font-size:24px}}@media(max-width:800px){.candidate-avatar{width:48px;height:48px;font-size:19px}.conversation-room .camera-unavailable{padding:8px}}
 </style>

@@ -485,7 +485,7 @@ onMounted(async () => {
 
 <template>
   <header class="topbar">
-    <button class="brand" type="button" @click="navigate(user?.is_admin ? 'admin' : 'overview')"><span class="brand-mark">↗</span>职途领航</button>
+    <button class="brand" type="button" @click="navigate(user?.is_admin ? 'admin' : 'overview')"><img class="brand-owl" src="/owl-logo.svg" alt="智慧猫头鹰" width="32" height="38" />职途领航</button>
     <nav v-if="!user?.is_admin" class="top-navigation" :class="{ expanded: menuOpen }" aria-label="主导航"><button v-for="item in nav" :key="item.key" type="button" :disabled="initializing || busy" :class="{ active: section === item.key && !authVisible }" :aria-current="section === item.key && !authVisible ? 'page' : undefined" @click="navigate(item.key)">{{ item.label }}</button></nav>
     <div class="user"><AccountMenu v-if="user" :user="user" :disabled="busy || initializing" @logout="logout" @switch="switchAccount" @personal="navigate('personal')" @account="navigate('account')" /><button v-else type="button" class="avatar-login" aria-label="头像，登录账号" :disabled="initializing || busy" @click="requestLogin('登录你的职途领航账号')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></button><button v-if="!user?.is_admin" type="button" class="mobile-menu" aria-label="展开主导航" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">☰</button></div>
   </header>
@@ -522,7 +522,7 @@ onMounted(async () => {
           <ResumeDiagnosisWorkspace v-if="section === 'resume' && resumeScreen === 'home' && displayedRow"
             :resume-id="displayedRow.id" :resume-options="resumeRowOptions" :version="displayedRow.version"
             :draft="manualDrafts.get(displayedRow.id)?.draft" :busy="busy" :model-configured="config.model_configured" :generate-profile="generateCareerProfile"
-            @select-resume="displayedResumeId = $event" @saved="inlineResumeSaved">
+            @select-resume="displayedResumeId = $event" @saved="inlineResumeSaved" @match-resume="chooseVersion($event); navigate('recommend')">
             <template #heading-actions="{ disabled }">
               <button class="secondary" type="button" :disabled="disabled" @click="newResume">上传简历</button>
             </template>
@@ -578,7 +578,7 @@ onMounted(async () => {
         </form>
         </template>
       </template>
-      <AiInterviewWorkspace v-else-if="section === 'interview' && (!interview || interview.interview_version === 'adaptive-v1')"
+      <AiInterviewWorkspace :user-avatar="user?.avatar" :user-name="user?.name" v-else-if="section === 'interview' && (!interview || interview.interview_version === 'adaptive-v1')"
         :session="interview" :interviews="interviews" :resumes="confirmedResumes" :jobs="jobs" :version-id="versionId" :job-id="jobId"
         :model-configured="config.model_configured" @choose-version="chooseVersion" @choose-job="jobId = $event"
         @updated="interviewUpdated" @clear="interview = null" @open="interviewUpdated" @removed="removeInterview" />
@@ -613,4 +613,8 @@ onMounted(async () => {
 .resume-delete-confirm p { margin: 8px 0 16px; font-size: 13px; line-height: 1.7; }
 .resume-delete-confirm .resume-actions { justify-content: flex-end; }
 
+</style>
+
+<style scoped>
+.brand-owl{object-fit:contain;flex-shrink:0}
 </style>

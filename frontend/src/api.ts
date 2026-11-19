@@ -1,3 +1,4 @@
+export type JobCardSummary = { version: string; hash: string; status: string; duties: { text: string; source: string }[]; qualifications: { text: string; source: string }[] }
 export type PersonalInfo = { age?: number | null; gender?: string; university?: string; education?: string }
 export type User = { personal_info?: PersonalInfo; avatar?: string | null; id: string; name: string; username: string; email?: string; is_admin: boolean; must_change_password?: boolean }
 export type ParsedProfile = { fields: Partial<ExpectationFilters>; evidence: Record<string, string>; missing_fields: string[]; method: string }
@@ -16,7 +17,7 @@ export type Version = { id: string; created_at?: string; resume_id: string; name
 export type Resume = { id: string; name: string; filename?: string; structured_manual?: boolean; versions: Version[] }
 export type Requirement = { label: string; category: 'skill' | 'experience' | 'education' | 'other'; source: string; required: boolean }
 export type Job = { id: string; title: string; company: string; location: string; description: string; requirements: Requirement[]; revision: number; status: string; source_shared_job_id?: string; source_url?: string; source_snapshot?: SharedJob; description_warning?: string }
-export type SharedJob = { id: string; title: string; company: string; location: string; salary: string; category: 'full_time' | 'internship' | 'part_time' | 'unspecified' | 'unknown'; description: string; education: string; major: string; industry?: string; job_function?: string; experience?: string; source: string; source_url: string; source_key: string; source_job_id: string; published_at: string; collected_at: string; last_checked_at: string; active: boolean; status: 'needs_review' | 'published' | 'inactive'; description_quality: string; review_method?: string; requirements?: Requirement[]; revision: number }
+export type SharedJob = { card_summary?: JobCardSummary; id: string; title: string; company: string; location: string; salary: string; category: 'full_time' | 'internship' | 'part_time' | 'unspecified' | 'unknown'; description: string; education: string; major: string; industry?: string; job_function?: string; experience?: string; source: string; source_url: string; source_key: string; source_job_id: string; published_at: string; collected_at: string; last_checked_at: string; active: boolean; status: 'needs_review' | 'published' | 'inactive'; description_quality: string; review_method?: string; requirements?: Requirement[]; revision: number }
 export type RecommendationFilters = ExpectationFilters & { keyword: string; expectation_id?: string | null; expectation_ids?: string[] }
 export type ExpectationFilters = { locations: string[]; positions: string[]; categories: string[]; industries: string[]; job_functions: string[]; majors: string[]; education: string; min_salary: number; published_days: number }
 export type JobExpectation = { id: string; filters: ExpectationFilters; revision: number; created_at: string; updated_at: string }
@@ -50,6 +51,37 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   return response.json()
 }
 
+export async function streamRecommendations(options: RequestInit, onProgress: (result: Recommendation) => void): Promise<Recommendation> {
+  const response = await request('/job-matching/recommendations', { ...options, headers: { ...options.headers, Accept: 'application/x-ndjson' } })
+  if (!response.headers.get('content-type')?.startsWith('application/x-ndjson')) return response.json()
+  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
+  if (!reader) throw new Error('匹配连接中断，请重试')
+  let pending = ''
+  const consume = (line: string): Recommendation | undefined => {
+    if (!line.trim()) return
+    const event = JSON.parse(line)
+    if ('detail' in event) throw new Error(errorMessage(event.detail))
+    if (event.type === 'complete') return event.result
+    if (event.type === 'progress') onProgress(event.result)
+  }
+  try {
+    while (true) {
+      const chunk = await reader.read()
+      if (chunk.done) {
+        const result = consume(pending)
+        if (result) return result
+        throw new Error('匹配连接中断，请重试')
+      }
+      const lines = (pending + chunk.value).split('\n')
+      pending = lines.pop() ?? ''
+      for (const line of lines) {
+        const result = consume(line)
+        if (result) return result
+      }
+    }
+  } finally { void reader.cancel().catch(() => {}) }
+}
+
 type ResumeUploadEvent = { progress: 25 | 50 | 75 } | { progress: 100; resume: Resume } | { detail: unknown }
 export async function uploadResume(form: FormData, onParsingStart: () => void): Promise<Resume> {
   const mediaType = 'application/x-ndjson'
@@ -78,11 +110,11 @@ export async function uploadResume(form: FormData, onParsingStart: () => void): 
 }
 export const json = (method: string, body?: unknown): RequestInit => ({ method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
 export type JobMatchDetail = {
-  job: SharedJob; priority_score: number; base_score: number; coverage: number;
+  job: SharedJob; priority_score: number; base_score: number; coverage: number | null;
   dimensions: Record<string, number>; resume_name: string; resume_version_id: string;
   scorable: boolean; conflict: boolean; bonus: number;
   achievements: {label: string; evidence: string; reason: string}[];
-  items: {requirement: string; category: string; importance: string; score: number; status: string; explanation: string; job_evidence: string; resume_evidence: string}[];
+  items: {requirement: string; category: string; hard?: boolean; objective?: boolean; kind?: 'identity' | 'objective' | 'ability'; importance: string; score: number; status: string; explanation: string; job_evidence: string; resume_evidence: string}[];
 }
 export function currentVersion(resumes: Resume[], id: string): Version | undefined {
   return resumes.flatMap(r => r.versions).find(v => v.id === id)

@@ -134,3 +134,22 @@ def test_optional_metadata_filters_and_unknown_information(client, monkeypatch):
     assert response.json()['jobs'][0]['job']['industry'] == '软件和信息技术服务业'
     search = client.get('/api/v1/shared-jobs', params=dict(keyword='数据', industry='软件', job_function='技术', major='计算机'))
     assert [job['id'] for job in search.json()] == [response.json()['jobs'][0]['job']['id']]
+
+
+def test_browse_prioritizes_visible_duties_and_qualifications_before_pagination(client, monkeypatch):
+    from app.database import SharedJob
+    from app.job_filters import card_content_priority
+    monkeypatch.setenv('SHARED_JOBS_ENABLED','true')
+    register(client)
+    with client.app.state.sessions.begin() as session:
+        for index, summary in enumerate([{}, {'status':'ready','duties':[{'text':'开发'}],'qualifications':[]}, {'status':'ready','duties':[{'text':'开发'}],'qualifications':[{'text':'熟悉Java'}]}]):
+            session.add(SharedJob(id=str(index), source_key=str(index),updated_at=str(9-index),payload={'title':'开发','status':'published','active':True,'source':'企业官网','card_summary':summary}))
+    from sqlalchemy import update
+    with client.app.state.sessions.begin() as session:
+        for index in range(3):
+            row=session.get(SharedJob,str(index))
+            summary={'status':'ready','duties':[{'text':'Develop'}] if index>0 else [],'qualifications':[{'text':'Java'}] if index>1 else []}
+            session.execute(update(SharedJob).where(SharedJob.id==str(index)).values(payload={**row.payload,'card_summary':summary}))
+    assert [j['id'] for j in client.get('/api/v1/shared-jobs').json()] == ['2','1','0']
+    assert [j['id'] for j in client.get('/api/v1/public/jobs').json()['items']] == ['2','1','0']
+    assert card_content_priority({'card_summary':{'status':'pending','duties':[{'text':'开发'}],'qualifications':[{'text':'Java'}]}})==0

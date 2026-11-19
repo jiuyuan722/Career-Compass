@@ -3,7 +3,7 @@ import re
 from typing import Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import llm
 
@@ -15,6 +15,14 @@ SECTIONS = {'education': '教育经历', 'work': '工作/实习经历', 'project
 
 class Issue(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    @model_validator(mode='before')
+    @classmethod
+    def discard_explanatory_notes(cls, value):
+        # These optional model comments are not part of the stored issue contract.
+        if isinstance(value, dict):
+            return {key: item for key, item in value.items()
+                    if key not in {'priority_note', 'fact_to_confirm_note'}}
+        return value
     priority: Literal['优先处理', '建议优化', '可选改进']
     category: Literal['行动与结果', '证据', '清晰度', '结构', '解析可读性']
     location: str = Field(min_length=1, max_length=120)
@@ -76,7 +84,8 @@ def diagnose(version, mode, config=None):
                 '检查行动与结果、证据、清晰度、结构及解析可读性；优先考虑实习和项目。'
                 '每条问题必须给出位置、简历正文中的连续短原文、具体原因、修改建议和需要用户确认的事实。'
                 '没有数字不等于无效；不编造数据、经历或技能，不把未写出解释成不会。'
-                '同一根因合并，按影响优先处理；没有可确认的问题时返回空列表。')
+                '同一根因合并，按影响优先处理；没有可确认的问题时返回空列表。'
+                '严格按schema输出，不增加priority_note、fact_to_confirm_note或其他说明字段。')
         output = llm.generate(Output, task, {'resume': text, 'content': version.get('content', {}),
                                                'parse_error': version.get('parse_error')}, config)
         valid = [issue.model_dump() for issue in output.issues

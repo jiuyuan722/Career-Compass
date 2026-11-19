@@ -141,3 +141,26 @@ def test_real_local_ocr_without_network():
             pdf.new_page().insert_image(pymupdf.Rect(30, 30, 550, 230), stream=raw.getvalue())
             parsed = documents.extract_detail(pdf.tobytes(), '.pdf')
             assert parsed['error'] is None and '张三' in parsed['text']
+
+
+@pytest.mark.parametrize('category', ['education', 'internship', 'certificate'])
+def test_material_categories_and_checks(client, monkeypatch, category):
+    monkeypatch.setattr(ocr, 'recognize', lambda raw: {'text': '姓名：张三\n证书名称：英语能力证书\n颁发机构：测试机构', 'lines': []})
+    response = client.post('/api/v1/materials', data={'category': category}, files={'file': ('material.png', image_bytes(), 'image/png')})
+    assert response.status_code == 201
+    item = response.json()
+    assert item['category'] == category and item['checks']
+    assert client.get('/api/v1/materials').json()[0]['checks'] == item['checks']
+    saved = client.patch(f"/api/v1/materials/{item['id']}", json={'name': '材料', 'text': item['text'], 'category': category, 'revision': item['revision']})
+    assert saved.status_code == 200 and saved.json()['category'] == category
+
+
+def test_all_certificates_have_flexible_completeness_rules():
+    for name in ['英语六级证书', '程序设计竞赛一等奖', '培训结业证书', '软件设计师']:
+        text = f'姓名：张三\n证书名称：{name}\n颁发机构：测试机构'
+        checks = materials.checks(text, 'certificate')
+        assert all(item['status'] == 'recognized' for item in checks)
+        assert not any(item['label'] == '编号' for item in checks)
+        assert materials.fields(text)[1]['value'] == name
+    checks = materials.checks('姓名：张三\n实习单位：测试公司\n岗位：开发\n开始日期：2025.06', 'internship')
+    assert any(item['label'] == '结束日期' and item['status'] == 'needs_confirmation' for item in checks)

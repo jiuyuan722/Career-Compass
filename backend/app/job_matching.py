@@ -4,7 +4,7 @@ import json
 import math
 import os
 import re
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Literal
 
 import httpx
@@ -14,9 +14,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from . import llm
-from .database import MatchingArtifact
+from .database import MatchingArtifact, SharedJob
 
-VERSION = 'resume-job-rag-v1.2'
+VERSION = 'resume-job-rag-v1.3'
+PROFILE_VERSION = 'stored-requirements-v1'
 DIMENSIONS = ['skill', 'project', 'experience', 'education', 'other']
 WEIGHTS = {'graduate': [40, 35, 10, 10, 5], 'experienced': [35, 20, 30, 10, 5]}
 IMPORTANCE = {'core': 2, 'normal': 1, 'preferred': .5}
@@ -147,6 +148,40 @@ def candidates(session, jobs, resume, owner):
     return sorted(jobs, key=lambda j: (-fusion.get(j['id'], 0), j['id']))
 
 
+def recommendation_key(jobs, resume, owner, criteria):
+    config = llm.resolve()
+    return digest(['recommendation-v2', owner, resume, criteria, VERSION,
+                   config.metadata(), config.base_url, embedding_model(),
+                   os.getenv('MATCH_RERANK_MODEL', 'gte-rerank-v2'),
+                   os.getenv('MATCH_RERANK_URL', ''), os.getenv('MATCH_CANDIDATE_COUNT', '80'),
+                   sorted([(j['id'], digest({k: v for k, v in j.items() if k != 'card_summary'})) for j in jobs])])
+
+
+def snapshot_key(session, resume, owner, criteria):
+    # Read compact change markers, not thousands of complete JDs and summaries.
+    fields = ('revision', 'matching_profile_hash', 'matching_profile_version', 'matching_profile_revision', 'matching_profile_quality_version',
+              'status', 'active', 'database_name', 'description_quality',
+              'title', 'company', 'education', 'major', 'experience',
+              'location', 'salary', 'category', 'industry', 'job_function', 'source_url', 'published_at')
+    if session.bind.dialect.name == 'postgresql':
+        # Parse each JSON document once instead of once per selected field.
+        columns = ', '.join('j.' + field for field in fields)
+        declaration = ', '.join(field + ' text' for field in fields)
+        markers = list(session.execute(text('SELECT shared_jobs.id, shared_jobs.updated_at, ' + columns +
+            ' FROM shared_jobs CROSS JOIN LATERAL json_to_record(shared_jobs.payload) AS j(' + declaration + ') ORDER BY shared_jobs.id')))
+    else:
+        markers = list(session.execute(select(SharedJob.id, SharedJob.updated_at,
+            *(SharedJob.payload[field].as_string() for field in fields)).order_by(SharedJob.id)))
+    config = llm.resolve()
+    from datetime import datetime, timezone
+    dated = any(group.get('published_days') for group in criteria.get('resolved_groups', []))
+    return digest(['snapshot-v1', owner, resume, criteria, datetime.now(timezone.utc).date().isoformat() if dated else '', VERSION, config.metadata(), config.base_url,
+                   embedding_model(), os.getenv('MATCH_RERANK_MODEL', 'gte-rerank-v2'),
+                   os.getenv('MATCH_RERANK_URL', ''),
+                   os.getenv('MATCH_CANDIDATE_COUNT', '80'), os.getenv('JOB_CATALOGUE_NAME', ''),
+                   os.getenv('ZZU_PUBLICATION_ENABLED', 'true'), [tuple(row) for row in markers]])
+
+
 class Requirement(BaseModel):
     label: str = Field(min_length=1, max_length=300)
     source: str = Field(default='', max_length=1500)
@@ -161,6 +196,107 @@ class Profile(BaseModel):
     job_type: Literal['graduate', 'experienced']
     type_evidence: str = ''
     requirements: list[Requirement] = Field(max_length=60)
+
+
+
+def identity_condition(text):
+    return bool(re.search(r'应届|届毕业|毕业时间|毕业生|在校生|实习身份', text)) and not bool(re.search(r'负责|开发|掌握|熟悉|参与|项目经验', text))
+
+
+def ability_requirement(req):
+    return req.dimension in {'skill', 'project', 'experience'} and not req.objective and not identity_condition(req.source)
+
+
+def requirement_segments(description):
+    # All separators consume original characters; every emitted quote remains a
+    # contiguous span in the original JD. Decimal/version dots are not markers.
+    pattern = r'[\n；;。]+|(?:岗位职责|工作职责|工作内容|任职要求|岗位要求|任职资格|招聘要求|应聘要求|基本要求|福利待遇|员工福利|公司简介|公司介绍|企业简介|联系方式|薪资待遇)|(?<![A-Za-z0-9])(?:[（(]\d{1,2}[）)]|\d{1,2}[、．]|\d{1,2}\.(?!\d)|[（(][一二三四五六七八九十]+[）)]|[一二三四五六七八九十]+、)'
+    # Retain headings so section exclusion still works.
+    parts = re.split('(' + pattern + ')', description or '')
+    ignored = False
+    headings = {'岗位职责','工作职责','工作内容','任职要求','岗位要求','任职资格','招聘要求','应聘要求','基本要求'}
+    for part in parts:
+        if part in headings:
+            ignored = False
+            continue
+        if part in {'福利待遇','员工福利','公司简介','公司介绍','企业简介','联系方式','薪资待遇'}:
+            ignored = True
+            continue
+        if ignored or not part.strip() or re.fullmatch(pattern, part):
+            continue
+        for clause in re.split(r'(?:[，,]|\s+)(?=\s*(?:掌握|熟悉|熟练|了解|具备|具有|有.{0,10}经验|本科|硕士|博士|学历|能够|负责|参与|公司从事))', part):
+            clause = clause.strip()
+            if clause:
+                yield clause
+
+
+def prepare_job(job, previous=None, supplied=None):
+    """Write the requirement contract at ingestion, never during matching.
+
+    Explicit administrator classification wins. Conservative local extraction
+    keeps source clauses and their AND/OR expressions intact.
+    """
+    content_hash = digest(job_text(job))
+    if supplied is not None:
+        profile = Profile.model_validate(supplied)
+    elif previous and previous.get('matching_profile_origin') == 'manual' and previous.get('matching_profile_hash') == content_hash:
+        return prepare_job(job, supplied=previous['matching_profile'])
+    elif previous and previous.get('matching_profile_quality_version') == 'clauses-v2' and previous.get('matching_profile_hash') == content_hash and previous.get('matching_profile_version') == PROFILE_VERSION:
+        return {**job, **{key: previous[key] for key in ('matching_profile', 'matching_profile_hash', 'matching_profile_version', 'matching_profile_quality_version', 'matching_profile_status', 'matching_profile_revision', 'matching_profile_origin', 'matching_profile_quality_issues') if key in previous}}
+    else:
+        reqs, seen = [], set()
+        quality_issues = []
+        ignored = ('公司简介', '公司介绍', '企业简介', '福利待遇', '联系方式', '联系电话', '联系邮箱', '应聘方式', '薪资待遇')
+        lines = list(requirement_segments(job.get('description')))
+        section = ''
+        for line in lines:
+            heading = re.sub(r'^[\s\d一二三四五六七八九十、.．()（）]+', '', line)
+            if any(heading.startswith(term) for term in ignored):
+                section = 'ignore'
+            if any(term in line for term in ('岗位职责', '工作职责', '工作内容', '任职要求', '岗位要求', '任职资格', '招聘要求')):
+                section = 'requirements'
+            if len(line) > 1500:
+                quality_issues.append('long_clause')
+                continue
+            if section == 'ignore' or len(line) < 3:
+                continue
+            if not re.search(r'熟悉|熟练|掌握|了解|能够|具备|负责|参与|从事|维护|运营|销售|核算|开发|设计|分析|项目|经验|学历|本科|硕士|博士|专业|证书|资格|技能|能力|[A-Za-z]{2,}', line):
+                continue
+            dimension = 'education' if re.search(r'学历|本科|硕士|博士|大专|学位|专业.{0,5}(毕业|以上|相关)', line) else 'other' if re.search(r'证书|资格证|执业|竞赛|获奖', line) else 'experience' if re.search(r'工作经验|实习经验|工作经历|\d+年', line) else 'project' if '项目' in line else 'skill'
+            preferred = bool(re.search(r'优先|加分项|优先考虑', line))
+            core = dimension in {'skill', 'project', 'experience'} and bool(re.search(r'负责|主要工作|核心|开发|设计|分析', line))
+            if line in seen:
+                continue
+            seen.add(line)
+            reqs.append(Requirement(label=line[:300], source=line, dimension=dimension, importance='preferred' if preferred else 'core' if core else 'normal', objective=dimension=='education' or identity_condition(line) or bool(re.search(r'\d+年.{0,6}经验', line)), hard=not preferred and bool(re.search(r'仅限|限招|至少|不低于|及以上', line)) and dimension in {'education', 'experience'}))
+        for field, dimension in [('education', 'education'), ('major', 'education'), ('experience', 'experience')]:
+            value = str(job.get(field) or '').strip()
+            if value and value not in {'不限', '无要求', '经验不限', '学历不限'} and value not in seen:
+                reqs.append(Requirement(label=value[:300], source=value, dimension=dimension, importance='normal', objective=True, hard=bool(re.search(r'仅限|限招|至少|不低于|及以上', value))))
+                seen.add(value)
+        experience = next((r.source for r in reqs if r.dimension=='experience' and re.search(r'[1-9一二三四五六七八九十]+\s*年', r.source) and '优先' not in r.source), '')
+        if len(reqs) > 60:
+            quality_issues.append('too_many_requirements')
+        profile = Profile(job_type='experienced' if experience else 'graduate', type_evidence=experience, requirements=reqs[:60])
+    quality_issues = [] if supplied is not None else quality_issues
+    source = job_text(job)
+    if any(not r.source or r.source not in source for r in profile.requirements):
+        raise ValueError('岗位要求必须引用当前JD或岗位字段原文')
+    if profile.job_type=='experienced' and (not profile.type_evidence or profile.type_evidence not in source):
+        raise ValueError('工作经验分类必须有岗位原文依据')
+    return {**job, 'matching_profile': profile.model_dump(), 'matching_profile_hash': content_hash, 'matching_profile_version': PROFILE_VERSION, 'matching_profile_quality_issues': quality_issues, 'matching_profile_origin': 'manual' if supplied is not None else 'local', 'matching_profile_quality_version': 'clauses-v2', 'matching_profile_status': 'needs_review' if quality_issues else 'ready' if any(ability_requirement(r) and r.importance != 'preferred' for r in profile.requirements) else 'insufficient', 'matching_profile_revision': digest(profile.model_dump())}
+
+
+def stored_profile(job):
+    if job.get('matching_profile_version') != PROFILE_VERSION or job.get('matching_profile_hash') != digest(job_text(job)):
+        raise llm.ModelError('requirements_pending', '岗位要求尚未完成入库整理，请管理员更新岗位要求后重试。', 409)
+    try:
+        profile = Profile.model_validate(job['matching_profile'])
+        if any(not r.source or r.source not in job_text(job) for r in profile.requirements):
+            raise ValueError('invalid quote')
+        return profile
+    except (ValueError, KeyError):
+        raise llm.ModelError('requirements_pending', '岗位要求结构异常，请管理员重新保存。', 409) from None
 
 
 class Judgment(BaseModel):
@@ -239,10 +375,10 @@ def score(resume, profile, output):
                 points = min(points, 25)
             if req.objective and points not in {0, 60, 100}:
                 raise llm.ModelError('invalid_output', '客观要求评分格式异常。')
-        items.append({'requirement': req.label, 'category': req.dimension, 'importance': req.importance, 'hard': req.hard, 'score': points, 'status': status, 'explanation': judgment.explanation, 'job_evidence': req.source, 'resume_evidence': evidence})
+        items.append({'requirement': req.label, 'category': req.dimension, 'importance': req.importance, 'hard': req.hard, 'objective': req.objective, 'kind': 'identity' if identity_condition(req.source) else 'objective' if req.objective else 'ability', 'score': points, 'status': status, 'explanation': judgment.explanation, 'job_evidence': req.source, 'resume_evidence': evidence})
     dimensions = {}
     for name in DIMENSIONS:
-        group = [i for i in items if i['category'] == name]
+        group = [i for i in items if i['category'] == name and not identity_condition(i['job_evidence'])]
         if group:
             dimensions[name] = sum(i['score'] * IMPORTANCE[i['importance']] for i in group) / sum(IMPORTANCE[i['importance']] for i in group)
     weights = dict(zip(DIMENSIONS, WEIGHTS[profile.job_type]))
@@ -266,32 +402,36 @@ def score(resume, profile, output):
         achievements.append({**achievement.model_dump(), 'evidence': quote})
         if len(achievements) == 5:
             break
-    total_weight = sum(IMPORTANCE[i['importance']] for i in items)
-    coverage = 100 * sum(IMPORTANCE[i['importance']] for i in items if i['resume_evidence']) / total_weight if total_weight else 0
-    return {'priority_score': round(min(100, base + len(achievements)), 1), 'base_score': round(base, 1), 'dimensions': {k: round(v, 1) for k, v in dimensions.items()}, 'coverage': round(coverage, 1), 'items': items, 'achievements': achievements, 'bonus': len(achievements), 'job_type': profile.job_type, 'conflict': any(i['hard'] and i['status'] == 'conflict' for i in items), 'scorable': any(i['category'] in {'skill', 'project', 'experience'} and i['importance'] != 'preferred' for i in items)}
+    ability_items = [item for item, req in zip(items, reqs) if ability_requirement(req)]
+    scorable = any(i['importance'] != 'preferred' for i in ability_items)
+    total_weight = sum(IMPORTANCE[i['importance']] for i in ability_items)
+    coverage = 100 * sum(IMPORTANCE[i['importance']] for i in ability_items if i['resume_evidence']) / total_weight if total_weight else None
+    return {'priority_score': round(min(100, base + len(achievements)), 1) if scorable else 0, 'base_score': round(base, 1), 'dimensions': {k: round(v, 1) for k, v in dimensions.items()}, 'coverage': round(coverage, 1) if coverage is not None else None, 'items': items, 'achievements': achievements, 'bonus': len(achievements), 'job_type': profile.job_type, 'conflict': any(i['hard'] and i['status'] == 'conflict' for i in items), 'scorable': scorable}
 
 
-def match_many(session, jobs, resume, owner, *, single=False):
+def match_many(session, jobs, resume, owner, *, single=False, progress=None):
     config = llm.resolve()
     version = [VERSION, config.metadata(), config.base_url]
-    ready, pending = {}, []
+    ready, pending, shared, scheduled = {}, [], {}, set()
     for job in jobs:
-        key = digest([owner, resume.get('id'), resume['text'], job.get('source_shared_job_id', job['id']), job_text(job), version])
+        profile = stored_profile(job)
+        if job.get('matching_profile_status') == 'needs_review':
+            profile = Profile(job_type=profile.job_type, requirements=[])
+        # The evaluator sees only the resume and requirement contract. Identical
+        # contracts share an assessment without sharing users' private evidence.
+        key = digest(['assessment-v2', owner, resume.get('id'), resume['text'], profile.model_dump(), version])
+        shared[job['id']] = key
+        if key in scheduled:
+            continue
         old = cached(session, key)
         if old:
             ready[job['id']] = old
         else:
-            profile_key = digest(['profile', job_text(job), version])
-            pending.append((job, key, profile_key, cached(session, profile_key)))
+            pending.append((job, key, profile))
+            scheduled.add(key)
     def work(data):
-        job, key, profile_key, old_profile = data
-        try:
-            profile = Profile.model_validate(old_profile) if old_profile else extract(job, config)
-        except llm.ModelError as exc:
-            if exc.code not in {'invalid_output', 'incomplete_output', 'empty_output'}:
-                raise
-            profile = extract(job, config, '上次输出校验失败：'+exc.message+'。请重新提取，严格连续引用原文。')
-        if profile.requirements:
+        job, key, profile = data
+        if any(ability_requirement(r) and r.importance != 'preferred' for r in profile.requirements):
             try:
                 result = score(resume, profile, assess(resume, profile, config))
             except llm.ModelError as exc:
@@ -299,13 +439,26 @@ def match_many(session, jobs, resume, owner, *, single=False):
                     raise
                 result = score(resume, profile, assess(resume, profile, config, '上次输出校验失败：'+exc.message+'。请重新核对所有index、分值与连续原文引用，不得编造。'))
         else:
-            result = {'scorable': False, 'conflict': False, 'priority_score': 0, 'items': [], 'dimensions': {}, 'coverage': 0, 'achievements': [], 'bonus': 0, 'base_score': 0, 'job_type': profile.job_type}
-        return job['id'], key, profile_key, profile, result
-    with ThreadPoolExecutor(max_workers=max(1, min(8, int(os.getenv('MATCH_CONCURRENCY', '4'))))) as pool:
+            result = {'scorable': False, 'conflict': False, 'priority_score': 0, 'items': [], 'dimensions': {}, 'coverage': None, 'achievements': [], 'bonus': 0, 'base_score': 0, 'job_type': profile.job_type}
+        return job['id'], key, result
+    def publish():
+        if progress:
+            available = {shared[job_id]: value for job_id, value in ready.items()}
+            progress([{'job': job, **available[shared[job['id']]], 'priority': '匹配度', 'reason': ''}
+                      for job in jobs if shared[job['id']] in available
+                      and available[shared[job['id']]]['scorable'] and not available[shared[job['id']]]['conflict']])
+    publish()
+    with ThreadPoolExecutor(max_workers=max(1, min(16, int(os.getenv('MATCH_CONCURRENCY', '12'))))) as pool:
         # No partial artifacts are written if any model evaluation fails.
-        completed = list(pool.map(work, pending))
-    for job_id, key, profile_key, profile, result in completed:
-        store(session, profile_key, 'job_profile', profile.model_dump())
+        completed = []
+        for future in as_completed([pool.submit(work, data) for data in pending]):
+            item = future.result()
+            completed.append(item)
+            ready[item[0]] = item[2]
+            publish()
+    for job_id, key, result in completed:
         store(session, key, 'match', result, owner)
         ready[job_id] = result
+    by_key = {shared[job_id]: result for job_id, result in ready.items()}
+    ready = {job['id']: by_key[shared[job['id']]] for job in jobs}
     return [{'job': job, **ready[job['id']], 'priority': '匹配度', 'reason': next((i['explanation'] for i in ready[job['id']]['items'] if i['score'] >= 60), '简历与岗位的逐项核验结果')} for job in jobs if single or (ready[job['id']]['scorable'] and not ready[job['id']]['conflict'])]

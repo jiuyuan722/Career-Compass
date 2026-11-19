@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { canAnalyze, canStartInterview, currentVersion, errorMessage, api, savedResumes } from './api'
+import { canAnalyze, canStartInterview, currentVersion, errorMessage, api, savedResumes, streamRecommendations } from './api'
 import type { Resume, Job } from './api'
 
 describe('workflow prerequisites', () => {
@@ -45,5 +45,32 @@ describe('API errors', () => {
   it('does not report an unsuccessful upload as completed', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail: '仅支持 PDF、DOCX 和 UTF-8 TXT 文件' }), { status: 415 })))
     try { await expect(api('/resumes', { method: 'POST', body: new FormData() })).rejects.toThrow('仅支持 PDF') } finally { vi.unstubAllGlobals() }
+  })
+})
+
+
+describe('progressive matching', () => {
+  it('handles split stream chunks and returns only the final committed result', async () => {
+    const progress = {id:'', jobs:[{priority_score:85}]}
+    const complete = {id:'saved', jobs:[{priority_score:90},{priority_score:85}]}
+    const text = JSON.stringify({type:'progress',result:progress})+'\n'+JSON.stringify({type:'complete',result:complete})+'\n'
+    const stream = new ReadableStream({start(controller) {
+      controller.enqueue(new TextEncoder().encode(text.slice(0,35)))
+      controller.enqueue(new TextEncoder().encode(text.slice(35)))
+      controller.close()
+    }})
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream,{headers:{'Content-Type':'application/x-ndjson'}})))
+    const receive = vi.fn()
+    try {
+      expect(await streamRecommendations({method:'POST'}, receive)).toEqual(complete)
+      expect(receive).toHaveBeenCalledWith(progress)
+    } finally { vi.unstubAllGlobals() }
+  })
+  it('rejects a failed or truncated stream instead of completing partial rankings', async () => {
+    for (const text of ['{"detail":{"message":"failed"}}\n', '{"type":"progress","result":{"id":"","jobs":[]}}\n']) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(text,{headers:{'Content-Type':'application/x-ndjson'}})))
+      try { await expect(streamRecommendations({}, vi.fn())).rejects.toThrow() }
+      finally { vi.unstubAllGlobals() }
+    }
   })
 })

@@ -98,3 +98,12 @@ def meets_constraints(job, criteria):
         if not 0 <= age <= criteria.published_days:
             return False
     return True
+
+
+def card_content_priority(job):
+    """Prefer ready summaries containing both visible card sections."""
+    summary = job.get('card_summary') or {}
+    if summary.get('status') != 'ready':
+        return 0
+    present = lambda key: any(str(point.get('text') or '').strip() for point in summary.get(key, []) if isinstance(point, dict))
+    return int(present('duties')) + int(present('qualifications'))
