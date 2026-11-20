@@ -127,7 +127,7 @@ test('resume diagnosis history survives reload and follows resume deletion', asy
   await page.getByRole('button', { name: '返回简历', exact: true }).click()
   await page.getByRole('button', { name: '开始诊断' }).click()
   await page.getByRole('button', { name: '诊断记录', exact: true }).click()
-  await nav.getByRole('button', { name: '总览' }).click()
+  await nav.getByRole('button', { name: '首页' }).click()
   await page.getByRole('button', { name: '历史记录' }).click()
   await page.getByRole('button', { name: '删除简历' }).click()
   await expect(page.getByRole('heading', { name: '诊断专用简历' })).toHaveCount(0)

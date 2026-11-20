@@ -69,22 +69,22 @@ const moduleGroups = computed(() => {
 .review-hero { display:flex; align-items:center; justify-content:space-between; gap:28px; padding:34px; border-radius:26px; background:var(--mint-wash); overflow-wrap:anywhere; }
 .review-introduction { min-width:0; }
 .review-introduction h2 { margin:12px 0; font-size:28px; }
-.review-introduction > p { color:#56705f; font-size:13px; line-height:1.8; }
-.review-kicker { font-size:10px; letter-spacing:2px; color:#167151; font-weight:700; }
+.review-introduction > p { color:#56705f; font-size:15px; line-height:1.8; }
+.review-kicker { font-size:13px; letter-spacing:2px; color:#167151; font-weight:700; }
 .score-ring { flex-shrink:0; width:145px; height:145px; border:7px solid #00d88c; border-radius:50%; display:flex; flex-direction:column; align-items:center; justify-content:center; background:#ffffff80; }
 .score-ring .review-score { margin:0; font-size:34px; }
-.score-ring > span { font-size:12px; color:#56705f; margin-top:6px; }
+.score-ring > span { font-size:13px; color:#56705f; margin-top:6px; }
 .interview-review > .card { padding:28px; border:1px solid #e1e8e3; border-radius:26px; box-shadow:none; }
 .review-assessment:empty { display:none; }
-.module-scores article { padding:16px; border-radius:14px; background:#f5f8f5; font-size:13px; }
+.module-scores article { padding:16px; border-radius:14px; background:#f5f8f5; font-size:15px; }
 .module-scores article p { margin:8px 0 0; color:#56705f; }
-.review-module > h3 { color:#167151; font-size:14px; }
+.review-module > h3 { color:#167151; font-size:15px; }
 .review-turn h4 { font-size:16px; line-height:1.7; }
-.answer-text { padding:18px; border-radius:14px; background:#f6f8f6; line-height:1.9; font-size:14px; }
+.answer-text { padding:18px; border-radius:14px; background:#f6f8f6; line-height:1.9; font-size:15px; }
 @media(max-width:600px) { .review-hero { padding:24px; align-items:flex-start; flex-direction:column; }.review-introduction h2 { font-size:24px; }.score-ring { width:120px; height:120px; align-self:center; }.interview-review > .card { padding:22px; } }
 .module-scores { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:12px; }
 .review-score { font-size:32px; font-weight:700; }
-.review-score small { font-size:14px; font-weight:500; }
+.review-score small { font-size:15px; font-weight:500; }
 .review-turn { border-top:1px solid var(--line); margin-top:16px; padding-top:16px; }
 .review-module + .review-module { border-top:1px solid var(--line); margin-top:18px; padding-top:12px; }
 .review-module > h3 { margin:0; }

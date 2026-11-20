@@ -23,9 +23,9 @@ const sections = computed(() => [
 .resume-paper { padding: 36px; background: #fff; border-radius: 8px; box-shadow: 0 14px 38px #080a0914; min-width: 0; color: var(--ink); }
 .paper-heading { display: flex; justify-content: space-between; align-items: start; gap: 20px; padding-bottom: 26px; border-bottom: 1px solid var(--line); }
 .paper-heading h2 { margin: 0 0 10px; font-size: 30px; overflow-wrap: anywhere; }
-.paper-heading p { margin: 0; font-size: 13px; color: var(--muted); }
-.paper-label { color: var(--muted); font-size: 12px; flex-shrink: 0; }.paper-label small { display: block; font-size: 12px; }
-.paper-section { padding-top: 28px; }.paper-section h3 { margin: 0 0 12px; font-size: 16px; }.paper-section p { margin: 0; color: var(--body); line-height: 1.8; font-size: 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.paper-heading p { margin: 0; font-size: 15px; color: var(--muted); }
+.paper-label { color: var(--muted); font-size: 13px; flex-shrink: 0; }.paper-label small { display: block; font-size: 13px; }
+.paper-section { padding-top: 28px; }.paper-section h3 { margin: 0 0 12px; font-size: 16px; }.paper-section p { margin: 0; color: var(--body); line-height: 1.8; font-size: 15px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .resume-paper:not(.full) .paper-section p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 @media(max-width:760px) { .resume-paper { padding: 24px; }.paper-heading h2 { font-size: 25px; } }
 </style>

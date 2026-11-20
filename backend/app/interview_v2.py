@@ -143,6 +143,9 @@ def _ask(record, config, feedback):
                 'followup': False, 'followup_count': 0}
     result = decision.model_dump()
     keys = {item['id'] for item in record['rubric'] if item['module'] == decision.module}
+    invalid_indicators = sorted(set(decision.indicator_ids) - keys)
+    if invalid_indicators:
+        raise HTTPException(502, f'题目指标必须属于所选模块。当前模块允许指标：{sorted(keys)}；越界指标：{invalid_indicators}。请只选择本模块指标，其他模块能力留到后续题目。')
     if (decision.module not in MODULES or not decision.question.strip() or not decision.topic.strip()
             or not decision.indicator_ids or len(set(decision.indicator_ids)) != len(decision.indicator_ids)
             or not set(decision.indicator_ids) <= keys
@@ -168,6 +171,25 @@ def _ask(record, config, feedback):
 
 
 def assess(record, index, config):
+    feedback = ''
+    for attempt in range(3):
+        try:
+            return _assess(record, index, config, feedback)
+        except llm.ModelError as error:
+            if error.code == 'timeout':
+                if attempt == 0:
+                    continue
+                raise
+            if error.code not in {'invalid_output', 'incomplete_output', 'empty_output'} or attempt == 2:
+                raise
+            feedback = '上一次评分输出格式无效，请返回完整评分结构。'
+        except HTTPException as error:
+            if error.status_code != 502 or attempt == 2:
+                raise
+            feedback = str(error.detail)
+
+
+def _assess(record, index, config, feedback):
     turn = record['turns'][index]
     snapshot = record['question_snapshots'][index]
     if snapshot.get('kind') == 'reverse':
@@ -179,14 +201,16 @@ def assess(record, index, config):
         '自我介绍整体评价；工具实操是口述描述，不宣称操作已验证。'
         '参考答案不是唯一答案。不同合理方法可得分。不得以简历未提及为造假，或以口音、表达慢扣专业分。'
         '专业判断存疑但有有效证据时仍给估计分，保留verification=estimated。',
-        {**legacy.context(record['job_snapshot'], record['resume_snapshot']), 'rubric': record['rubric'],
-         'question_snapshot': snapshot, 'turn_id': turn['id'], 'answer': turn['answer']}, config)
+        {'rubric': [item for item in record['rubric'] if item['id'] in snapshot['indicator_ids']],
+         'question_snapshot': snapshot, 'turn_id': turn['id'], 'answer': turn['answer'],
+         'validation_feedback': feedback}, config)
     valid = set(snapshot['indicator_ids'])
-    seen, quotes = set(), set()
+    seen = set()
     for score in result.scores:
         if score.indicator_id not in valid or score.indicator_id in seen:
             raise HTTPException(502, '评分指标不符合本题计划，请重试评估。')
         seen.add(score.indicator_id)
+        quotes = set()
         for e in score.evidence:
             if e.turn_id != turn['id'] or e.quote not in turn['answer'] or (e.turn_id, e.quote) in quotes:
                 raise HTTPException(502, '评分未引用真实回答或证据重复，请重试评估。')

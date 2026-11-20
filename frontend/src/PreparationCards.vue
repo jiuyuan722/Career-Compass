@@ -18,10 +18,10 @@ const steps = [
 <style scoped>
 .preparation { margin-top: 64px; }
 .preparation-heading { display: flex; justify-content: space-between; align-items: end; gap: 24px; margin-bottom: 36px; }
-.preparation-heading > div > span { font-size: 14px; font-weight: 600; }
+.preparation-heading > div > span { font-size: 15px; font-weight: 600; }
 .preparation-heading h2 { font-size: clamp(30px, 3.1vw, 48px); line-height: 1.2; margin: 20px 0 10px; }
 .preparation-heading p { margin: 0; color: var(--muted); font-size: 17px; }
-.target-count { background: var(--mint-wash); border-radius: 24px; padding: 8px 16px; font-size: 13px; white-space: nowrap; }
+.target-count { background: var(--mint-wash); border-radius: 24px; padding: 8px 16px; font-size: 15px; white-space: nowrap; }
 .preparation-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin: 0; padding: 0; list-style: none; }
 .preparation-grid li { display: flex; flex-direction: column; align-items: start; padding: 30px; min-height: 276px; border: 1px solid var(--line); border-radius: 30px 30px 30px 4px; background: #fff; }
 .preparation-number { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--mint); color: var(--ink); font-size: 16px; font-weight: 700; margin-bottom: 24px; }

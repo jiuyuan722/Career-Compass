@@ -115,17 +115,17 @@ onBeforeUnmount(() => { clearTimeout(timer); document.removeEventListener('point
 
 <style scoped>
 .role-groups { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
-.role-groups button { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--body); background: #f3f5fa; font-size: 12px; }
+.role-groups button { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--body); background: #f3f5fa; font-size: 13px; }
 .role-groups button[aria-pressed=true] { color: var(--accent-ink); background: var(--mint-wash); }
 .multi-select { position: relative; min-width: 0; }
 .multi-select button:focus { outline: none; }
 .multi-select button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .multi-select input:focus { outline: 2px solid var(--mint-line); border-color: var(--focus); }
-.field-label { display: block; margin-bottom: 6px; color: var(--body); font-size: 13px; }
+.field-label { display: block; margin-bottom: 6px; color: var(--body); font-size: 15px; }
 .multi-trigger { display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: space-between; border: 1px solid var(--line); background: white; color: var(--ink); border-radius: 9px; padding: 10px 12px; text-align: left; }
 .multi-trigger[aria-expanded=true] { border-color: var(--focus); box-shadow: 0 0 0 2px var(--mint-wash); }
 .selected-values { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
-.selected-value { max-width: 100%; padding: 3px 7px; border: 1px solid var(--mint-line); border-radius: 6px; color: var(--accent-ink); background: var(--mint-wash); font-size: 12px; overflow-wrap: anywhere; }
+.selected-value { max-width: 100%; padding: 3px 7px; border: 1px solid var(--mint-line); border-radius: 6px; color: var(--accent-ink); background: var(--mint-wash); font-size: 13px; overflow-wrap: anywhere; }
 .select-panel { position: absolute; left: 0; top: 72px; width: max(100%, 360px); max-width: calc(100vw - 40px); z-index: 50; background: white; border: 1px solid var(--line); border-radius: 12px; padding: 14px; box-shadow: 0 12px 36px #17203326; }
 .panel-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .panel-title .link { padding: 0; }
@@ -134,13 +134,13 @@ onBeforeUnmount(() => { clearTimeout(timer); document.removeEventListener('point
 .virtual-options { overflow-y: auto; overscroll-behavior: contain; }
 .virtual-option { display: flex; align-items: center; gap: 8px; position: absolute; width: 100%; height: 40px; padding: 0 9px; text-align: left; background: white; border: 0; border-radius: 5px; color: var(--body); }
 .virtual-option > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.virtual-option small { flex-shrink: 0; font-size: 10px; }
+.virtual-option small { flex-shrink: 0; font-size: 13px; }
 .virtual-option:hover, .virtual-option.focused { background: #f2f5fc; }
 .virtual-option.chosen, .compact-options .chosen { background: var(--mint-wash); color: var(--accent-ink); }
 .compact-options { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; max-height: 320px; overflow-y: auto; }
-.compact-options button { display: flex; align-items: center; justify-content: space-between; gap: 4px; border: 1px solid var(--line); background: white; border-radius: 6px; padding: 7px; text-align: left; color: var(--body); font-size: 12px; }
+.compact-options button { display: flex; align-items: center; justify-content: space-between; gap: 4px; border: 1px solid var(--line); background: white; border-radius: 6px; padding: 7px; text-align: left; color: var(--body); font-size: 13px; }
 .compact-options span { overflow-wrap: anywhere; }
-.select-panel > small { display: block; margin-top: 8px; font-size: 10px; }
+.select-panel > small { display: block; margin-top: 8px; font-size: 13px; }
 .mobile-shade { display: none; }
 @media(max-width: 650px) {
   .mobile-shade { display: block; position: fixed; inset: 0; background: #17203366; z-index: 99; }

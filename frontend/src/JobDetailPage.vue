@@ -95,7 +95,7 @@ const descriptionBlocks = computed(() => formatJobDescription(props.job.descript
 .job-identity p { margin: 7px 0 0; color: var(--body); font-size: 15px; }
 .overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 14px 24px; margin: 26px 0 0; }
 .overview div { min-width: 0; }
-dt { color: var(--muted); font-size: 12px; }
+dt { color: var(--muted); font-size: 13px; }
 dd { margin: 5px 0 0; color: var(--ink); overflow-wrap: anywhere; }
 .overview dd { font-size: 16px; font-weight: 650; }
 .overview .salary-value { color: #16785e; }

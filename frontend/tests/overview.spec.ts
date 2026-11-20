@@ -6,8 +6,8 @@ test('overview guides the student to resume, job search and interview entry poin
   })).ok()).toBe(true)
   await page.goto('/')
   const nav = page.getByRole('navigation', { name: '主导航' })
-  await expect(nav.getByRole('button')).toHaveText(['总览', '我的简历', '岗位推荐', '模拟面试', '就业材料'])
-  await nav.getByRole('button', { name: '总览', exact: true }).click()
+  await expect(nav.getByRole('button')).toHaveText(['首页', '我的简历', '岗位推荐', '模拟面试', '就业材料'])
+  await nav.getByRole('button', { name: '首页', exact: true }).click()
 
   const workflow = page.getByRole('region', { name: '求职准备', exact: true })
   await expect(workflow.getByRole('heading', { name: /让求职的每一步/ })).toBeVisible()
@@ -38,14 +38,14 @@ test('overview guides the student to resume, job search and interview entry poin
   await preparation.getByRole('button', { name: '打开我的简历 →' }).click()
   await expect(page.getByRole('region', { name: '选择简历创建方式' })).toBeVisible()
 
-  await nav.getByRole('button', { name: '总览', exact: true }).click()
+  await nav.getByRole('button', { name: '首页', exact: true }).click()
   await preparation.getByRole('button', { name: '浏览推荐岗位 →' }).click()
   await expect(page.getByRole('heading', { name: '求职期望' })).toBeVisible()
 
-  await nav.getByRole('button', { name: '总览', exact: true }).click()
+  await nav.getByRole('button', { name: '首页', exact: true }).click()
   await preparation.getByRole('button', { name: '开始模拟面试 →' }).click()
   await expect(page.getByRole('heading', { name: '准备好，开始对话。' })).toBeVisible()
-  await nav.getByRole('button', { name: '总览', exact: true }).click()
+  await nav.getByRole('button', { name: '首页', exact: true }).click()
   await page.setViewportSize({ width: 390, height: 844 })
   const mobileColumns = await hero.locator(':scope > div').evaluateAll(elements => elements.map(element => ({ x: element.getBoundingClientRect().x, y: element.getBoundingClientRect().y })))
   expect(mobileColumns[0]!.x).toBe(mobileColumns[1]!.x)

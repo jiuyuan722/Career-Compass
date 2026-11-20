@@ -453,7 +453,7 @@ test('new creates a separate manual resume and list preserves session drafts unt
   const form = page.getByRole('region', { name: '填写简历内容', exact: true })
   await form.getByLabel('简历名称', { exact: true }).fill('未保存甲')
   await form.getByLabel('姓名', { exact: true }).fill('草稿甲')
-  await nav.getByRole('button', { name: '总览', exact: true }).click()
+  await nav.getByRole('button', { name: '首页', exact: true }).click()
   await nav.getByRole('button', { name: '我的简历', exact: true }).click()
   await expect(resumeList(page)).toContainText('未保存')
   await resumeList(page).getByRole('button', { name: '上传简历', exact: true }).click()

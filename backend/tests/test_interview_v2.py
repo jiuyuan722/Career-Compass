@@ -465,3 +465,75 @@ def test_invalid_question_retries_are_bounded_and_preserve_saved_answers(signed,
     worker.work(rid, 'question')
     assert load(app, rid)['modules'][-1] == '反向提问'
     assert load(app, rid)['turns'] == current['turns']
+
+def test_assessment_repairs_invalid_evidence_before_blocking_next_question(monkeypatch):
+    current = record()
+    calls = []
+    def generate(schema, prompt, context, config):
+        calls.append(context)
+        quote = '不在原文' if len(calls) == 1 else context['answer']
+        return v2.EvidenceAssessment(scores=[{'indicator_id':'introduction','raw_score':3,'reason':'回答依据',
+            'evidence':[{'turn_id':context['turn_id'],'quote':quote}]}],suggestion='补充细节')
+    monkeypatch.setattr(llm, 'generate', generate)
+    result = v2.assess(current, 0, None)
+    assert len(calls) == 2
+    assert calls[1]['validation_feedback']
+    assert result['scores'][0]['evidence'][0]['quote'] == current['turns'][0]['answer']
+
+
+def test_assessment_uses_only_current_indicators_and_retries_one_timeout(monkeypatch):
+    calls = []
+    def generate(schema, task, context, config):
+        calls.append(context)
+        assert [item['id'] for item in context['rubric']] == ['introduction']
+        assert 'resume' not in context and 'job' not in context
+        if len(calls) == 1:
+            raise llm.ModelError('timeout', 'timeout', 504)
+        return v2.EvidenceAssessment(scores=[], suggestion='补充回答')
+    monkeypatch.setattr(llm, 'generate', generate)
+    assert v2.assess(record(), 0, None)['scores'] == []
+    assert len(calls) == 2
+
+
+def test_assessment_timeout_retries_are_bounded(monkeypatch):
+    calls = []
+    def generate(*args):
+        calls.append(1)
+        raise llm.ModelError('timeout', 'timeout', 504)
+    monkeypatch.setattr(llm, 'generate', generate)
+    with pytest.raises(llm.ModelError):
+        v2.assess(record(), 0, None)
+    assert len(calls) == 2
+
+
+def test_same_answer_excerpt_can_support_distinct_indicators(monkeypatch):
+    current = record()
+    current['question_snapshots'][0]['indicator_ids'] = ['role', 'contribution']
+    def generate(schema, task, context, config):
+        return v2.EvidenceAssessment(scores=[{'indicator_id':key,'raw_score':3,'reason':'对应指标依据',
+            'evidence':[{'turn_id':context['turn_id'],'quote':context['answer']}]} for key in ['role','contribution']],suggestion='')
+    monkeypatch.setattr(llm, 'generate', generate)
+    assert len(v2.assess(current, 0, None)['scores']) == 2
+
+
+def test_duplicate_excerpt_within_single_indicator_is_rejected(monkeypatch):
+    def generate(schema, task, context, config):
+        evidence={'turn_id':context['turn_id'],'quote':context['answer']}
+        return v2.EvidenceAssessment(scores=[{'indicator_id':'introduction','raw_score':3,'reason':'依据',
+            'evidence':[evidence,evidence]}],suggestion='')
+    monkeypatch.setattr(llm, 'generate', generate)
+    with pytest.raises(HTTPException):
+        v2.assess(record(), 0, None)
+
+
+def test_question_retry_explains_module_indicator_boundary(monkeypatch):
+    calls = []
+    def generate(schema, task, context, config):
+        calls.append(context)
+        if len(calls) > 1:
+            assert 'tools' in context['validation_feedback'] and 'action' in context['validation_feedback']
+        return v2.Question(action='ask',question='请描述项目中的方法。',module=v2.MODULES[1],topic='新项目',
+            indicator_ids=['action','tools'] if len(calls)==1 else ['action'],reference_answer='说明方法',reference_points=['方法'],anchors=v2.ANCHORS)
+    monkeypatch.setattr(llm,'generate',generate)
+    assert v2.ask(record(),0,None)['indicator_ids']==['action']
+    assert len(calls)==2

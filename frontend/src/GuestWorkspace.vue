@@ -102,19 +102,19 @@ onBeforeUnmount(() => controller?.abort())
 .guest-studio { display:grid; grid-template-columns:minmax(0,1.12fr) minmax(0,1fr); gap:24px; max-width:1216px; margin:0 auto; }
 .guest-story { padding:38px; border-radius:30px; background:var(--mint-wash); min-height:535px; display:flex; flex-direction:column; }
 .guest-story h2 { margin:0; font-size:44px; line-height:1.2; letter-spacing:-1.2px; }
-.guest-story > p { color:#56705f; font-size:14px; margin-top:16px; }
+.guest-story > p { color:#56705f; font-size:15px; margin-top:16px; }
 .story-bottom { display:flex; justify-content:space-between; align-items:flex-end; gap:20px; margin-top:auto; padding-top:42px; }
 .story-bottom ul { list-style:none; margin:0; padding:0; display:grid; gap:13px; }
-.story-bottom li { display:flex; align-items:center; gap:13px; font-size:13px; color:#263e2e; }
-.story-bottom li span { font-size:10px; color:#688574; }
+.story-bottom li { display:flex; align-items:center; gap:13px; font-size:15px; color:#263e2e; }
+.story-bottom li span { font-size:13px; color:#688574; }
 .guest-preparation { min-width:0; display:flex; flex-direction:column; padding:34px; border:1px solid #e1e8e3; border-radius:26px; background:white; }
 .guest-preparation h2 { font-size:25px; margin:0; }
 .guest-fields { display:grid; gap:22px; margin:24px 0; }
-.guest-fields label { margin:0; gap:9px; font-size:12px; font-weight:650; }
+.guest-fields label { margin:0; gap:9px; font-size:13px; font-weight:650; }
 .guest-fields .guest-select,.guest-fields :deep(.styled-select > button) { min-height:44px; padding:10px 12px; background:#f8faf8; border:1px solid #e1e8e3; border-radius:9px; }
 .guest-fields :deep(.styled-select > button[aria-expanded=true]) { border-color:var(--focus); }
 .guest-preparation > .primary { margin-top:auto; min-height:50px; gap:10px; }
-.guest-history { align-self:center; font-size:12px; margin-top:8px; }
+.guest-history { align-self:center; font-size:13px; margin-top:8px; }
 @media(max-width:1000px) { .guest-story { padding:28px; }.guest-story h2 { font-size:35px; }.story-bottom :deep(.interview-orb) { width:98px; height:98px; } }
 @media(max-width:700px) { .guest-studio { grid-template-columns:1fr; gap:18px; }.guest-story { min-height:310px; padding:26px; }.guest-story h2 { font-size:32px; }.story-bottom { padding-top:28px; }.story-bottom ul { gap:8px; }.guest-preparation { padding:25px; } }
 </style>

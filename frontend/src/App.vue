@@ -219,7 +219,7 @@ const interview = ref<Interview | null>(null)
 const answer = ref('')
 const mode = ref<'rules' | 'model'>('rules')
 const config = ref({ model_configured: false, model: '', shared_jobs_enabled: false, zzu_publication_enabled: false })
-const nav = computed(() => user.value?.is_admin ? [] : [{ key: 'overview', label: '总览' }, { key: 'resume', label: '我的简历' }, { key: 'recommend', label: '岗位推荐' }, { key: 'interview', label: '模拟面试' }, { key: 'materials', label: '就业材料' }])
+const nav = computed(() => user.value?.is_admin ? [] : [{ key: 'overview', label: '首页' }, { key: 'resume', label: '我的简历' }, { key: 'recommend', label: '岗位推荐' }, { key: 'interview', label: '模拟面试' }, { key: 'materials', label: '就业材料' }])
 
 async function run(task: () => Promise<void>, message: string | null = '正在处理，请稍候…', authentication = false) {
   if (busy.value || initializing.value) return
@@ -610,7 +610,7 @@ onMounted(async () => {
 .resume-actions button { white-space: nowrap; }
 .resume-delete-confirm { margin-top: 20px; padding: 16px; border: 1px solid #f1d4d7; border-radius: 10px; background: #fff6f6; }
 .resume-delete-confirm strong { color: #a82c36; }
-.resume-delete-confirm p { margin: 8px 0 16px; font-size: 13px; line-height: 1.7; }
+.resume-delete-confirm p { margin: 8px 0 16px; font-size: 15px; line-height: 1.7; }
 .resume-delete-confirm .resume-actions { justify-content: flex-end; }
 
 </style>

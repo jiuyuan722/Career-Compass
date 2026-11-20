@@ -168,6 +168,19 @@ test('expectation panel keeps two rows and scrolls remaining expectations with c
   await page.reload()
   await expect(list.locator('.expectation-chip').first()).toContainText('城市：郑州')
   await expect(list.locator('.expectation-chip').first()).not.toHaveCSS('overflow-y', 'auto')
+  await page.evaluate(() => {
+    const summary=document.querySelector('.expectation-chip .expectation-summary')!
+    summary.append(Object.assign(document.createElement('span'), {textContent:'行业：信息传输、软件和信息技术服务业；专业：计算机科学与技术；意向岗位：后端开发 / Java 开发 / Python 开发'}))
+  })
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({width,height:900})
+    const fits=await list.locator('.expectation-chip').first().evaluate(el=>{
+      const card=el.getBoundingClientRect(), summary=el.querySelector('.expectation-summary')!.getBoundingClientRect()
+      return summary.bottom<=card.bottom-10 && el.scrollHeight<=el.clientHeight+1
+    })
+    expect(fits).toBe(true)
+  }
+  await page.setViewportSize({width:1280,height:900})
   const initialHeight = await panel.evaluate(element => element.getBoundingClientRect().height)
   for (let index = 3; index < 5; index++) {
     await page.request.post('/api/v1/job-expectations', { data: { filters: { ...filters, positions: [`Java ${index}`] } } })

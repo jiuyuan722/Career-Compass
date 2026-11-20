@@ -266,12 +266,12 @@ onBeforeUnmount(() => {
 .preflight-button { width:100%; min-height:54px; font-size:16px; font-weight:700; }
 .device-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; margin-top:24px; }
 .local-preview,.checklist { min-width:0; display:grid; align-content:start; gap:16px; padding:28px; background:white; border:1px solid #e1e8e3; border-radius:26px; }
-.local-preview > label { display:grid; gap:8px; font-size:12px; font-weight:600; }
+.local-preview > label { display:grid; gap:8px; font-size:13px; font-weight:600; }
 .device-settings { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; }
-.device-settings label { display:grid; gap:8px; margin:0; font-size:12px; }
+.device-settings label { display:grid; gap:8px; margin:0; font-size:13px; }
 .local-preview > .toggle-row { display:flex; }
 .device-heading h2 { margin:0; font-size:24px; }
-.device-heading p { color:#6e7973; font-size:12px; line-height:1.7; }
+.device-heading p { color:#6e7973; font-size:13px; line-height:1.7; }
 .preview-screen { aspect-ratio:16/10; max-height:260px; display:grid; place-items:center; background:#eff4ef; color:#6e7973; overflow:hidden; border-radius:18px; }
 .preview-screen video { width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
 .toggle-row,.consent { display:flex; align-items:flex-start; gap:8px; line-height:1.5; }
@@ -280,8 +280,8 @@ onBeforeUnmount(() => {
 .ok { color:#13805c; }
 .speaker-check,.mic-check { border-bottom:1px solid var(--line); padding:8px 0 14px; }
 .speaker-heading { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; }
-.speaker-heading > div { display:grid; gap:5px; font-size:13px; }
-.speaker-heading strong { font-size:12px; color:var(--muted); font-weight:500; }
+.speaker-heading > div { display:grid; gap:5px; font-size:15px; }
+.speaker-heading strong { font-size:13px; color:var(--muted); font-weight:500; }
 .speaker-heading strong.ok { color:#13805c; }
 .speaker-heading > button { flex-shrink:0; }
 .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }

@@ -40,7 +40,7 @@ function select(event: Event, parentCode = '') {
 </template>
 
 <style scoped>
-.birthplace-field { min-width: 0; border: 0; margin: 14px 0; padding: 0; color: var(--body); font-size: 13px; }
+.birthplace-field { min-width: 0; border: 0; margin: 14px 0; padding: 0; color: var(--body); font-size: 15px; }
 .birthplace-field legend { padding: 0; margin-bottom: 6px; }
 .birthplace-options { display: flex; flex-wrap: wrap; gap: 6px; }
 .birthplace-options select { flex: 1 1 100px; }

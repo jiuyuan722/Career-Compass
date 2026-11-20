@@ -81,3 +81,28 @@ def test_review_and_delete_require_ownership(client):
     client.post('/api/v1/auth/logout')
     client.post('/api/v1/auth/login', json={'email': 'student@example.com', 'password': 'test-password-123'})
     assert client.get(root).status_code == 200
+
+@pytest.mark.parametrize('target', ['resume', 'job'])
+def test_deleting_resume_or_job_cleans_linked_voice_rows(client, monkeypatch, target):
+    from sqlalchemy import event
+    # Enforce the same referential constraints as the production PostgreSQL DB.
+    @event.listens_for(client.app.state.engine, 'checkout')
+    def enforce_foreign_keys(connection, *_):
+        connection.execute('PRAGMA foreign_keys=ON')
+    monkeypatch.setattr('app.voice_interview.Coordinator.candidates', lambda self: [])
+    saved = saved_interview(client)
+    with client.app.state.sessions() as session:
+        row = session.get(Resource, saved['id'])
+        session.add(VoiceSession(interview_id=row.id, owner_id=row.owner_id, ticket_expires=0, payload={}))
+        session.add(VoiceSubmission(interview_id=row.id, submission_id='submitted', question_index=0, turn_id='turn'))
+        session.commit()
+    resume_id = client.get('/api/v1/resumes').json()[0]['id']
+    job_id = client.get('/api/v1/jobs').json()[0]['id']
+    path = f'/api/v1/resumes/{resume_id}' if target == 'resume' else f'/api/v1/jobs/{job_id}'
+    assert client.delete(path).status_code == 204
+    with client.app.state.sessions() as session:
+        assert session.get(VoiceSession, saved['id']) is None
+        assert session.query(VoiceSubmission).filter_by(interview_id=saved['id']).count() == 0
+        assert session.get(Resource, saved['id']) is None
+    preserved = '/api/v1/jobs' if target == 'resume' else '/api/v1/resumes'
+    assert len(client.get(preserved).json()) == 1

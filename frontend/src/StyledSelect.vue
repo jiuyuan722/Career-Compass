@@ -97,11 +97,11 @@ onBeforeUnmount(() => { document.removeEventListener('pointerdown', outside); wi
 .styled-select-value { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .styled-select-arrow { color:var(--muted); flex-shrink:0; }
 .styled-select-panel { position:fixed; z-index:110; max-width:calc(100vw - 40px); max-height:min(340px,60vh); overflow:auto; padding:5px; border:1px solid var(--line); border-radius:12px; background:#fff; box-shadow:0 12px 36px #17203326; }
-.styled-select-panel button { display:flex; width:100%; min-height:38px; align-items:center; justify-content:space-between; gap:12px; padding:8px 11px; border:0; border-radius:7px; background:#fff; color:var(--body); text-align:left; font-size:13px; }
+.styled-select-panel button { display:flex; width:100%; min-height:38px; align-items:center; justify-content:space-between; gap:12px; padding:8px 11px; border:0; border-radius:7px; background:#fff; color:var(--body); text-align:left; font-size:15px; }
 .styled-select-panel button:hover,.styled-select-panel button.active { background:var(--mint-wash); color:var(--accent-ink); }
 .styled-select-panel button[aria-selected=true] { background:#f0f9e9; color:var(--accent-ink); font-weight:650; }
 .styled-select-panel button:disabled { opacity:.45; cursor:not-allowed; }
-.styled-select-group { padding:8px 11px 4px; color:var(--muted); font-size:11px; font-weight:650; }
+.styled-select-group { padding:8px 11px 4px; color:var(--muted); font-size:13px; font-weight:650; }
 .styled-select.disabled { opacity:.55; }
 @media(max-width:650px) { .styled-select-panel { position:fixed; top:auto; bottom:0; left:0; width:100%; max-width:100%; max-height:70vh; border-radius:16px 16px 0 0; padding:12px 16px max(20px,env(safe-area-inset-bottom)); } }
 </style>

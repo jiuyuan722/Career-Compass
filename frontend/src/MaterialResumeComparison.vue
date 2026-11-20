@@ -105,18 +105,18 @@ onBeforeUnmount(() => controller?.abort())
 
 <style scoped>
 .resume-comparison { margin: 18px 0; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
-.resume-comparison h3 { margin: 0 0 8px; font-size: 14px; }
+.resume-comparison h3 { margin: 0 0 8px; font-size: 15px; }
 .resume-comparison label { margin: 0; color: inherit; font: inherit; }
-.comparison-note { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+.comparison-note { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 .comparison-list { list-style: none; margin: 12px 0 0; padding: 0; }
 .comparison-list li + li { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
-.comparison-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; }
-.comparison-heading span { color: #526746; font-size: 12px; flex-shrink: 0; }
+.comparison-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 15px; }
+.comparison-heading span { color: #526746; font-size: 13px; flex-shrink: 0; }
 .differs .comparison-heading span { color: #98531c; font-weight: 650; }
 .needs_review .comparison-heading span { color: #705c36; }
-.comparison-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 6px 0 0; font-size: 13px; }
-.comparison-values dt { color: var(--muted); font-size: 12px; }
+.comparison-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 6px 0 0; font-size: 15px; }
+.comparison-values dt { color: var(--muted); font-size: 13px; }
 .comparison-values dd { margin: 2px 0 0; overflow-wrap: anywhere; }
-.comparison-list blockquote { margin: 6px 0 0; padding: 6px 8px; background: #f6f8f2; border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; }
+.comparison-list blockquote { margin: 6px 0 0; padding: 6px 8px; background: #f6f8f2; border-radius: 6px; font-size: 13px; overflow-wrap: anywhere; }
 .comparison-action { margin-top: 10px; }
 </style>

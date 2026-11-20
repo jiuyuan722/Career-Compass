@@ -405,12 +405,12 @@ onBeforeUnmount(() => { destroyed = true; if (openingTimer) clearTimeout(opening
 .transcript-field { display:flex; flex:1; margin:0; }
 .transcript-field textarea { min-height:220px; flex:1; resize:vertical; border:0; border-radius:0; padding:8px 0; background:transparent; font-size:16px; line-height:1.9; box-shadow:none; }
 .transcript-field textarea:focus-visible { outline:2px solid #00be80; outline-offset:5px; border-radius:6px; }
-.transcript-footer { display:flex; align-items:center; justify-content:space-between; gap:10px; padding-top:14px; border-top:1px solid #e1e8e3; color:#6e7973; font-size:11px; }
+.transcript-footer { display:flex; align-items:center; justify-content:space-between; gap:10px; padding-top:14px; border-top:1px solid #e1e8e3; color:#6e7973; font-size:13px; }
 .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .voice-status { display: flex; gap: 8px; align-items: center; font-weight: 600; color: #334155; }
 .voice-dot { width: 10px; height: 10px; border-radius: 50%; background: #94a3b8; }
 .voice-dot.live { background: #16a34a; box-shadow: 0 0 0 4px #dcfce7; }
-.voice-consent { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; line-height: 1.6; }
+.voice-consent { display: flex; gap: 8px; align-items: flex-start; font-size: 15px; line-height: 1.6; }
 .voice-consent input { width: auto; flex-shrink: 0; margin-top: 5px; }
 .voice-controls { display: flex; gap: 10px; flex-wrap: wrap; }
 textarea { width: 100%; box-sizing: border-box; }

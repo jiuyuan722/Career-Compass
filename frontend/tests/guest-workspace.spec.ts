@@ -22,7 +22,7 @@ test('visitors can explore every tool and public jobs without personal API calls
   await expect(page.getByRole('button', { name: '登录', exact: true })).toHaveCount(0)
   await page.screenshot({ path: 'test-results/guest-home-desktop.png', fullPage: true })
   const nav = page.getByRole('navigation', { name: '主导航' })
-  await expect(nav.getByRole('button')).toHaveText(['总览', '我的简历', '岗位推荐', '模拟面试', '就业材料'])
+  await expect(nav.getByRole('button')).toHaveText(['首页', '我的简历', '岗位推荐', '模拟面试', '就业材料'])
   await page.getByRole('button', { name: /了解诊断/ }).click()
   await expect(page).toHaveURL(/section=resume/)
   await expect(page.getByRole('heading', { name: '我的简历', exact: true })).toBeVisible()
@@ -52,11 +52,11 @@ test('visitors can explore every tool and public jobs without personal API calls
   expect(privateCalls).toEqual([])
   expect(errors).toEqual([])
   await page.setViewportSize({ width: 390, height: 844 })
-  for (const name of ['总览', '我的简历', '岗位推荐', '模拟面试', '就业材料']) {
+  for (const name of ['首页', '我的简历', '岗位推荐', '模拟面试', '就业材料']) {
     await nav.getByRole('button', { name, exact: true }).click()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
-  await nav.getByRole('button', { name: '总览', exact: true }).click()
+  await nav.getByRole('button', { name: '首页', exact: true }).click()
   await page.screenshot({ path: 'test-results/guest-home-mobile.png', fullPage: true })
 })
 
@@ -74,7 +74,7 @@ test('login from the legacy diagnosis link opens My Resume and logout clears pri
   await page.getByRole('button', { name: '注册并进入', exact: true }).click()
   await expect(page.getByRole('region', { name: '选择简历创建方式' })).toBeVisible({ timeout: 20000 })
   await expect(page).not.toHaveURL(/view=login/)
-  await page.getByRole('navigation').getByRole('button', { name: '总览', exact: true }).click()
+  await page.getByRole('navigation').getByRole('button', { name: '首页', exact: true }).click()
   await expect(page.getByRole('heading', { name: /让求职的每一步/ })).toBeVisible()
   await expect(page.locator('.account-name')).toContainText('访客测试')
   await page.getByRole('button', { name: '账号菜单', exact: true }).click()

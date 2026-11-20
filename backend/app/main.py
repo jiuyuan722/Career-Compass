@@ -712,13 +712,19 @@ def create_app(database_url=None, storage_path=None):
         receipt.source_key = str(payload.request_id)
         return result
     def remove_related(session, user, records, ids):
-        for record in records:
-            if record.kind == 'material':
-                # A comparison reference does not make the uploaded material dependent on the resume.
-                continue
-            p = record.payload
-            if record.id in ids or record.parent_id in ids or p.get('resume_version_id') in ids or p.get('job_id') in ids:
-                session.delete(record)
+        related = [record for record in records if record.kind != 'material' and (
+            record.id in ids or record.parent_id in ids
+            or record.payload.get('resume_version_id') in ids
+            or record.payload.get('job_id') in ids
+        )]
+        interview_ids = [record.id for record in related if record.kind == 'interview']
+        # Voice rows reference the interview resource and must be removed before it.
+        # Run these statements before marking resources deleted to avoid autoflush.
+        if interview_ids:
+            session.execute(delete(VoiceSubmission).where(VoiceSubmission.interview_id.in_(interview_ids)))
+            session.execute(delete(VoiceSession).where(VoiceSession.interview_id.in_(interview_ids)))
+        for record in related:
+            session.delete(record)
     @app.delete('/api/v1/resumes/{resume_id}', status_code=204)
     def delete_resume(resume_id: UUID, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         record = resource(session, user, resume_id, 'resume')

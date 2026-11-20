@@ -104,7 +104,7 @@ defineEmits<{ details: [job: Job]; match: [job: Job]; browse: [] }>();
 }
 .company-name {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
 }
 .job-tags {
   display: flex;
@@ -116,7 +116,7 @@ defineEmits<{ details: [job: Job]; match: [job: Job]; browse: [] }>();
   background: var(--surface);
   border-radius: 5px;
   color: var(--body);
-  font-size: 11px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 .target-match,
@@ -132,7 +132,7 @@ defineEmits<{ details: [job: Job]; match: [job: Job]; browse: [] }>();
 .target-match {
   border-top: 1px solid var(--line);
   padding-top: 12px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--body);
 }
 .target-match strong {
@@ -141,7 +141,7 @@ defineEmits<{ details: [job: Job]; match: [job: Job]; browse: [] }>();
 }
 .target-warning {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: #a15d07;
 }
 .card-footer {
@@ -153,7 +153,7 @@ defineEmits<{ details: [job: Job]; match: [job: Job]; browse: [] }>();
   border: 1px solid var(--mint-line);
   border-radius: 6px;
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: 13px;
 }
 @media (min-width: 1600px) {
   .target-job-grid {

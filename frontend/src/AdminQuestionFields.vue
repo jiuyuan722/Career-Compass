@@ -23,5 +23,5 @@ function switchModule() { question.value.indicator_ids = [indicatorOptions[quest
   </div>
 </template>
 <style scoped>
-.question-fields { display:grid; gap:18px; }.question-fields label { min-width:0; }fieldset { margin:0; border:1px solid #e0e6e2; border-radius:14px; padding:16px; display:flex; flex-wrap:wrap; gap:14px; }fieldset>label:not(.check-inline) { width:100%; }legend { font-size:13px; padding:0 6px; }.check-inline { display:inline-flex; align-items:center; gap:8px; }.check-inline input { width:16px; margin:0; }textarea { resize:vertical; }
+.question-fields { display:grid; gap:18px; }.question-fields label { min-width:0; }fieldset { margin:0; border:1px solid #e0e6e2; border-radius:14px; padding:16px; display:flex; flex-wrap:wrap; gap:14px; }fieldset>label:not(.check-inline) { width:100%; }legend { font-size:15px; padding:0 6px; }.check-inline { display:inline-flex; align-items:center; gap:8px; }.check-inline input { width:16px; margin:0; }textarea { resize:vertical; }
 </style>
