@@ -72,6 +72,11 @@ def to_pdf(data):
         if len(header) < 12 or int.from_bytes(header[10:12], 'little') & 0x100:
             raise ConversionError('DOC 已加密或损坏，请提供可直接打开的文档。')
     command = executable()
+    # Windows launcher wrappers can wait indefinitely in headless environments.
+    # Launch the actual engine and handle its documented profile-bootstrap restart.
+    engine = Path(command).with_name('soffice.bin')
+    if os.name == 'nt' and Path(command).name.lower() in {'soffice.com', 'soffice.exe'} and engine.is_file():
+        command = str(engine)
     try:
         timeout = float(os.getenv('DOC_CONVERSION_TIMEOUT_SECONDS', '45'))
         if not .1 <= timeout <= 120:
@@ -86,24 +91,28 @@ def to_pdf(data):
         source.write_bytes(data)
         options = {'creationflags': subprocess.CREATE_NO_WINDOW | 0x4} if os.name == 'nt' else {'start_new_session': True}
         try:
-            with subprocess.Popen([command, '-env:UserInstallation=' + profile.as_uri(), '--headless', '--norestore', '--convert-to', 'pdf:writer_pdf_Export', '--outdir', str(root), str(source)], cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options) as process:
-                if os.name == 'nt':
-                    from .windows_conversion_job import ConversionJob
-                    owner = ConversionJob(process)
-                else:
-                    owner = nullcontext()
-                with owner as job:
-                    deadline = time.monotonic() + timeout
-                    while process.poll() is None:
-                        if time.monotonic() >= deadline:
-                            stop(process, job)
-                            raise ConversionError('DOC 转换超时，请精简文档或手动补充。')
-                        if output.exists() and output.stat().st_size > MAX_PDF_BYTES:
-                            stop(process, job)
-                            raise ConversionError('DOC 转换结果过大，请精简文档。')
-                        time.sleep(.05)
-                    if process.returncode != 0 or not output.is_file():
-                        raise ConversionError('DOC 转换失败，请核对原文件或手动补充。')
+            deadline = time.monotonic() + timeout
+            for bootstrap_attempt in range(2):
+                with subprocess.Popen([command, '-env:UserInstallation=' + profile.as_uri(), '--headless', '--norestore', '--convert-to', 'pdf:writer_pdf_Export', '--outdir', str(root), str(source)], cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options) as process:
+                    if os.name == 'nt':
+                        from .windows_conversion_job import ConversionJob
+                        owner = ConversionJob(process)
+                    else:
+                        owner = nullcontext()
+                    with owner as job:
+                        while process.poll() is None:
+                            if time.monotonic() >= deadline:
+                                stop(process, job)
+                                raise ConversionError('DOC 转换超时，请精简文档或手动补充。')
+                            if output.exists() and output.stat().st_size > MAX_PDF_BYTES:
+                                stop(process, job)
+                                raise ConversionError('DOC 转换结果过大，请精简文档。')
+                            time.sleep(.05)
+                        if process.returncode == 81 and bootstrap_attempt == 0:
+                            continue
+                        if process.returncode != 0 or not output.is_file():
+                            raise ConversionError('DOC 转换失败，请核对原文件或手动补充。')
+                break
             if output.stat().st_size > MAX_PDF_BYTES:
                 raise ConversionError('DOC 转换结果过大，请精简文档。')
             result = output.read_bytes()

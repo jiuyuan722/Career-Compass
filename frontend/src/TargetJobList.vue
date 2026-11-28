@@ -4,7 +4,7 @@ import { jobSourceUrl, openJobSource } from "./jobSource";
 import type { Job } from "./api";
 
 defineProps<{ jobs: Job[]; disabled: boolean }>();
-defineEmits<{ details: [job: Job]; match: [job: Job]; browse: [] }>();
+defineEmits<{ details: [job: Job]; match: [job: Job]; browse: []; remove: [job: Job] }>();
 </script>
 
 <template>
@@ -51,7 +51,7 @@ defineEmits<{ details: [job: Job]; match: [job: Job]; browse: [] }>();
               查看匹配
             </button>
           </div>
-          <div class="card-footer">
+          <div class="card-footer"><button type="button" class="detail-button" :disabled="disabled" @click="$emit('remove', job)">删除岗位</button>
             <small>{{
               job.source_snapshot?.published_at || "发布日期未提供"
             }}</small>

@@ -26,11 +26,13 @@ test('My Resume switches the preview, keeps editing and stacks diagnosis on mobi
     await expect(list.getByRole('button', { name: '开始诊断', exact: true })).toBeEnabled()
   }
   await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.evaluate(() => window.scrollTo(0, 0))
   const desktopPreview = (await preview.boundingBox())!
   const desktopDiagnosis = (await diagnosis.boundingBox())!
   expect(desktopPreview.x + desktopPreview.width).toBeLessThan(desktopDiagnosis.x)
   const toolbar = (await page.getByRole('region', { name: '简历操作', exact: true }).boundingBox())!
-  expect(toolbar.y).toBeCloseTo(desktopDiagnosis.y)
+  expect(toolbar.y).toBeGreaterThanOrEqual(desktopPreview.y)
+  expect(toolbar.y + toolbar.height).toBeLessThan(desktopPreview.y + desktopPreview.height)
   await page.screenshot({ path: 'test-results/resume-showcase-desktop.png', fullPage: true })
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

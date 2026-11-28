@@ -537,3 +537,15 @@ def test_question_retry_explains_module_indicator_boundary(monkeypatch):
     monkeypatch.setattr(llm,'generate',generate)
     assert v2.ask(record(),0,None)['indicator_ids']==['action']
     assert len(calls)==2
+
+
+def test_final_review_allows_shared_evidence_for_distinct_mapped_indicators(monkeypatch):
+    current=record()
+    current['question_snapshots'][0]['indicator_ids']=['role','contribution']
+    def generate(schema,task,context,config):
+        turn=context['turns'][0]
+        return v2.EvidenceAssessment(scores=[{'indicator_id':key,'raw_score':3,'reason':'对应指标依据',
+            'evidence':[{'turn_id':turn['id'],'quote':turn['answer']}]} for key in ['role','contribution']])
+    monkeypatch.setattr(llm,'generate',generate)
+    result=v2.final_assessment(current,None)
+    assert sum(x['status']=='evaluated' for x in result['indicators'])==2

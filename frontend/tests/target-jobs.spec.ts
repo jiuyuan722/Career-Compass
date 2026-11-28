@@ -38,43 +38,11 @@ test('target jobs show cards without a side form and preserve review and deletio
   await expect(card).not.toContainText('undefined')
   await expect(card).toHaveCSS('border-top-style', 'solid')
   await page.screenshot({ path: 'test-results/target-jobs-desktop.png', fullPage: true })
-  await card.getByRole('button', { name: '查看详细信息', exact: true }).click()
-  const details = page.getByRole('article', { name: '岗位详情' })
-  await expect(details).toBeVisible()
-  await expect(details).toContainText('岗位描述 JD')
-  await expect(details).toContainText('Java；SQL')
-  await expect(details.locator('.overview > div')).toHaveCount(1)
-  await expect(details.locator('.overview')).toContainText('郑州')
-  await expect(details.locator('.overview')).not.toContainText('未提供')
-  await expect(details.locator('.below-section')).toHaveCount(0)
-  await expect(details.locator('.detail-actions').getByRole('button')).toHaveCount(2)
-  await expect(page.getByLabel('岗位描述 JD', { exact: true })).toHaveCount(0)
-  await expect(details.getByRole('button', { name: '核对岗位要求', exact: true })).toHaveCount(0)
-  await expect(details.getByRole('button', { name: '确认用于面试' })).toHaveCount(0)
-  await expect(details.getByRole('button', { name: '编辑岗位信息' })).toHaveCount(0)
-  await page.screenshot({ path: 'test-results/target-job-detail-desktop.png', fullPage: true })
-  await details.getByRole('button', { name: '返回', exact: true }).click()
-  await page.reload()
-  await page.goto('/?section=jobs')
-  await expect(card).toContainText('Java 开发工程师')
-  await expect(page.getByLabel('岗位描述 JD', { exact: true })).toHaveCount(0)
-  await page.setViewportSize({ width: 390, height: 844 })
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: 'test-results/target-jobs-mobile.png', fullPage: true })
-  await card.getByRole('button', { name: '查看详细信息', exact: true }).click()
-  await expect(details).toBeVisible()
-  const description = await details.locator('.description').boundingBox()
-  const aside = await details.locator('.detail-aside').boundingBox()
-  expect(description).not.toBeNull()
-  expect(aside).not.toBeNull()
-  expect(aside!.y).toBeGreaterThan(description!.y + description!.height - 1)
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: 'test-results/target-job-detail-mobile.png', fullPage: true })
-  await details.getByRole('button', { name: '返回', exact: true }).click()
-  await expect(details).not.toBeVisible()
-  await card.getByRole('button', { name: '查看详细信息', exact: true }).click()
+  await expect(card.getByRole('button', { name: '查看详细信息', exact: true })).toBeDisabled()
+  await page.setViewportSize({width:390,height:844})
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
   page.once('dialog', dialog => dialog.accept())
-  await details.getByRole('button', { name: '删除岗位', exact: true }).click()
+  await card.getByRole('button', { name: '删除岗位', exact: true }).click()
   await expect(card).toHaveCount(0)
   await expect(page.getByRole('heading', { name: '新增目标岗位', exact: true })).toHaveCount(0)
 })
@@ -137,62 +105,15 @@ test('target card actions align across cards with different company details', as
   }
 })
 
-test('job detail prioritizes available fields and flags unreadable JD', async ({ page }) => {
-  await page.request.post('/api/v1/auth/register', { data: { username: `job-detail-quality-${Date.now()}`, password: 'workflow-test-123' } })
-  const sourceUrl = 'https://job.zzu.edu.cn/job/view/id/quality-test'
-  await page.route('**/api/v1/shared-jobs', route => route.fulfill({ json: [{
-    id: 'quality-test', title: '数据开发工程师', company: '示例单位', location: '郑州',
-    salary: '', education: '', category: 'full_time', major: '计算机科学',
-    industry: '信息技术', job_function: '软件开发', experience: '不限',
-    description: '不可读的特殊字符正文', description_quality: 'obfuscated',
-    source: '郑州大学就业网', source_url: sourceUrl, published_at: '2026-10-27',
-    last_checked_at: '2026-10-28', status: 'published', active: true,
-  }] }))
-  await page.goto('/')
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '岗位推荐', exact: true }).click()
-  await page.locator('.job-catalog-card').getByRole('button', { name: '查看详细信息' }).click()
-  const details = page.getByRole('article', { name: '岗位详情' })
-  await expect(details.locator('.overview > div')).toHaveCount(2)
-  await expect(details.locator('.overview')).toContainText('郑州')
-  await expect(details.locator('.overview')).not.toContainText('未提供')
-  await expect(details.locator('.below-section').first()).toContainText('计算机科学')
-  await expect(details.locator('.below-section').last()).toContainText('2026-10-27')
-  await expect(details.locator('.detail-aside')).not.toContainText('计算机科学')
-  await expect(details.locator('.detail-aside')).not.toContainText('2026-10-27')
-  await expect(details.locator('.description')).toContainText('岗位描述尚未完整解析')
-  await expect(details.locator('.description')).not.toContainText('不可读的特殊字符正文')
-  await expect(details.getByRole('link', { name: '查看原始岗位' })).toHaveAttribute('href', sourceUrl)
-  await expect(details.getByRole('link', { name: '查看原始岗位' })).toHaveCSS('background-color', 'rgb(8, 10, 9)')
-  await expect(details.getByRole('button', { name: '添加为目标' })).toBeVisible()
-  await details.getByRole('button', { name: '返回' }).click()
-  await expect(page.locator('.job-catalog-card')).toHaveCount(1)
-})
-
-test('numbered JD keeps source sections and places other conditions below it', async ({ page }) => {
-  await page.request.post('/api/v1/auth/register', { data: { username: `job-detail-numbered-${Date.now()}`, password: 'workflow-test-123' } })
-  await page.route('**/api/v1/shared-jobs', route => route.fulfill({ json: [{
-    id: 'numbered-job', title: 'Java 开发工程师', company: '示例单位', location: '郑州',
-    salary: '8000-12000', education: '本科', category: 'full_time', major: '软件工程',
-    description: '岗位职责 1.开发服务 2.维护系统 任职要求 1、熟悉 Java 2、熟悉 SQL',
-    description_quality: 'plain', source: '郑州大学就业网', source_url: 'https://job.zzu.edu.cn/job/view/id/numbered',
-    status: 'published', active: true,
-  }] }))
-  await page.goto('/')
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '岗位推荐', exact: true }).click()
-  await page.locator('.job-catalog-card').getByRole('button', { name: '查看详细信息' }).click()
-  const details = page.getByRole('article', { name: '岗位详情' })
-  const blocks = details.locator('.jd-block')
-  await expect(blocks).toHaveCount(2)
-  await expect(blocks.first().getByRole('heading', { name: '岗位职责' })).toBeVisible()
-  await expect(blocks.first().locator('li')).toHaveText(['开发服务', '维护系统'])
-  await expect(blocks.last().getByRole('heading', { name: '任职要求' })).toBeVisible()
-  await expect(blocks.last().locator('li')).toHaveText(['熟悉 Java', '熟悉 SQL'])
-  const jd = await details.locator('.jd-content').boundingBox()
-  const other = await details.locator('.below-section').first().boundingBox()
-  expect(jd).not.toBeNull()
-  expect(other).not.toBeNull()
-  expect(other!.y).toBeGreaterThan(jd!.y + jd!.height - 1)
-  await expect(details.locator('.detail-aside')).not.toContainText('软件工程')
-  await expect(details.locator('.detail-actions').getByRole('button', { name: '添加为目标' })).toBeVisible()
-  await expect(details.locator('.detail-actions').getByRole('link', { name: '查看原始岗位' })).toHaveCSS('background-color', 'rgb(8, 10, 9)')
+test('job cards open the source without rendering the retired local detail page', async ({ page }) => {
+  await page.request.post('/api/v1/auth/register',{data:{username:`source-detail-${Date.now()}`,password:'workflow-test-123'}})
+  const source='https://careers.example.com/java'
+  await page.route('**/api/v1/shared-jobs',route=>route.fulfill({json:[{id:'source-job',title:'Java 开发',company:'测试企业',location:'郑州',category:'full_time',description:'熟悉Java',description_quality:'plain',source_url:source}]}))
+  await page.goto('/?section=recommend')
+  await page.context().route(source,route=>route.fulfill({body:'source page'}))
+  const popup=page.waitForEvent('popup')
+  await page.locator('.job-catalog-card').getByRole('button',{name:'查看详细信息',exact:true}).click()
+  const opened=await popup
+  await opened.waitForURL(source)
+  await expect(page.getByRole('article',{name:'岗位详情'})).toHaveCount(0)
 })

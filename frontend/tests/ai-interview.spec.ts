@@ -149,6 +149,11 @@ test('voice interview checks devices before creating a session and begins with s
       ...['mic-first', 'mic-second'].map((deviceId, index) => ({ deviceId, kind: 'audioinput', label: `测试麦克风 ${index + 1}`, groupId: deviceId })),
     ] })
     Object.defineProperty(media, 'getUserMedia', { value: async (constraints: MediaStreamConstraints) => {
+      if (!constraints.audio && constraints.video) {
+        const canvas=document.createElement('canvas');canvas.width=640;canvas.height=480
+        canvas.getContext('2d')!.fillRect(0,0,640,480)
+        return canvas.captureStream(10)
+      }
       if (!constraints.audio) return getUserMedia(constraints)
       const selected = typeof constraints.audio === 'object' ? constraints.audio.deviceId : undefined
       const deviceId = typeof selected === 'object' && 'exact' in selected ? String(selected.exact) : 'mic-first'
@@ -236,7 +241,7 @@ test('voice interview checks devices before creating a session and begins with s
       } else if (event.type === 'retry') {
         ws.send(JSON.stringify({ type: 'interview', interview: { ...createdInterview, pending_question: true } }))
         finishQuestion = () => ws.send(JSON.stringify({ type: 'interview', interview: { ...createdInterview,
-          pending_question: false, questions: ['请做一个简短的自我介绍。','请说明你的项目验证方法。'],
+          question_index: 2, pending_question: false, questions: ['请做一个简短的自我介绍。','请介绍项目中最困难的问题。','请说明你的项目验证方法。'],
         } }))
       } else if (event.type === 'text_answer') {
         submitted.push(event.text)
@@ -412,6 +417,9 @@ test('voice interview checks devices before creating a session and begins with s
   finishQuestion()
   await expect(stage).toContainText('请说明你的项目验证方法。')
   await expect(generating).toHaveCount(0)
+  await expect(page.getByLabel('实时转写')).toBeEditable()
+  await page.getByLabel('实时转写').fill('第三题仍然能够继续回答。')
+  await expect(controls.getByRole('button',{name:'回答结束',exact:true})).toBeEnabled()
   await page.getByRole('button', { name: '结束面试' }).first().click()
   const exitDialog = page.getByRole('dialog', { name: '结束面试' })
   await expect(exitDialog.getByRole('button', { name: '完成并查看复盘' })).toBeVisible()

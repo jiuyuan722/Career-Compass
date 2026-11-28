@@ -373,3 +373,25 @@ def test_voice_migration_round_trip_preserves_existing_account(tmp_path, monkeyp
     with engine.connect() as connection:
         assert connection.execute(text("SELECT name FROM users WHERE id='old-user'")).scalar() == '原有用户'
     engine.dispose()
+
+@pytest.mark.parametrize('action', ['discard', 'complete'])
+def test_exit_recovers_from_ai_error_and_respects_foreign_keys(client, voice, action):
+    from sqlalchemy import event
+    from app.database import Resource, VoiceSession
+    @event.listens_for(client.app.state.engine, 'checkout')
+    def foreign_keys(connection, *_):
+        connection.execute('PRAGMA foreign_keys=ON')
+    rid=voice['id']
+    with client.app.state.sessions() as session:
+        record=session.get(Resource,rid)
+        record.payload={**record.payload,'voice_error':'question_failed','voice_error_code':'validation'}
+        session.commit()
+    result=client.post(f'/api/v1/interviews/{rid}/exit',json={'action':action})
+    assert result.status_code==200
+    if action=='discard':
+        with client.app.state.sessions() as session:
+            assert session.get(Resource,rid) is None
+            assert session.get(VoiceSession,rid) is None
+    else:
+        assert result.json()['status']=='reviewing'
+        assert not result.json().get('voice_error')

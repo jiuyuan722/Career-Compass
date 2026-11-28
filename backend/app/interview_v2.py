@@ -266,26 +266,43 @@ def calculate(record, final_scores=None):
 
 
 def final_assessment(record, config):
+    feedback = ''
+    for attempt in range(3):
+        try:
+            return _final_assessment(record, config, feedback)
+        except llm.ModelError as error:
+            if error.code not in {'invalid_output', 'incomplete_output', 'empty_output'} or attempt == 2:
+                raise
+            feedback = '上次输出格式不正确，请返回完整评分结构。'
+        except HTTPException as error:
+            if error.status_code != 502 or attempt == 2:
+                raise
+            feedback = str(error.detail)
+
+
+def _final_assessment(record, config, feedback):
     evidence_turns = [t for t in record['turns'] if not t.get('kind') == 'reverse']
     if not evidence_turns:
         return {**calculate(record, []), 'strengths': [], 'improvements': [], 'suggestions': []}
     result = llm.generate(EvidenceAssessment,
         '你是最终证据评分员。按各指标汇总全部已提交回答的有效证据，形成一次最终原始分。'
         '不平均逐题分数，不因追问次数增加权重。没有证据的指标不输出。'
-        '证据必须是相应turn_id回答的连续原文；同一原文不能在多个指标重复加分。'
+        '证据必须是相应turn_id回答的连续原文；同一段原文可以支撑不同指标，但同一指标内不得重复引用。'
         '只能使用题目前冻结的标准和权重。自我介绍整体评价，工具实操仅口述。'
         '不评价反向提问。参考答案不是唯一正确答案，专业存疑但有证据可给估计分。',
         {**legacy.context(record['job_snapshot'], record['resume_snapshot']), 'rubric': record['rubric'],
-         'question_snapshots': record['question_snapshots'], 'turns': evidence_turns}, config)
+         'question_snapshots': record['question_snapshots'], 'turns': evidence_turns,
+         'validation_feedback': feedback}, config)
     ids = {i['id'] for i in record['rubric']}
     answers = {t['id']: t['answer'] for t in evidence_turns}
     mapped = {t['id']: set(record['question_snapshots'][i]['indicator_ids'])
               for i, t in enumerate(record['turns']) if t.get('kind') != 'reverse'}
-    seen, quotes = set(), set()
+    seen = set()
     for score in result.scores:
         if score.indicator_id not in ids or score.indicator_id in seen:
             raise HTTPException(502, '复盘评分指标无效，请重试。')
         seen.add(score.indicator_id)
+        quotes = set()
         for e in score.evidence:
             if (e.turn_id not in answers or e.quote not in answers[e.turn_id]
                     or score.indicator_id not in mapped[e.turn_id] or (e.turn_id, e.quote) in quotes):

@@ -319,8 +319,7 @@ def install(app, current_user, db):
         row = session.get(VoiceSession, str(rid))
         if payload.action == 'discard':
             session.execute(delete(VoiceSubmission).where(VoiceSubmission.interview_id == str(rid)))
-            if row:
-                session.delete(row)
+            session.execute(delete(VoiceSession).where(VoiceSession.interview_id == str(rid)))
             session.delete(record)
             return {'action': 'discarded', 'id': str(rid)}
         data = deepcopy(record.payload)
@@ -340,6 +339,8 @@ def install(app, current_user, db):
             data['completion_reason'] = None
             record.payload = data
             return view(data)
+        for key in ('voice_error', 'voice_error_code', 'voice_error_message'):
+            data.pop(key, None)
         data.update(status='reviewing', pending_finish=True, pending_question=False, pending_closing=False,
                     completion_reason='user', early_end=True, resumable=False,
                     elapsed_seconds=checkpoint['elapsed_seconds'])
