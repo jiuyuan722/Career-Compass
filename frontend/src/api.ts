@@ -37,10 +37,26 @@ export function errorMessage(detail: unknown): string {
   if (Array.isArray(detail)) return detail.map(d => typeof d?.msg === 'string' ? d.msg : '输入格式不正确').join('；')
   return '请求失败，请稍后重试'
 }
+let unauthorizedHandler: (() => void) | null = null
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler
+}
+export function safeExternalUrl(url?: string | null): string | undefined {
+  if (!url) return undefined
+  try {
+    const parsed = new URL(url.trim())
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : undefined
+  } catch {
+    return undefined
+  }
+}
 async function request(path: string, options: RequestInit = {}) {
   const response = await fetch(`/api/v1${path}`, { credentials: 'same-origin', ...options, headers: options.body instanceof FormData ? options.headers : { 'Content-Type': 'application/json', ...options.headers } })
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
+    if (response.status === 401 && path !== '/auth/login' && path !== '/auth/register' && path !== '/auth/me') {
+      unauthorizedHandler?.()
+    }
     throw new Error(errorMessage(data.detail))
   }
   return response
@@ -91,17 +107,27 @@ export async function uploadResume(form: FormData, onParsingStart: () => void): 
   const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
   if (!reader) throw new Error('未收到简历解析结果，请检查简历列表后重试。')
   let pending = ''
+  const consume = (line: string): Resume | undefined => {
+    if (!line.trim()) return undefined
+    const event: ResumeUploadEvent = JSON.parse(line)
+    if ('detail' in event) throw new Error(errorMessage(event.detail))
+    if ('resume' in event) return event.resume
+    if (event.progress === 25) onParsingStart()
+    return undefined
+  }
   try {
     while (true) {
       const chunk = await reader.read()
-      if (chunk.done) throw new Error('未收到简历解析结果，请检查简历列表后重试。')
+      if (chunk.done) {
+        const result = consume(pending)
+        if (result) return result
+        throw new Error('未收到简历解析结果，请检查简历列表后重试。')
+      }
       const lines = (pending + chunk.value).split('\n')
       pending = lines.pop() ?? ''
       for (const line of lines) {
-        const event: ResumeUploadEvent = JSON.parse(line)
-        if ('detail' in event) throw new Error(errorMessage(event.detail))
-        if ('resume' in event) return event.resume
-        if (event.progress === 25) onParsingStart()
+        const result = consume(line)
+        if (result) return result
       }
     }
   } finally {

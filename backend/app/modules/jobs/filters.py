@@ -1,6 +1,8 @@
 """Explicit job constraints, independent of resume evidence ranking."""
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+BEIJING_TZ = timezone(timedelta(hours=8))
 
 from app.modules.jobs.roles import position_matches
 
@@ -92,10 +94,11 @@ def meets_constraints(job, criteria):
             return False
     if criteria.published_days:
         try:
-            published = datetime.fromisoformat(job.get('published_at', '')).date()
+            parsed = datetime.fromisoformat(job.get('published_at', ''))
+            published = parsed.astimezone(BEIJING_TZ).date() if parsed.tzinfo else parsed.date()
         except (TypeError, ValueError):
             return False
-        age = (datetime.now(timezone.utc).date() - published).days
+        age = (datetime.now(BEIJING_TZ).date() - published).days
         if not 0 <= age <= criteria.published_days:
             return False
     return True

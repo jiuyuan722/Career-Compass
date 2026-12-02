@@ -5,7 +5,7 @@ import json
 import os
 import secrets
 import time
-from contextlib import suppress
+from contextlib import aclosing, suppress
 from copy import deepcopy
 from typing import Literal
 from uuid import UUID, uuid4
@@ -87,7 +87,9 @@ class Coordinator:
     def candidates(self):
         with self.sessions() as session:
             return list(session.scalars(select(Resource.id).where(
-                Resource.kind == 'interview', Resource.payload['status'].as_string() != 'completed',
+                Resource.kind == 'interview',
+                Resource.payload['status'].as_string() != 'completed',
+                Resource.payload['voice_error'].as_string().is_(None),
                 (Resource.id.in_(select(VoiceSession.interview_id))) |
                 (Resource.payload['scoring_version'].as_string() == interview_v2.VERSION))))
 
@@ -95,7 +97,10 @@ class Coordinator:
         """周期调度逐题评估、下一题和总结角色，每场次同一角色只保留一个活动任务。"""
         try:
             while True:
-                for rid in await asyncio.to_thread(self.candidates):
+                active_ids = set(await asyncio.to_thread(self.candidates))
+                for key in [k for k, task in self.jobs.items() if task.done() and k[0] not in active_ids]:
+                    self.jobs.pop(key, None)
+                for rid in active_ids:
                     for role in ('assess', 'question', 'summary'):
                         key = (rid, role)
                         if key not in self.jobs or self.jobs[key].done():
@@ -539,16 +544,17 @@ def install(app, current_user, db):
                 await emit('audio_start', sample_rate=16000, generation=data['generation'], purpose=purpose,
                            text=question_text if opening else '')
                 total = 0
-                async for chunk in speech.synthesize(question_text, config):
-                    # Check ownership on every chunk; an older connection must not keep playing.
-                    latest, _ = access()
-                    if latest['state'] not in {'synthesizing', 'speaking'}:
-                        break
-                    total += len(chunk)
-                    if total > 16000 * 2 * 120:
-                        raise HTTPException(422, '问题播报过长。')
-                    async with send_lock:
-                        await ws.send_bytes(chunk)
+                async with aclosing(speech.synthesize(question_text, config)) as stream:
+                    async for chunk in stream:
+                        # Check ownership on every chunk; an older connection must not keep playing.
+                        latest, _ = access()
+                        if latest['state'] not in {'synthesizing', 'speaking'}:
+                            return
+                        total += len(chunk)
+                        if total > 16000 * 2 * 120:
+                            raise HTTPException(422, '问题播报过长。')
+                        async with send_lock:
+                            await ws.send_bytes(chunk)
                 access(lambda d, r: d.update(audio_duration=total / 32000, audio_complete=True))
                 await emit('audio_end', purpose=purpose)
             elif kind == 'text_closing':
@@ -580,15 +586,16 @@ def install(app, current_user, db):
                 await emit('audio_start', sample_rate=16000, generation=data['generation'], purpose='closing')
                 total = 0
                 try:
-                    async for chunk in speech.synthesize(closing_text, config):
-                        latest, _ = access()
-                        if latest['state'] not in {'synthesizing', 'speaking'}:
-                            break
-                        total += len(chunk)
-                        if total > 16000 * 2 * 30:
-                            raise HTTPException(422, '结束语播报过长。')
-                        async with send_lock:
-                            await ws.send_bytes(chunk)
+                    async with aclosing(speech.synthesize(closing_text, config)) as stream:
+                        async for chunk in stream:
+                            latest, _ = access()
+                            if latest['state'] not in {'synthesizing', 'speaking'}:
+                                return
+                            total += len(chunk)
+                            if total > 16000 * 2 * 30:
+                                raise HTTPException(422, '结束语播报过长。')
+                            async with send_lock:
+                                await ws.send_bytes(chunk)
                 except Exception:
                     def skip_closing(d, record):
                         d.update(state='finished', audio_complete=False)
@@ -749,6 +756,8 @@ def install(app, current_user, db):
             try:
                 await handle(event)
             except (HTTPException, StaleDataError, IntegrityError) as error:
+                with suppress(Exception):
+                    access(lambda d, r: d.update(state='paused') if d.get('state') == 'finalizing' else None)
                 await emit('error', code='invalid_state', message=error.detail if isinstance(error, HTTPException) else '会话已更新，请重连。')
             except Exception:
                 with suppress(Exception):
@@ -774,25 +783,38 @@ def install(app, current_user, db):
                     audio = message['bytes']
                     window_bytes += len(audio)
                     if len(audio) > 16384 or len(audio) % 2 or window_bytes > 128000:
-                        raise HTTPException(422, '音频格式或发送速率超限。')
+                        await emit('error', code='invalid_audio', message='音频格式或发送速率超限。')
+                        continue
                     if data['state'] != 'listening' or not recognition:
                         await emit('error', code='invalid_state', message='请等待问题播报结束后回答。')
                         continue
                     max_bytes = int(os.getenv('SPEECH_MAX_AUDIO_MINUTES', '120')) * 60 * 32000
                     if data['usage']['input_bytes'] + len(audio) > max_bytes:
-                        raise HTTPException(422, '本场语音时长达到上限，请结束面试。')
+                        await stop_recognition()
+                        access(lambda d, r: d.update(state='paused'))
+                        await emit('error', code='limit_reached', message='本场语音时长达到上限，请结束面试。')
+                        continue
                     if data['audio_bytes'] + len(audio) > 600 * 32000:
-                        raise HTTPException(422, '本次回答超过 10 分钟，请先提交。')
+                        await stop_recognition()
+                        access(lambda d, r: d.update(state='paused'))
+                        await emit('error', code='answer_limit', message='本次回答超过 10 分钟，已暂停录音，请先提交。')
+                        continue
                     def used(d, r):
                         d['audio_bytes'] += len(audio)
                         d['usage']['input_bytes'] += len(audio)
                     access(used)
-                    await asyncio.wait_for(recognition.send(audio), 5)
+                    try:
+                        await asyncio.wait_for(recognition.send(audio), 5)
+                    except HTTPException as exc:
+                        await stop_recognition()
+                        access(lambda d, r: d.update(state='paused'))
+                        await emit('error', code='answer_limit', message=exc.detail)
                     continue
                 raw = message.get('text', '')
                 window_events += 1
                 if len(raw) > 16000 or window_events > 30:
-                    raise HTTPException(422, '控制事件过大或过于频繁。')
+                    await emit('error', code='rate_limited', message='控制事件过大或过于频繁。')
+                    continue
                 try:
                     event = json.loads(raw)
                     if not isinstance(event, dict):

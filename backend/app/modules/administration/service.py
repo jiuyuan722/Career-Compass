@@ -49,6 +49,9 @@ class Service:
                             merged.update({key: value for key, value in preserve.items() if value is not None})
                         if old.get('status') == 'published':
                             merged['status'] = 'published'
+                        elif old.get('status') == 'inactive':
+                            merged['status'] = 'inactive'
+                            merged['active'] = False
                         existing.payload = job_matching.prepare_job(merged, old)
                         existing.updated_at = stamp
                         updated += 1
@@ -144,6 +147,9 @@ class Service:
     def start_zzu_sync(self, background_tasks: BackgroundTasks, limit_per_category: int, user, session):
         if not 1 <= limit_per_category <= 20:
             raise HTTPException(422, '每类岗位采集数量须在 1 到 20 之间')
+        active_run = session.scalar(select(JobSyncRun.id).where(JobSyncRun.status.in_(['queued', 'running'])))
+        if active_run:
+            raise HTTPException(409, '已有同步任务正在进行，请稍后再试')
         run = JobSyncRun(id=identifier(), initiated_by=user.id, status='queued', started_at=now(), completed_at=None, result={})
         session.add(run)
         session.flush()

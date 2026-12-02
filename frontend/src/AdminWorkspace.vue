@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { api, json, categoryName } from './api'
+import { api, json, jobCategoryName } from './api'
 import type { SharedJob } from './api'
 import StyledSelect from './StyledSelect.vue'
 import AdminQuestionFields from './AdminQuestionFields.vue'
@@ -137,7 +137,10 @@ function resetPassword(user: AdminAccount) {
     temporaryPassword.value={username:user.username,password:result.temporary_password}
   },'临时密码已生成，请转交用户')
 }
-async function loadImports() { tasks.value=await api<ImportTask[]>(`/admin/question-imports?page=${importPage.value}`) }
+async function loadImports() {
+  const next = await api<ImportTask[]>(`/admin/question-imports?page=${importPage.value}`)
+  if (!disposed && importView.value) tasks.value = next
+}
 function showImports() { importView.value=true;questionDraft.value=null;task.value=null;issue.value=null;void mutate(loadImports,'') }
 function selectFile(event: Event) { uploadFile.value=(event.target as HTMLInputElement).files?.[0]||null }
 function upload() { return mutate(async()=>{
@@ -157,9 +160,9 @@ function retryItem() { return mutate(async()=>{
 },'已重新排队') }
 function resolve(action: string, conflict?: BankQuestion) { return mutate(async()=>{
   if(action==='replace' && !window.confirm('用核对后的内容替换已有题目？历史面试不受影响。')) return
-  task.value=await api<ImportTask>(`/admin/question-imports/${task.value!.id}/items/${issue.value!.id}/resolve`,json('POST',{
-    revision:task.value!.revision,action,candidate:questionBody(candidate.value),target_id:conflict?.id,target_version:conflict?.version,
-  }));issue.value=null;await loadImports()
+  const payload: Record<string, unknown> = { revision: task.value!.revision, action, target_id: conflict?.id, target_version: conflict?.version }
+  if (action !== 'keep') payload.candidate = questionBody(candidate.value)
+  task.value=await api<ImportTask>(`/admin/question-imports/${task.value!.id}/items/${issue.value!.id}/resolve`,json('POST',payload));issue.value=null;await loadImports()
 }) }
 async function downloadIssues() { await mutate(async()=>{
   const response=await fetch(`/api/v1/admin/question-imports/${task.value!.id}/issues`)
@@ -169,7 +172,14 @@ async function downloadIssues() { await mutate(async()=>{
 async function refreshTasks() {
   if(disposed||polling||busy.value||!importView.value||issue.value||document.visibilityState==='hidden') return
   polling=true
-  try { if(task.value&&['queued','running'].includes(task.value.status)) task.value=await api<ImportTask>(`/admin/question-imports/${task.value.id}`);await loadImports() }
+  try {
+    if (task.value && ['queued','running'].includes(task.value.status)) {
+      const currentId = task.value.id
+      const updated = await api<ImportTask>(`/admin/question-imports/${currentId}`)
+      if (!disposed && importView.value && task.value?.id === currentId) task.value = updated
+    }
+    await loadImports()
+  }
   catch { /* Keep the last durable result; explicit refresh reports connectivity failures. */ }
   finally { polling=false }
 }
@@ -197,7 +207,7 @@ onBeforeUnmount(()=>{disposed=true;requestId++;if(poll)clearInterval(poll)})
         <form class="admin-filters" @submit.prevent="search"><label class="admin-search">{{ tab==='users'?'搜索账号或姓名':tab==='audits'?'搜索操作人或对象':'搜索' }}<input v-model="keyword" :placeholder="tab==='jobs'?'岗位、单位或城市':tab==='questions'?'题目、岗位方向或知识点':''" maxlength="120" /></label><label v-if="tab!=='audits'">状态<StyledSelect v-model="status" label="状态" :options="tab==='jobs'?jobStatuses:activeStatuses" /></label><label v-if="tab==='questions'">分类<StyledSelect v-model="module" label="分类" :options="[{value:'',label:'全部题库'},{value:'岗位专业能力',label:'专业知识'},{value:'行为与通用能力',label:'行为与通用能力'}]" /></label><label v-if="tab==='audits'">操作类型<StyledSelect v-model="action" label="操作类型" :options="actions" /></label><button class="primary" :disabled="busy||loading">查询</button></form>
         <section class="admin-panel list-panel"><div class="list-heading"><span>共 <strong>{{ total }}</strong> 条记录</span><span v-if="loading" role="status">正在加载…</span></div>
           <div v-if="tab==='jobs'&&selected.length" class="bulk-toolbar"><strong>已选 {{ selected.length }} 项</strong><button class="secondary" :disabled="busy" @click="bulk('published')">批量审核通过 / 恢复</button><button class="secondary" :disabled="busy" @click="bulk('needs_review')">批量退回待审核</button><button class="danger" :disabled="busy" @click="bulk('inactive')">批量停用</button></div>
-          <div class="table-scroll"><table v-if="tab==='jobs'"><thead><tr><th><input type="checkbox" aria-label="选择当前页岗位" :checked="!!jobs.length&&selected.length===jobs.length" :disabled="busy||loading" @change="selected=($event.target as HTMLInputElement).checked?jobs.map(job=>job.id):[]" /></th><th>岗位 / 单位</th><th>城市</th><th>性质</th><th>状态</th><th>操作</th></tr></thead><tbody><tr v-for="job in jobs" :key="job.id" class="admin-job" :class="{selected:jobDraft?.id===job.id}"><td><input v-model="selected" type="checkbox" :value="job.id" :disabled="busy||loading" :aria-label="`选择岗位 ${job.title}`" /></td><td><strong>{{ job.title }}</strong><small>{{ job.company }}</small></td><td>{{ job.location||'—' }}</td><td>{{ categoryName(job.category) }}</td><td><span class="status-chip" :class="{enabled:job.status==='published'}">{{ nameOfStatus(job.status) }}</span></td><td><button class="link" :disabled="busy" @click="openJob(job)">详情</button></td></tr></tbody></table>
+          <div class="table-scroll"><table v-if="tab==='jobs'"><thead><tr><th><input type="checkbox" aria-label="选择当前页岗位" :checked="!!jobs.length&&selected.length===jobs.length" :disabled="busy||loading" @change="selected=($event.target as HTMLInputElement).checked?jobs.map(job=>job.id):[]" /></th><th>岗位 / 单位</th><th>城市</th><th>性质</th><th>状态</th><th>操作</th></tr></thead><tbody><tr v-for="job in jobs" :key="job.id" class="admin-job" :class="{selected:jobDraft?.id===job.id}"><td><input v-model="selected" type="checkbox" :value="job.id" :disabled="busy||loading" :aria-label="`选择岗位 ${job.title}`" /></td><td><strong>{{ job.title }}</strong><small>{{ job.company }}</small></td><td>{{ job.location||'—' }}</td><td>{{ jobCategoryName(job.category) }}</td><td><span class="status-chip" :class="{enabled:job.status==='published'}">{{ nameOfStatus(job.status) }}</span></td><td><button class="link" :disabled="busy" @click="openJob(job)">详情</button></td></tr></tbody></table>
           <table v-else-if="tab==='questions'"><thead><tr><th>题目</th><th>分类 / 岗位方向</th><th>状态</th><th>操作</th></tr></thead><tbody><tr v-for="q in questions" :key="q.id"><td class="question-cell"><strong>{{ q.question }}</strong><small>{{ q.knowledge_points?.join(' · ') }}</small></td><td>{{ q.module==='岗位专业能力'?'专业知识':q.module }}<small>{{ q.job_keywords.join('、')||'通用' }}</small></td><td><span class="status-chip" :class="{enabled:q.enabled!==false}">{{ q.enabled===false?'停用':'启用' }}</span></td><td><div class="table-actions"><button class="link" :disabled="busy" @click="questionDraft={...clone(q),knowledge_points:q.knowledge_points||[],enabled:q.enabled!==false}">编辑</button><button class="link" :disabled="busy" @click="toggleQuestion(q)">{{ q.enabled===false?'恢复':'停用' }}</button><button class="link danger-text" :disabled="busy" @click="removeQuestion(q)">删除</button></div></td></tr></tbody></table>
           <table v-else-if="tab==='users'"><thead><tr><th>账号</th><th>姓名</th><th>状态</th><th>注册时间</th><th>最近登录</th><th>操作</th></tr></thead><tbody><tr v-for="account in users" :key="account.id"><td>{{ account.username }}</td><td>{{ account.name }}</td><td><span class="status-chip" :class="{enabled:account.enabled}">{{ account.enabled?'启用':'停用' }}</span></td><td>{{ date(account.created_at) }}</td><td>{{ date(account.last_login_at) }}</td><td><div class="table-actions"><button class="link" :disabled="busy" @click="toggleUser(account)">{{ account.enabled?'停用':'恢复' }}</button><button class="link" :disabled="busy" @click="resetPassword(account)">重置密码</button></div></td></tr></tbody></table>
           <table v-else><thead><tr><th>操作人</th><th>时间</th><th>操作</th><th>对象</th><th>详情</th></tr></thead><tbody><tr v-for="entry in audits" :key="entry.id"><td>{{ entry.actor }}</td><td>{{ date(entry.created_at) }}</td><td>{{ nameOfAction(entry.action) }}</td><td class="object-id">{{ entry.target_id }}</td><td><button class="link" @click="auditDetail=entry">查看变更</button></td></tr></tbody></table></div>

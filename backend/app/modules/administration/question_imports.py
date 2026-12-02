@@ -344,7 +344,7 @@ def install(app, admin, db):
             raise HTTPException(409, '该任务无需重新解析')
         data = deepcopy(row.payload)
         data.pop('error', None)
-        row.status, row.payload = 'queued', data
+        row.status, row.payload, row.actor_id = 'queued', data, user.id
         audit(session, user, 'import.retry', row.id)
         session.flush()
         return task_data(row)
@@ -353,7 +353,7 @@ def install(app, admin, db):
     def retry(rid: UUID, iid: UUID, payload: Retry, user=Depends(admin, scope='function'), session=Depends(db, scope='function')):
         row, data, current = editable(session, rid, iid, payload.revision)
         current.update(question=payload.question.strip(), answer=payload.answer.strip(), status='queued', reason='', edited=True)
-        row.payload, row.status, row.updated_at = data, 'queued', now()
+        row.payload, row.status, row.updated_at, row.actor_id = data, 'queued', now(), user.id
         audit(session, user, 'import.item_retry', row.id, after={'item_id': str(iid)})
         session.flush()
         return task_data(row)

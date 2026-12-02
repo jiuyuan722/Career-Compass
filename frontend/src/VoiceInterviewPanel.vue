@@ -326,19 +326,24 @@ function toggleMute() {
   else if (state.value === 'listening') void startCapture().catch(() => { pause(); error.value = '麦克风不可用，请重新检测设备。' })
 }
 async function answerEnd() {
+  if (state.value === 'finalizing') return
+  const previousState = state.value
   try {
     if (draftEdited || muted.value || state.value === 'paused') {
       if (!transcript.value.trim()) { error.value = '请填写回答。'; return }
       stopCapture()
-      send('text_answer', { text: transcript.value, submission_id: crypto.randomUUID(), question_index: props.session.question_index })
       state.value = 'finalizing'
+      send('text_answer', { text: transcript.value, submission_id: crypto.randomUUID(), question_index: props.session.question_index })
       return
     }
+    state.value = 'finalizing'
     await flushCapture()
     stopCapture()
-    state.value = 'finalizing'
     send('answer_end', { submission_id: crypto.randomUUID(), question_index: props.session.question_index })
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : '提交失败，请重试。' }
+  } catch (cause) {
+    state.value = previousState
+    error.value = cause instanceof Error ? cause.message : '提交失败，请重试。'
+  }
 }
 async function saveCorrection() {
   if (!lastTurn.value?.id || revisionBusy.value) return

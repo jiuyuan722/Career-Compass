@@ -27,7 +27,7 @@ def install(app, context):
         return service.logout(request=request, response=response, session=session)
 
     @router.delete('/api/v1/auth/account', status_code=204)
-    def delete_account(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
-        return service.delete_account(user=user, session=session)
+    def delete_account(response: Response, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return service.delete_account(user=user, session=session, response=response)
 
     app.include_router(router)

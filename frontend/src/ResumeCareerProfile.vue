@@ -4,7 +4,7 @@ import { api, json, streamRecommendations } from './api'
 import { careerDirectionPositions, careerDirectionIntroduction } from './careerProfileSearch'
 import JobMatchDetailPage from './JobMatchDetailPage.vue'
 import JobCatalogCard from './JobCatalogCard.vue'
-import type { Recommendation, JobMatchDetail, SharedJob, CareerProfileFinding, ResumeContent, Version } from './api'
+import type { Recommendation, JobMatchDetail, SharedJob, Job, CareerProfileFinding, ResumeContent, Version } from './api'
 import ProcessingIndicator from './ProcessingIndicator.vue'
 
 const props = defineProps<{
@@ -17,7 +17,7 @@ const props = defineProps<{
 }>()
 
 const selectedDirection = ref<CareerProfileFinding | null>(null)
-const emit = defineEmits<{ matchResume: [versionId: string] }>()
+const emit = defineEmits<{ matchResume: [versionId: string]; targetAdded: [job: Job] }>()
 const referenceJobs = ref<Recommendation['jobs']>([])
 const matchingResultId = ref('')
 const matchDetail = ref<JobMatchDetail | null>(null)
@@ -54,7 +54,7 @@ async function openReferenceMatch(jobId: string) {
 async function addReferenceJob(job: SharedJob) {
   if (addingJob.value || addedJobs.value.includes(job.id)) return
   addingJob.value = job.id; jobsError.value = ''
-  try { await api(`/shared-jobs/${job.id}/target`, json('POST')); addedJobs.value.push(job.id) }
+  try { const added = await api<Job>(`/shared-jobs/${job.id}/target`, json('POST')); addedJobs.value.push(job.id); emit('targetAdded', added) }
   catch (cause) { jobsError.value = cause instanceof Error ? cause.message : '添加失败' }
   finally { addingJob.value = '' }
 }

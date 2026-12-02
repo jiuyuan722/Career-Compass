@@ -58,7 +58,7 @@ async def open_task(config, task_id, task, function, model, parameters):
         await ws.send(command('run-task', task_id, {'task_group': 'audio', 'task': task, 'function': function,
                                                   'model': model, 'parameters': parameters, 'input': {}}))
         event = json.loads(await asyncio.wait_for(ws.recv(), config.timeout))
-        if event.get('header', {}).get('event') != 'task-started':
+        if (event.get('header') or {}).get('event') != 'task-started':
             raise RuntimeError('语音服务启动失败，请检查模型权限、地域和余额。')
         return ws
     except BaseException:
@@ -84,13 +84,13 @@ class Recognition:
                 if isinstance(message, bytes):
                     continue
                 data = json.loads(message)
-                event = data.get('header', {}).get('event')
+                event = (data.get('header') or {}).get('event')
                 if event == 'task-failed':
                     raise RuntimeError('语音识别失败，请重试。')
                 if event == 'task-finished':
                     await on_text(''.join(self.completed.values()) + self.partial, True)
                     return
-                sentence = data.get('payload', {}).get('output', {}).get('sentence', {})
+                sentence = ((data.get('payload') or {}).get('output') or {}).get('sentence') or {}
                 if sentence.get('heartbeat'):
                     continue
                 if 'text' in sentence:
@@ -138,7 +138,7 @@ async def synthesize(text, config):
                 if isinstance(message, bytes):
                     yield message
                 else:
-                    event = json.loads(message).get('header', {}).get('event')
+                    event = (json.loads(message).get('header') or {}).get('event')
                     if event == 'task-finished':
                         return
                     if event == 'task-failed':
@@ -159,10 +159,11 @@ async def recognize_audio(pcm, config):
             transcript = text
 
     try:
-        await recognition.start(receive)
-        for offset in range(0, len(pcm), 3200):
-            await recognition.send(pcm[offset:offset + 3200])
-        await recognition.finish()
+        async with asyncio.timeout(max(config.timeout * 2, 30)):
+            await recognition.start(receive)
+            for offset in range(0, len(pcm), 3200):
+                await recognition.send(pcm[offset:offset + 3200])
+            await recognition.finish()
         return transcript.strip()
     finally:
         await recognition.close()

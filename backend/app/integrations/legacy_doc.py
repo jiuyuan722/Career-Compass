@@ -83,7 +83,7 @@ def to_pdf(data):
             raise ValueError()
     except ValueError:
         raise ConversionError('DOC 转换超时配置无效，请联系管理员。') from None
-    with tempfile.TemporaryDirectory(prefix='resume-doc-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='resume-doc-', ignore_cleanup_errors=True) as temporary:
         root = Path(temporary)
         source, output, profile = root / 'source.doc', root / 'source.pdf', root / 'profile'
         (profile / 'user').mkdir(parents=True)
@@ -102,18 +102,28 @@ def to_pdf(data):
                     else:
                         owner = nullcontext()
                     with owner as job:
-                        while process.poll() is None:
-                            if time.monotonic() >= deadline:
-                                stop(process, job)
-                                raise ConversionError('DOC 转换超时，请精简文档或手动补充。')
-                            if output.exists() and output.stat().st_size > MAX_PDF_BYTES:
-                                stop(process, job)
-                                raise ConversionError('DOC 转换结果过大，请精简文档。')
-                            time.sleep(.05)
-                        if process.returncode == 81 and bootstrap_attempt == 0:
-                            continue
-                        if process.returncode != 0 or not output.is_file():
-                            raise ConversionError('DOC 转换失败，请核对原文件或手动补充。')
+                        try:
+                            while process.poll() is None:
+                                if time.monotonic() >= deadline:
+                                    stop(process, job)
+                                    raise ConversionError('DOC 转换超时，请精简文档或手动补充。')
+                                try:
+                                    if output.exists() and output.stat().st_size > MAX_PDF_BYTES:
+                                        stop(process, job)
+                                        raise ConversionError('DOC 转换结果过大，请精简文档。')
+                                except FileNotFoundError:
+                                    pass
+                                time.sleep(.05)
+                            if process.returncode == 81 and bootstrap_attempt == 0:
+                                continue
+                            if process.returncode != 0 or not output.is_file():
+                                raise ConversionError('DOC 转换失败，请核对原文件或手动补充。')
+                        finally:
+                            if process.poll() is None:
+                                try:
+                                    stop(process, job)
+                                except Exception:
+                                    process.kill()
                 break
             if output.stat().st_size > MAX_PDF_BYTES:
                 raise ConversionError('DOC 转换结果过大，请精简文档。')

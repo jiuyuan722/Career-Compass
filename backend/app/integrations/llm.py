@@ -101,7 +101,13 @@ def generate(schema, task, context, config=None):
             response = asyncio.run(deepseek_response(config, messages, local))
         else:
             with httpx.Client(timeout=httpx.Timeout(config.timeout, connect=min(10, config.timeout)), trust_env=not local) as client:
-                response = client.post(config.base_url + '/api/chat', json={'model': config.model, 'stream': False, 'format': schema_json, 'messages': messages, 'options': {'temperature': 0, 'num_predict': 4096}})
+                with client.stream('POST', config.base_url + '/api/chat', json={'model': config.model, 'stream': False, 'format': schema_json, 'messages': messages, 'options': {'temperature': 0, 'num_predict': 4096}}) as streamed:
+                    body = bytearray()
+                    for chunk in streamed.iter_bytes():
+                        body.extend(chunk)
+                        if len(body) > 2 * 1024 * 1024:
+                            raise ModelError('invalid_output', '模型返回内容过大，请稍后重试。', 503)
+                    response = httpx.Response(streamed.status_code, content=bytes(body), request=streamed.request)
         if response.status_code in {401, 403}:
             raise ModelError('authentication', '模型服务认证失败，请联系管理员检查配置。', 503)
         if response.status_code == 402:

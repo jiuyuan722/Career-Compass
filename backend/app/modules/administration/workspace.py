@@ -3,9 +3,10 @@ import secrets
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Query
-from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, or_, select
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import delete, func, or_, select, update
 
+from app.core.database import now
 from app.modules.administration.audit import audit
 from app.modules.administration.models import AdminAudit
 from app.modules.auth.models import LoginSession
@@ -95,7 +96,28 @@ def install(app, admin, db, hash_password, edit_job, job_schema):
             row = session.get(SharedJob, str(item.id))
             if not row:
                 raise HTTPException(404, '所选岗位不存在')
+            if payload.status == 'inactive':
+                current = row.payload
+                if item.revision != current.get('revision'):
+                    raise HTTPException(409, '岗位已更新，请刷新后再编辑')
+                updated = {**current, 'status': 'inactive', 'active': False, 'revision': current.get('revision', 1) + 1}
+                changed = session.execute(
+                    update(SharedJob)
+                    .where(SharedJob.id == row.id, SharedJob.updated_at == row.updated_at)
+                    .values(payload=updated, updated_at=now())
+                    .execution_options(synchronize_session=False)
+                )
+                if changed.rowcount != 1:
+                    raise HTTPException(409, '岗位已更新，请刷新后再编辑')
+                audit(session, user, 'job.update', row.id, before=current, after=updated)
+                session.expire(row)
+                result.append(updated)
+                continue
             data = {key: value for key, value in row.payload.items() if key in job_schema.model_fields}
             data.update(status=payload.status, revision=item.revision)
-            result.append(edit_job(item.id, job_schema(**data), user, session))
+            try:
+                validated = job_schema(**data)
+            except ValidationError:
+                raise HTTPException(422, '岗位内容不完整，请先打开编辑并补全后再变更状态') from None
+            result.append(edit_job(item.id, validated, user, session))
         return result

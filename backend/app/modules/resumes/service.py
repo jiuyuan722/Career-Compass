@@ -187,8 +187,13 @@ class Service:
     def delete_resume(self, resume_id: UUID, user, session):
         """删除简历及其关联业务记录，同时清理原文件。"""
         record = self.context.resources.resource(session, user, resume_id, 'resume')
+        file_key = record.payload.get('file_key')
         ids = {record.id} | {v.id for v in self.context.resources.collection(session, user, 'version', record.id)}
         records = list(session.scalars(select(Resource).where(Resource.owner_id == user.id)))
         self.context.resources.remove_related(session, user, records, ids)
-        if record.payload.get('file_key'):
-            self.context.storage.delete(record.payload['file_key'])
+        session.commit()
+        if file_key:
+            try:
+                self.context.storage.delete(file_key)
+            except Exception:
+                pass

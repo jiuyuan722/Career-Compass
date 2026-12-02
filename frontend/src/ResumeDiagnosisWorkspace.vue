@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, json, statusName } from './api'
-import type { ResumeDiagnosis, ResumeDraft, ResumeSection, Version } from './api'
+import type { Job, ResumeDiagnosis, ResumeDraft, ResumeSection, Version } from './api'
 import StyledSelect from './StyledSelect.vue'
 import DiagnosisAnnotatedText from './DiagnosisAnnotatedText.vue'
 import InlineResumeEditor from './InlineResumeEditor.vue'
@@ -18,7 +18,7 @@ const props = defineProps<{
   modelConfigured: boolean
   generateProfile: (versionId: string) => Promise<void>
 }>()
-const emit = defineEmits<{ selectResume: [id: string]; saved: [version: Version]; matchResume: [versionId: string] }>()
+const emit = defineEmits<{ selectResume: [id: string]; saved: [version: Version]; matchResume: [versionId: string]; targetAdded: [job: Job] }>()
 const editing = ref(false)
 const selectedReport = ref<ResumeDiagnosis | null>(null)
 const reports = ref<ResumeDiagnosis[]>([])
@@ -224,7 +224,7 @@ onUnmounted(() => {
       <p v-if="modelFailed" class="diagnosis-warning">AI 诊断失败，请稍后重试。</p>
     </template>
     <ResumeCareerProfile v-if="showProfile" :key="version?.id || resumeId" :version="version" :draft-content="draft?.content"
-      labelled-by="resume-workspace-heading" :disabled="disabled" :model-configured="modelConfigured" :generate="generateProfile" @match-resume="emit('matchResume', $event)" />
+      labelled-by="resume-workspace-heading" :disabled="disabled" :model-configured="modelConfigured" :generate="generateProfile" @match-resume="emit('matchResume', $event)" @target-added="emit('targetAdded', $event)" />
     <section v-else-if="showHistory" class="diagnosis-history" aria-label="诊断记录">
       <h2>诊断记录</h2><p v-if="!visibleReports.length" class="muted">暂无诊断记录</p>
       <div v-for="report in visibleReports" :key="report.id" class="diagnosis-history-row"><button type="button" class="diagnosis-history-open" :disabled="disabled" @click="openReport(report)"><strong>{{ report.resume_snapshot.name }} · v{{ report.resume_snapshot.number }}</strong><small>{{ new Date(report.created_at).toLocaleString() }} · {{ report.mode === 'model' ? 'AI 诊断' : '基础检查' }} · {{ report.issues.length }} 项</small></button><button type="button" class="diagnosis-delete" :disabled="disabled" :aria-label="`删除 ${report.resume_snapshot.name} 的诊断记录`" @click="removeReport(report)">删除</button></div>

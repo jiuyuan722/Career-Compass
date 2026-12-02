@@ -3,6 +3,8 @@ import asyncio
 import os
 from contextlib import asynccontextmanager
 
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
@@ -44,7 +46,8 @@ def create_app(database_url=None, storage_path=None):
     if database_url is None and storage_path is None:
         local_env.load_project_env()
     engine, sessions = database(database_url)
-    storage = file_store(storage_path or DATA_DIR / 'files')
+    default_data_dir = Path(os.getenv('DATA_DIR', str(DATA_DIR)))
+    storage = file_store(storage_path or default_data_dir / 'files')
     @asynccontextmanager
     async def lifespan(app):
         if database_url is None and storage_path is None:
@@ -74,7 +77,7 @@ def create_app(database_url=None, storage_path=None):
         request_id = identifier()
         if request.method not in {'GET', 'HEAD', 'OPTIONS'}:
             origin = request.headers.get('origin')
-            allowed = set(os.getenv('ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http://localhost:5173').split(','))
+            allowed = {item.strip() for item in os.getenv('ALLOWED_ORIGINS', 'http://127.0.0.1:5173,http://localhost:5173').split(',') if item.strip()}
             if origin and origin not in allowed and origin != str(request.base_url).rstrip('/'):
                 return JSONResponse({'detail': '请求来源不受支持', 'request_id': request_id}, status_code=403)
         response = await call_next(request)

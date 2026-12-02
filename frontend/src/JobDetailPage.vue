@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { jobCategoryName } from './api'
+import { jobCategoryName, safeExternalUrl } from './api'
 import type { SharedJob } from './api'
 import { formatJobDescription } from './jobDescription'
 
@@ -80,7 +80,7 @@ const descriptionBlocks = computed(() => formatJobDescription(props.job.descript
       <aside class="detail-aside" aria-label="岗位操作">
         <div class="detail-actions">
           <slot name="actions" />
-          <a v-if="job.source_url" class="primary source-link" :href="job.source_url" target="_blank" rel="noopener noreferrer">查看原始岗位</a>
+          <a v-if="safeExternalUrl(job.source_url)" class="primary source-link" :href="safeExternalUrl(job.source_url)" target="_blank" rel="noopener noreferrer">查看原始岗位</a>
         </div>
       </aside>
     </div>

@@ -21,7 +21,8 @@ def database(url=None):
     from app.modules.jobs import summaries  # noqa: F401 -- register ingestion listeners
 
     from . import model_registry  # noqa: F401 -- register ORM metadata for CLI entry points
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    url = url or os.getenv('DATABASE_URL', f"sqlite:///{(DATA_DIR / 'career.db').as_posix()}")
+    data_dir = Path(os.getenv('DATA_DIR', str(DATA_DIR)))
+    data_dir.mkdir(parents=True, exist_ok=True)
+    url = url or os.getenv('DATABASE_URL', f"sqlite:///{(data_dir / 'career.db').as_posix()}")
     engine = create_engine(url, connect_args={'check_same_thread': False} if url.startswith('sqlite') else {})
     return engine, sessionmaker(engine, expire_on_commit=False)

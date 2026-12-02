@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { api, json, uploadResume, canAnalyze, canStartInterview, currentVersion, categoryName, statusName, savedResumes } from './api'
+import { api, json, uploadResume, canAnalyze, canStartInterview, currentVersion, categoryName, statusName, savedResumes, setUnauthorizedHandler, safeExternalUrl } from './api'
 import type { User, Resume, Version, Job, Report, Interview, SharedJob, ResumeDraft, JobExpectation, CareerProfile } from './api'
 import { clone, emptyContent, hasExpectationFilters, hasResumeContent } from './resumeContent'
 import JobExpectationWorkspace from './JobExpectationWorkspace.vue'
@@ -155,6 +155,7 @@ function backResume() { resumeDeleteCandidate.value = ''; resumeScreen.value = '
 function newResume() { resumeScreen.value = 'entry' }
 function navigate(destination: string, push = true) {
   authVisible.value = false; menuOpen.value = false
+  targetMatchDetail.value = null; targetMatchSelection.value = null
   loginAccount.value.password = ''; registrationAccount.value.password = ''
   if (destination === 'resume') backResume()
   section.value = destination
@@ -276,7 +277,7 @@ function reset() {
   sharedJobs.value = []
   displayedResumeId.value = ''
   chooseVersion(''); chooseEditor(''); jobId.value = ''; match.value = null; interview.value = null
-  editingJob.value = null; targetDetails.value = null; jobEditorOpen.value = false; answer.value = ''; section.value = 'overview'
+  editingJob.value = null; targetDetails.value = null; targetMatchDetail.value = null; targetMatchSelection.value = null; jobEditorOpen.value = false; answer.value = ''; section.value = 'overview'
   backResume()
   savedExpectationId.value = ''
   jobDraft.value = { title: '', company: '', location: '', description: '', requirements: [] }
@@ -469,6 +470,12 @@ function changeTemporaryPassword() { return run(async () => {
   newPassword.value = ''; await load()
 }, '正在修改密码…') }
 onMounted(async () => {
+  setUnauthorizedHandler(() => {
+    if (!user.value) return
+    user.value = null
+    reset()
+    requestLogin('登录已过期，请重新登录')
+  })
   try {
     const response = await fetch('/api/v1/auth/me')
     if (response.status === 401) return
@@ -481,6 +488,7 @@ onMounted(async () => {
     initializing.value = false
   }
 })
+onBeforeUnmount(() => setUnauthorizedHandler(null))
 </script>
 
 <template>
@@ -522,7 +530,7 @@ onMounted(async () => {
           <ResumeDiagnosisWorkspace v-if="section === 'resume' && resumeScreen === 'home' && displayedRow"
             :resume-id="displayedRow.id" :resume-options="resumeRowOptions" :version="displayedRow.version"
             :draft="manualDrafts.get(displayedRow.id)?.draft" :busy="busy" :model-configured="config.model_configured" :generate-profile="generateCareerProfile"
-            @select-resume="displayedResumeId = $event" @saved="inlineResumeSaved" @match-resume="chooseVersion($event); navigate('recommend')">
+            @select-resume="displayedResumeId = $event" @saved="inlineResumeSaved" @match-resume="chooseVersion($event); navigate('recommend')" @target-added="targetAdded">
             <template #heading-actions="{ disabled }">
               <button class="secondary" type="button" :disabled="disabled" @click="newResume">上传简历</button>
             </template>
@@ -572,7 +580,7 @@ onMounted(async () => {
         <template v-else>
         <div class="heading"><div><h1>目标岗位</h1><p>{{ jobEditorOpen ? '核对岗位描述与要求，确认后用于匹配分析和面试。' : '管理已添加的目标岗位，查看详情与匹配度。' }}</p></div><button v-if="jobEditorOpen" type="button" class="secondary" :disabled="busy" @click="jobEditorOpen = false">返回目标岗位</button><button v-else type="button" class="primary" :disabled="busy" @click="browseRecommendedTargets">新增岗位</button></div>
         <TargetJobList v-if="!jobEditorOpen" :jobs="jobs" :disabled="busy" @details="targetDetails = $event" @match="showTargetMatch" @browse="browseRecommendedTargets" @remove="removeTarget" />
-        <form v-if="jobEditorOpen && editingJob" class="card" @submit.prevent="saveJob(false)"><h2>编辑岗位</h2><p v-if="editingJob?.source_url" class="muted">岗位来源：<a :href="editingJob.source_url" target="_blank" rel="noopener noreferrer">查看原始岗位</a></p><p v-if="editingJob?.description_warning" class="note">{{ editingJob.description_warning }}</p><label>岗位名称<input v-model="jobDraft.title" required maxlength="120"></label><div class="form-row"><label>公司<input v-model="jobDraft.company" maxlength="120"></label><label>地点<input v-model="jobDraft.location" maxlength="120"></label></div><label>岗位描述 JD<textarea v-model="jobDraft.description" required maxlength="20000" rows="7" @input="jobDraft.requirements=[]" /></label>
+        <form v-if="jobEditorOpen && editingJob" class="card" @submit.prevent="saveJob(false)"><h2>编辑岗位</h2><p v-if="safeExternalUrl(editingJob?.source_url)" class="muted">岗位来源：<a :href="safeExternalUrl(editingJob.source_url)" target="_blank" rel="noopener noreferrer">查看原始岗位</a></p><p v-if="editingJob?.description_warning" class="note">{{ editingJob.description_warning }}</p><label>岗位名称<input v-model="jobDraft.title" required maxlength="120"></label><div class="form-row"><label>公司<input v-model="jobDraft.company" maxlength="120"></label><label>地点<input v-model="jobDraft.location" maxlength="120"></label></div><label>岗位描述 JD<textarea v-model="jobDraft.description" required maxlength="20000" rows="7" @input="jobDraft.requirements=[]" /></label>
           <h3 v-if="jobDraft.requirements.length">逐项核对要求</h3><div v-for="(req, index) in jobDraft.requirements" :key="index" class="requirement"><label>要求 {{ index+1 }}<input v-model="req.label" required maxlength="2000"></label><label>原文引用<textarea v-model="req.source" required maxlength="4000" rows="2" /></label><div class="actions"><label>分类<StyledSelect v-model="req.category" :label="`要求 ${index + 1} 分类`" :options="requirementCategoryOptions" /></label><label class="check"><input v-model="req.required" type="checkbox">必须满足</label><button type="button" class="link danger-text" @click="jobDraft.requirements.splice(index,1)">移除此要求</button></div></div>
           <div class="actions"><button class="secondary" :disabled="busy">{{ jobDraft.requirements.length ? '保存为待确认' : '提取岗位要求' }}</button><button v-if="jobDraft.requirements.length" type="button" class="primary" :disabled="busy" @click="saveJob(true)">确认岗位要求</button><button v-if="editingJob" type="button" class="danger" :disabled="busy" @click="removeJob">删除岗位</button></div>
         </form>

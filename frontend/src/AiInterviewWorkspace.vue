@@ -131,6 +131,10 @@ function stopCameraDrag() { window.removeEventListener('pointermove', moveCamera
 async function enableCamera() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: devices.value.cameraId ? { deviceId: { exact: devices.value.cameraId } } : true })
+    if (disposed || props.session?.status !== 'active') {
+      stream.getTracks().forEach(track => track.stop())
+      return
+    }
     devices.value = { ...devices.value, cameraStream: stream, cameraId: stream.getVideoTracks()[0]?.getSettings().deviceId || devices.value.cameraId }
   } catch { error.value = '摄像头无法开启；面试可以继续。' }
 }

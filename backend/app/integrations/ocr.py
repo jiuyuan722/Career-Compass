@@ -71,7 +71,7 @@ def recognize(source: bytes | Image.Image):
         image = source
     else:
         image = image_data(source)
-    if not _lock.acquire(blocking=False):
+    if not _lock.acquire(timeout=30):
         raise OCRError('OCR 正在处理其他文件，请稍后重试或手动录入。')
     try:
         params = local_params()

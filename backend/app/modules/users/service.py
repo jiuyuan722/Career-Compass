@@ -36,7 +36,8 @@ class Service:
             session.execute(delete(LoginSession).where(LoginSession.owner_id == user.id))
             self.context.services.auth.start_session(session, user, response)
         user.name = payload.name
-        user.avatar = payload.avatar
+        if 'avatar' in payload.model_fields_set:
+            user.avatar = payload.avatar
         try:
             session.flush()
         except IntegrityError:

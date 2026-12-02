@@ -26,6 +26,8 @@ from app.modules.jobs.models import JobExpectation
 from app.modules.matching.models import MatchingArtifact
 from app.modules.users.models import User
 
+DUMMY_PASSWORD_HASH = password_hash('dummy-verification-password', '0' * 32)
+
 
 class Service:
     def __init__(self, context: "AppContext"):
@@ -57,7 +59,7 @@ class Service:
 
     def login(self, payload: Account, response: Response, session):
         user = session.scalar(select(User).where(User.email == payload.username))
-        stored = user.password_hash if user else password_hash('dummy-verification-password')
+        stored = user.password_hash if user else DUMMY_PASSWORD_HASH
         if not hmac.compare_digest(password_hash(payload.password, stored.split(':')[0]), stored) or not user:
             raise HTTPException(401, '账号或密码不正确')
         if payload.role is not None and (payload.role == 'admin') != user.is_admin:
@@ -75,10 +77,14 @@ class Service:
         session.execute(delete(LoginSession).where(LoginSession.token_hash == hashlib.sha256(token.encode()).hexdigest()))
         response.delete_cookie('career_session', path='/')
 
-    def delete_account(self, user, session):
-        for r in self.context.resources.collection(session, user, 'resume') + self.context.resources.collection(session, user, 'material'):
-            if r.payload.get('file_key'):
-                self.context.storage.delete(r.payload['file_key'])
+    def delete_account(self, user, session, response: Response | None = None):
+        if user.is_admin:
+            raise HTTPException(403, '管理员账号不支持自助注销')
+        file_keys = [
+            r.payload['file_key']
+            for r in self.context.resources.collection(session, user, 'resume') + self.context.resources.collection(session, user, 'material')
+            if r.payload.get('file_key')
+        ]
         session.execute(delete(VoiceSubmission).where(VoiceSubmission.interview_id.in_(select(VoiceSession.interview_id).where(VoiceSession.owner_id == user.id))))
         session.execute(delete(VoiceSession).where(VoiceSession.owner_id == user.id))
         session.execute(delete(JobExpectation).where(JobExpectation.owner_id == user.id))
@@ -86,3 +92,11 @@ class Service:
         session.execute(delete(LoginSession).where(LoginSession.owner_id == user.id))
         session.execute(delete(MatchingArtifact).where(MatchingArtifact.owner_id == user.id))
         session.delete(user)
+        session.commit()
+        for key in file_keys:
+            try:
+                self.context.storage.delete(key)
+            except Exception:
+                pass
+        if response is not None:
+            response.delete_cookie('career_session', path='/')

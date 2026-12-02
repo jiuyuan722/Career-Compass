@@ -84,7 +84,7 @@ async function save() {
       </template>
     </header>
     <template v-if="draft.content">
-      <section v-if="draft.content.advantages"><h3>个人优势</h3><p role="textbox" aria-label="个人优势" aria-multiline="true" :contenteditable="!busy" @input="draft.content.advantages = text($event)">{{ version.content?.advantages }}</p></section>
+      <section v-if="version.content?.advantages"><h3>个人优势</h3><p role="textbox" aria-label="个人优势" aria-multiline="true" :contenteditable="!busy" @input="draft.content.advantages = text($event)">{{ version.content?.advantages }}</p></section>
       <section v-for="key in sections.filter(k => draft.content![k].length)" :key="key"><h3>{{ sectionNames[key] }}</h3>
         <div v-for="(entry, index) in draft.content[key]" :key="entry.id" class="entry">
           <div class="entry-heading"><span v-for="(label, field) in {title:'名称',organization:'学校 / 单位',role:'角色',major:'专业',degree:'学历'}" :key="field" role="textbox" :aria-label="label" :data-placeholder="label" :contenteditable="!busy" @input="entry[field] = text($event)">{{ version.content?.[key][index]?.[field] }}</span></div>
@@ -92,7 +92,7 @@ async function save() {
           <p role="textbox" aria-label="经历描述" aria-multiline="true" :contenteditable="!busy" @input="entry.description = text($event)">{{ version.content?.[key][index]?.description }}</p>
         </div>
       </section>
-      <section v-if="draft.content.other"><h3>其他信息</h3><p role="textbox" aria-label="其他信息" aria-multiline="true" :contenteditable="!busy" @input="draft.content.other = text($event)">{{ version.content?.other }}</p></section>
+      <section v-if="version.content?.other"><h3>其他信息</h3><p role="textbox" aria-label="其他信息" aria-multiline="true" :contenteditable="!busy" @input="draft.content.other = text($event)">{{ version.content?.other }}</p></section>
     </template>
     <section v-else><h3>简历正文</h3><p class="legacy-text" role="textbox" aria-label="简历正文" aria-multiline="true" :contenteditable="!busy" @input="draft.text = text($event)">{{ version.text }}</p></section>
   </form>

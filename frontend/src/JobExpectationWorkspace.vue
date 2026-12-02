@@ -213,6 +213,7 @@ const targetEntries = computed<Entry[]>(() => props.targets.map((target) => {
 }));
 const entries = computed(() => showingTargets.value ? targetEntries.value : browseEntries.value);
 const pages = computed(() => Math.max(1, Math.ceil(entries.value.length / 24)));
+watch(pages, (max) => { if (page.value > max) page.value = max; });
 const visibleEntries = computed(() =>
   entries.value.slice((page.value - 1) * 24, page.value * 24),
 );
@@ -284,6 +285,7 @@ onMounted(initialize);
 onBeforeUnmount(() => {
   alive = false;
   requestId++;
+  detailRequestId++;
   controller?.abort();
 });
 function openEditor(item?: JobExpectation) {
@@ -306,6 +308,7 @@ function openEditor(item?: JobExpectation) {
 }
 async function searchJobs() {
   const current = ++requestId;
+  detailRequestId++;
   controller?.abort();
   controller = new AbortController();
   const requestedKeyword = keyword.value;
@@ -464,15 +467,21 @@ function setListing(targetsOnly: boolean) {
 }
 function openDetails(entry: Entry) { selected.value = entry; }
 function closeDetails() { selected.value = null; }
+let detailRequestId = 0;
 async function openMatchDetails(entry: Entry) {
   if (!result.value) return;
+  const currentDetail = ++detailRequestId;
   if (!result.value.id) {
     matchDetail.value = { ...entry.match, resume_name: selectedResume.value?.name || '', resume_version_id: draftVersion.value } as JobMatchDetail;
     return;
   }
   try {
-    matchDetail.value = await api<JobMatchDetail>(`/job-matching/${result.value.id}/jobs/${entry.job.id}`);
-  } catch (e) { error.value = e instanceof Error ? e.message : '加载失败'; }
+    const detail = await api<JobMatchDetail>(`/job-matching/${result.value.id}/jobs/${entry.job.id}`);
+    if (currentDetail !== detailRequestId || !alive) return;
+    matchDetail.value = detail;
+  } catch (e) {
+    if (currentDetail === detailRequestId && alive) error.value = e instanceof Error ? e.message : '加载失败';
+  }
 }
 function matchEntryTarget(entry: Entry) {
   const target = props.targets.find(item => item.id === entry.targetId);

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { canAnalyze, canStartInterview, currentVersion, errorMessage, api, savedResumes, streamRecommendations } from './api'
+import { canAnalyze, canStartInterview, currentVersion, errorMessage, api, savedResumes, streamRecommendations, uploadResume, safeExternalUrl, setUnauthorizedHandler } from './api'
 import type { Resume, Job } from './api'
 
 describe('workflow prerequisites', () => {
@@ -71,6 +71,45 @@ describe('progressive matching', () => {
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(text,{headers:{'Content-Type':'application/x-ndjson'}})))
       try { await expect(streamRecommendations({}, vi.fn())).rejects.toThrow() }
       finally { vi.unstubAllGlobals() }
+    }
+  })
+})
+
+describe('audit regression fixes', () => {
+  it('allows only http and https external URLs', () => {
+    expect(safeExternalUrl('https://job.zzu.edu.cn/detail/1')).toBe('https://job.zzu.edu.cn/detail/1')
+    expect(safeExternalUrl('http://example.com/job')).toBe('http://example.com/job')
+    expect(safeExternalUrl('javascript:alert(1)')).toBeUndefined()
+    expect(safeExternalUrl('data:text/html,<script>alert(1)</script>')).toBeUndefined()
+    expect(safeExternalUrl('not-a-url')).toBeUndefined()
+    expect(safeExternalUrl('')).toBeUndefined()
+  })
+
+  it('invokes unauthorized handler on 401 for protected endpoints only', async () => {
+    const handler = vi.fn()
+    setUnauthorizedHandler(handler)
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ detail: '请先登录' }), { status: 401 }))))
+    try {
+      await expect(api('/resumes')).rejects.toThrow('请先登录')
+      expect(handler).toHaveBeenCalledTimes(1)
+      await expect(api('/auth/login', { method: 'POST', body: '{}' })).rejects.toThrow('请先登录')
+      expect(handler).toHaveBeenCalledTimes(1)
+    } finally {
+      setUnauthorizedHandler(null)
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('parses uploadResume NDJSON with blank lines and without trailing newline', async () => {
+    const resume = { id: 'r1', name: '简历', versions: [] }
+    const text = '\n{"progress":25}\n\n' + JSON.stringify({ progress: 100, resume })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(text, { headers: { 'Content-Type': 'application/x-ndjson' } })))
+    const onStart = vi.fn()
+    try {
+      expect(await uploadResume(new FormData(), onStart)).toEqual(resume)
+      expect(onStart).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 })

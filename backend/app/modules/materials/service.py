@@ -53,23 +53,24 @@ class Service:
     def list_materials(self, user, session):
         return [self.material_data(r) for r in self.context.resources.collection(session, user, 'material')]
 
-    async def upload_material(self, file: UploadFile, category: MaterialCategory, user, session):
+    async def upload_material(self, file: UploadFile, category: MaterialCategory, user):
         raw = await file.read(documents.MAX_UPLOAD + 1)
         suffix = documents.check_upload(file.filename or '', file.content_type or '', raw)
         if suffix not in {'.pdf', '.png', '.jpg', '.jpeg'}:
             raise HTTPException(415, '就业材料仅支持 PDF、PNG 和 JPEG')
         result = await run_in_threadpool(self.extract_material, raw, suffix, category)
         filename = (file.filename or '材料').replace('\\', '/').split('/')[-1][:200]
-        record = self.context.resources.put(session, user, 'material', {'name': filename[:120], 'filename': filename, 'category': category, **result})
-        key = record.id + suffix
-        self.context.storage.put(key, raw)
-        record.payload = {**record.payload, 'file_key': key}
-        try:
-            session.commit()
-        except Exception:
-            self.context.storage.delete(key)
-            raise
-        return self.material_data(record)
+        with self.context.sessions() as session:
+            record = self.context.resources.put(session, user, 'material', {'name': filename[:120], 'filename': filename, 'category': category, **result})
+            key = record.id + suffix
+            self.context.storage.put(key, raw)
+            record.payload = {**record.payload, 'file_key': key}
+            try:
+                session.commit()
+            except Exception:
+                self.context.storage.delete(key)
+                raise
+            return self.material_data(record)
 
     def compare_material_resume(self, material_id: UUID, payload: MaterialResumeComparison, user, session):
         """校验简历所有权及保存状态，对材料当前文本与该简历版本进行字段对照。"""
@@ -129,5 +130,11 @@ class Service:
 
     def delete_material(self, material_id: UUID, user, session):
         record = self.context.resources.resource(session, user, material_id, 'material')
-        self.context.storage.delete(record.payload['file_key'])
+        file_key = record.payload.get('file_key')
         session.delete(record)
+        session.commit()
+        if file_key:
+            try:
+                self.context.storage.delete(file_key)
+            except Exception:
+                pass

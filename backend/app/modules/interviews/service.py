@@ -6,6 +6,7 @@ if TYPE_CHECKING:
     from app.common.context import AppContext
 
 import base64
+from contextlib import aclosing
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, Request
@@ -44,10 +45,11 @@ class Service:
         config = speech.resolve()
         audio = bytearray()
         try:
-            async for chunk in speech.synthesize(speech.PREFLIGHT_TTS_TEXT, config):
-                audio.extend(chunk)
-                if len(audio) > 2 * 1024 * 1024:
-                    raise HTTPException(503, '语音测试响应过大，请稍后重试。')
+            async with aclosing(speech.synthesize(speech.PREFLIGHT_TTS_TEXT, config)) as stream:
+                async for chunk in stream:
+                    audio.extend(chunk)
+                    if len(audio) > 2 * 1024 * 1024:
+                        raise HTTPException(503, '语音测试响应过大，请稍后重试。')
         except HTTPException:
             raise
         except Exception:

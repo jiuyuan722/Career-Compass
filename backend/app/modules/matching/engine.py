@@ -103,10 +103,13 @@ def rerank(jobs, query):
     """调用重排序服务调整候选顺序；该相关性排序不作为最终匹配分数。"""
     if not jobs:
         return []
+    key = (os.getenv('MATCH_RERANK_API_KEY') or os.getenv('DASHSCOPE_API_KEY', '')).strip()
+    if not key:
+        raise llm.ModelError('configuration', '未配置重排序服务密钥。', 503)
     def request():
         try:
             with httpx.Client(timeout=60) as client:
-                response = client.post(os.getenv('MATCH_RERANK_URL', 'https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank'), headers={'Authorization': 'Bearer ' + (os.getenv('MATCH_RERANK_API_KEY') or os.getenv('DASHSCOPE_API_KEY', ''))}, json={'model': os.getenv('MATCH_RERANK_MODEL', 'gte-rerank-v2'), 'input': {'query': query[:6000], 'documents': [job_text(j)[:6000] for j in jobs]}, 'parameters': {'top_n': len(jobs), 'return_documents': False}})
+                response = client.post(os.getenv('MATCH_RERANK_URL', 'https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank'), headers={'Authorization': 'Bearer ' + key}, json={'model': os.getenv('MATCH_RERANK_MODEL', 'gte-rerank-v2'), 'input': {'query': query[:6000], 'documents': [job_text(j)[:6000] for j in jobs]}, 'parameters': {'top_n': len(jobs), 'return_documents': False}})
             if response.status_code == 429:
                 raise llm.ModelError('rate_limited', '重排序服务繁忙。', 429)
             if response.status_code in {401, 403}:
@@ -401,7 +404,7 @@ def score(resume, profile, output):
                 raise llm.ModelError('invalid_output', '成果证据位置异常。')
             quote = lines[achievement.evidence_index].strip()
         key = re.sub(r'\W+', '', achievement.label).casefold()
-        if quote not in resume['text']:
+        if not quote or quote not in resume['text']:
             raise llm.ModelError('invalid_output', '成果未引用简历原文。')
         if key in counted or any(quote in q or q in quote for q in used) or any(quote == a['evidence'] for a in achievements):
             continue

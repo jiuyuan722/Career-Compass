@@ -22,8 +22,8 @@ def install(app, context):
         return service.list_materials(user=user, session=session)
 
     @router.post('/api/v1/materials', status_code=201)
-    async def upload_material(file: UploadFile = File(), category: MaterialCategory = Form('other'), user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
-        return await service.upload_material(file=file, category=category, user=user, session=session)
+    async def upload_material(file: UploadFile = File(), category: MaterialCategory = Form('other'), user=Depends(current_user, scope='function')):
+        return await service.upload_material(file=file, category=category, user=user)
 
     @router.post('/api/v1/materials/{material_id}/resume-comparison')
     def compare_material_resume(material_id: UUID, payload: MaterialResumeComparison, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
