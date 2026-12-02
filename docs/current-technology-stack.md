@@ -102,10 +102,12 @@ SQLite 用于隔离测试及兼容开发工具。当前混合向量匹配路径�
 ## 8. 源码入口
 
 - 前端入口：`frontend/src/main.ts`、`frontend/src/App.vue`。
-- 后端入口及业务 API：`backend/app/main.py`。
-- 数据层：`backend/app/database.py`、`backend/migrations/`。
-- 模型适配：`backend/app/llm.py`、`backend/app/speech.py`。
-- 文档识别：`documents.py`、`ocr.py`、`smart_resume.py`、`resume_content.py`。
-- 面试：`interview_v2.py`、`voice_interview.py`、`interview_questions.py`。
-- 匹配：`job_matching.py`、`job_filters.py`、`job_summaries.py`。
+- 后端组装入口：`backend/app/main.py`；业务接口与逻辑：`backend/app/modules/`。
+- 数据层：`backend/app/core/database.py`、各模块的 `models.py`、`backend/migrations/`。
+- 模型适配：`backend/app/integrations/llm.py`、`backend/app/integrations/speech.py`。
+- 文档识别：`backend/app/integrations/documents.py`、`backend/app/integrations/ocr.py`、`backend/app/modules/resumes/structuring.py`、`backend/app/modules/resumes/content.py`。
+- 面试：`backend/app/modules/interviews/`，分别处理接口、业务流程、面试算法、语音和题库。
+- 匹配：`backend/app/modules/matching/`；岗位筛选与摘要：`backend/app/modules/jobs/`。
 - 测试：`backend/tests/`、`frontend/tests/` 及前端源码中的单元测试。
+
+后端业务模块的职责与调用关系见 [后端业务模块架构](backend-module-architecture.md)。

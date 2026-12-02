@@ -11,8 +11,8 @@ from sqlalchemy import select
 from .database import SharedJob, database, DATA_DIR, now
 from .import_jobs import _PacedClient
 from .import_company_jobs import ARCHIVE, catalogue_database
-from .job_matching import prepare_job
-from .local_env import load_project_env
+from app.modules.matching.engine import prepare_job
+from app.core.config import load_project_env
 from .sources import zzu
 from .sources.font_text import reference_index, map_from_index
 from uuid import uuid4

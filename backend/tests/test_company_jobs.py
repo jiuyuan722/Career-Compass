@@ -4,7 +4,7 @@ from sqlalchemy import select
 
 from app.database import SharedJob
 from app.import_company_jobs import archive_zzu, collect, save_job, activate_catalogue, ARCHIVE, COMBINED
-from app.job_matching import stored_profile
+from app.modules.matching.engine import stored_profile
 from app.sources.company_careers import netease_job, tencent_job
 from test_main import app, client, register, catalog_admin
 

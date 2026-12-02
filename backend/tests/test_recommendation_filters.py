@@ -138,7 +138,7 @@ def test_optional_metadata_filters_and_unknown_information(client, monkeypatch):
 
 def test_browse_prioritizes_visible_duties_and_qualifications_before_pagination(client, monkeypatch):
     from app.database import SharedJob
-    from app.job_filters import card_content_priority
+    from app.modules.jobs.filters import card_content_priority
     monkeypatch.setenv('SHARED_JOBS_ENABLED','true')
     register(client)
     with client.app.state.sessions.begin() as session:

@@ -10,7 +10,7 @@ from test_main import app, client, inputs, register
 
 
 def test_legacy_question_view_omits_hints_without_mutation():
-    from app.voice_interview import view
+    from app.modules.interviews.voice import view
     question = '你负责哪些部分（如后端、数据库）？'
     record = {'status': 'active', 'questions': [question],
               'turns': [{'id': 'turn', 'question': question, 'answer': '后端'}]}
@@ -22,7 +22,9 @@ def test_legacy_question_view_omits_hints_without_mutation():
 
 @pytest.fixture()
 def voice(client, monkeypatch):
-    from app import speech, adaptive_interview, interview_v2
+    from app.integrations import speech
+    from app.modules.interviews import adaptive as adaptive_interview
+    from app.modules.interviews import engine as interview_v2
     monkeypatch.setattr(interview_v2, 'prepare', lambda *args: {'scoring_version': adaptive_interview.SCORING_VERSION, 'question_snapshots': [{'question': '请做一个简短的自我介绍。', 'topic': '自我介绍', 'module': adaptive_interview.INTERVIEW_MODULES[0]}]})
     monkeypatch.setenv('DASHSCOPE_API_KEY', 'voice-test-secret')
     monkeypatch.setenv('DEEPSEEK_API_KEY', 'model-test-secret')
@@ -87,7 +89,7 @@ def test_voice_interview_starts_with_self_introduction_and_can_be_saved_or_disca
 
 
 def test_opening_uses_candidate_name_when_available_and_falls_back_safely():
-    from app.voice_interview import opening_message
+    from app.modules.interviews.voice import opening_message
     job = {'title': '数据分析师'}
     assert opening_message({'content': {'personal': {'name': '王明'}}}, job).startswith('欢迎 王明 参加')
     assert opening_message({'content': {'personal': {}}}, job).startswith('欢迎 同学 参加')
@@ -166,7 +168,7 @@ def test_interview_accepts_unconfirmed_inputs_with_text_and_keeps_snapshots(clie
     monkeypatch.setenv('DASHSCOPE_API_KEY', 'voice-test-secret')
     monkeypatch.setenv('DEEPSEEK_API_KEY', 'model-test-secret')
     monkeypatch.setenv('AI_PROVIDER', 'deepseek')
-    from app import interview_v2
+    from app.modules.interviews import engine as interview_v2
     monkeypatch.setattr(interview_v2.llm, 'generate', lambda schema, *a: schema(adaptations=[], focus=['经历']))
     payload = {'resume_version_id': version['id'], 'job_id': job['id'], 'mode': 'model',
                'interaction': 'voice', 'voice_consent': True}
@@ -282,8 +284,8 @@ def test_idempotent_submission_reconnect_revision_and_review(client, voice):
 
 
 def test_natural_finish_plays_closing_before_review(client, monkeypatch, voice):
-    from app import adaptive_interview
-    from app.adaptive_interview import QuestionDecision
+    from app.modules.interviews import adaptive as adaptive_interview
+    from app.modules.interviews.adaptive import QuestionDecision
 
     monkeypatch.setattr(adaptive_interview, 'question', lambda *args, **kwargs: QuestionDecision(action='finish'))
     root, connection = connect(client, voice)
@@ -305,7 +307,8 @@ def test_natural_finish_plays_closing_before_review(client, monkeypatch, voice):
 
 
 def test_voice_clock_runs_through_ai_waits_and_stops_only_on_pause_or_disconnect():
-    from app.voice_interview import initial_state, settle
+    from app.modules.interviews.voice import initial_state
+    from app.modules.interviews.voice import settle
     state = initial_state()
     state.update(state='speaking', clock_running=True, last_tick=100)
     settle(state, 103)
@@ -323,7 +326,7 @@ def test_voice_clock_runs_through_ai_waits_and_stops_only_on_pause_or_disconnect
 
 
 def test_interviewer_context_omits_contact_details_but_keeps_project_evidence():
-    from app.adaptive_interview import context
+    from app.modules.interviews.adaptive import context
     result = context({'title': 'SQL 开发', 'description': '联系 hr@example.com', 'requirements': []},
                      {'text': '电话 13811111111 邮箱 user@example.com；项目使用 SQL 验证结果。',
                       'content': {'projects': [{'description': '使用 SQL', 'phone': '13911111111'}]}})
@@ -334,7 +337,7 @@ def test_interviewer_context_omits_contact_details_but_keeps_project_evidence():
 
 def test_restart_recovers_pending_roles_and_account_deletion_cleans_voice_records(client, voice):
     from app.database import Resource
-    from app.voice_interview import Coordinator
+    from app.modules.interviews.voice import Coordinator
     root, connection = connect(client, voice)
     with client.app.state.sessions() as session:
         record = session.get(Resource, voice['id'])

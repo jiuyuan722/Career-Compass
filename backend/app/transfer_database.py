@@ -10,7 +10,8 @@ from pathlib import Path
 
 from sqlalchemy import create_engine, select, func
 
-from app.database import Base
+from app.core import model_registry  # noqa: F401 -- standalone transfer needs complete metadata
+from app.core.database import Base
 
 
 def canonical(row):
@@ -76,7 +77,7 @@ def transfer(source_path, target_url, backup_dir, *, quarantine_orphans=False):
 
 if __name__ == '__main__':
     import argparse
-    from app.local_env import load_project_env
+    from app.core.config import load_project_env
     load_project_env()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)

@@ -30,9 +30,9 @@ flowchart TD
     H --> I[原位编辑 / 完整编辑 / 诊断 / 匹配 / 面试]
 ```
 
-`documents.py` 校验文件并提取文本。文本 PDF 直接通过 PyMuPDF 读取；无文本页转为图片后执行本地 OCR；独立图片使用 RapidOCR；DOCX 按文档节点读取正文和表格；旧 DOC 经 LibreOffice 转为 PDF；TXT 采用 UTF-8 解码。
+`integrations/documents.py` 校验文件并提取文本。文本 PDF 直接通过 PyMuPDF 读取；无文本页转为图片后执行本地 OCR；独立图片使用 RapidOCR；DOCX 按文档节点读取正文和表格；旧 DOC 经 LibreOffice 转为 PDF；TXT 采用 UTF-8 解码。
 
-`resume_content.py` 先形成基础结构，`smart_resume.py` 使用配置的 DeepSeek 服务增强提取。结构包含个人信息、教育、工作/实习、项目、证书、社团组织、志愿经历、技能、优势和其他信息。字段携带连续原文依据、来源位置和内容映射，用于原件核对、诊断高亮和编辑保护。
+`modules/resumes/content.py` 先形成基础结构，`modules/resumes/structuring.py` 使用配置的 DeepSeek 服务增强提取。结构包含个人信息、教育、工作/实习、项目、证书、社团组织、志愿经历、技能、优势和其他信息。字段携带连续原文依据、来源位置和内容映射，用于原件核对、诊断高亮和编辑保护。
 
 上传接口可通过 NDJSON 返回 25、50、75、100 的步骤进度。完成后保存原文件及一个已确认版本，标记 `auto_saved`；手动填写沿用结构化保存接口。后续编辑新增版本，历史诊断继续保留原始快照。
 
@@ -245,11 +245,11 @@ JD 没有要求的维度不参与，剩余权重按比例归一。详情页的�
 
 | 功能 | 主要实现 | 验证入口 |
 | --- | --- | --- |
-| 上传及结构化 | `documents.py`、`smart_resume.py`、`resume_content.py` | 文档、结构化简历与 OCR 相关 pytest；resume-onboarding 浏览器测试 |
-| 诊断高亮与版本 | `resume_diagnosis.py`、`ResumeDiagnosisWorkspace.vue` | resume_diagnosis pytest；resume-diagnosis 浏览器测试 |
-| 语音面试状态 | `voice_interview.py`、`VoiceInterviewPanel.vue` | test_voice_interview.py、ai-interview.spec.ts |
-| 面试规则与复盘 | `interview_v2.py` | test_interview_v2.py、test_interview_history.py |
-| 混合召回与评分 | `job_matching.py`、`job_filters.py` | test_job_matching.py、test_stored_job_requirements.py |
+| 上传及结构化 | `integrations/documents.py`、`modules/resumes/structuring.py`、`modules/resumes/content.py` | 文档、结构化简历与 OCR 相关 pytest；resume-onboarding 浏览器测试 |
+| 诊断高亮与版本 | `modules/diagnosis/engine.py`、`ResumeDiagnosisWorkspace.vue` | resume_diagnosis pytest；resume-diagnosis 浏览器测试 |
+| 语音面试状态 | `modules/interviews/voice.py`、`VoiceInterviewPanel.vue` | test_voice_interview.py、ai-interview.spec.ts |
+| 面试规则与复盘 | `modules/interviews/engine.py` | test_interview_v2.py、test_interview_history.py |
+| 混合召回与评分 | `modules/matching/engine.py`、`modules/jobs/filters.py` | test_job_matching.py、test_stored_job_requirements.py |
 | 匹配页面及证据 | `JobExpectationWorkspace.vue`、`JobMatchDetailPage.vue` | job-explorer、career-profile、job-source-navigation 浏览器测试 |
 
 验证采用隔离账号、数据库和模型替身，真实服务联调用环境变量配置。数据库迁移与向量扩展通过 Alembic 管理；修复历史岗位要求及导入前按专用工具备份与校验，不覆盖原始 JD。

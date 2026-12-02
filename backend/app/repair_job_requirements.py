@@ -6,8 +6,9 @@ from pathlib import Path
 from sqlalchemy import select
 
 from .database import Resource, SharedJob, database, now
-from .job_matching import digest, prepare_job
-from .local_env import load_project_env
+from app.modules.matching.engine import digest
+from app.modules.matching.engine import prepare_job
+from app.core.config import load_project_env
 
 
 def repair(sessions, backup=None, batch_size=50):

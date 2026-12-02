@@ -5,7 +5,7 @@ import shutil
 from importlib.metadata import version
 from pathlib import Path
 
-from .ocr import model_dir
+from app.integrations.ocr import model_dir
 
 MODELS = {
     'Det': 'PP-OCRv6_det_small.onnx',

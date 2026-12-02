@@ -1,7 +1,7 @@
 # 数据库结构与数据用途说明
 
 编制日期：2026年11月25日  
-结构依据：`backend/app/database.py`、`backend/migrations/versions/` 及当前业务读写代码。
+结构依据：`backend/app/core/database.py`、各业务模块的 `models.py`、`backend/app/common/models.py`、`backend/migrations/versions/` 及当前业务读写代码。
 
 ## 1. 数据库总体设计
 

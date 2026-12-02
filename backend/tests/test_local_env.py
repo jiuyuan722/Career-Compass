@@ -3,7 +3,8 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.local_env import PROJECT_ENV, load_project_env
+from app.core.config import PROJECT_ENV
+from app.core.config import load_project_env
 
 
 def test_project_env_path_does_not_depend_on_current_directory(monkeypatch, tmp_path):

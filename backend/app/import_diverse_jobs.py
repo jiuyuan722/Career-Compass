@@ -9,7 +9,7 @@ from sqlalchemy import select, func
 
 from .database import SharedJob, database, DATA_DIR, now
 from .import_company_jobs import catalogue_database, COMBINED, save_job, activate_catalogue
-from .local_env import load_project_env
+from app.core.config import load_project_env
 from .sources import ncss
 
 

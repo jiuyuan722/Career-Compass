@@ -9,8 +9,9 @@ import httpx
 from sqlalchemy import create_engine, select, text
 
 from .database import DATA_DIR, SharedJob, database, now
-from .job_matching import prepare_job, stored_profile
-from .local_env import load_project_env
+from app.modules.matching.engine import prepare_job
+from app.modules.matching.engine import stored_profile
+from app.core.config import load_project_env
 from .sources import company_careers as sources
 
 ARCHIVE = '郑州大学就业数据库'

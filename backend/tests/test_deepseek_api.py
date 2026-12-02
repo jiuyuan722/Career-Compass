@@ -17,7 +17,7 @@ def test_example_env_never_contains_a_live_deepseek_key():
 
 
 def test_other_service_token_is_rejected_before_a_deepseek_request(monkeypatch):
-    from app import llm
+    from app.integrations import llm
 
     monkeypatch.setenv('AI_PROVIDER', 'deepseek')
     monkeypatch.setenv('DEEPSEEK_API_KEY', 'lsv2_pt_example-only')
@@ -118,7 +118,7 @@ def test_deepseek_matching_and_diagnosis_share_a_real_http_client(client, deepse
 
 
 def test_interview_keeps_its_model_and_preserves_answer_on_failed_feedback(client, deepseek, monkeypatch):
-    from app.voice_interview import Coordinator
+    from app.modules.interviews.voice import Coordinator
     respond, calls = deepseek
     register(client)
     _, version, job = inputs(client)

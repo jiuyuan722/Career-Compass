@@ -8,7 +8,8 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
-from app.main import create_app, password_hash
+from app.main import create_app
+from app.modules.auth.security import password_hash
 
 
 def test_upgrade_preserves_existing_account_and_personal_job(tmp_path, monkeypatch):

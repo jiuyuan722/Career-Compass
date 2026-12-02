@@ -5,7 +5,9 @@ import pymupdf
 from docx import Document
 from fastapi.testclient import TestClient
 from app.main import create_app
-from app import adaptive_interview, analysis, llm
+from app.modules.interviews import adaptive as adaptive_interview
+from app.modules.matching import legacy as analysis
+from app.integrations import llm
 from app.database import User
 
 @pytest.fixture()
@@ -140,7 +142,8 @@ def test_blank_pdf_is_not_saved(signed, tmp_path):
 def test_failed_reparse_keeps_existing_resume(signed, monkeypatch):
     resume = signed.post('/api/v1/resumes', files={'file': ('resume.txt', b'Java project', 'text/plain')}).json()
     before = signed.get('/api/v1/resumes').json()
-    from app import documents, smart_resume
+    from app.integrations import documents
+    from app.modules.resumes import structuring as smart_resume
     monkeypatch.setattr(documents, 'extract_detail', lambda *args: {'text': '', 'error': '识别失败', 'pages': []})
     monkeypatch.setattr(smart_resume, 'structure', lambda *args: pytest.fail('失败时不应调用 AI'))
     response = signed.post('/api/v1/resumes/' + resume['id'] + '/reparse')
@@ -223,7 +226,7 @@ def test_interview_dynamic_followup_completion_and_restore(signed):
 @pytest.fixture()
 def legacy_model(monkeypatch):
     """Exercise stored V1 behavior without requesting the new V2 planner."""
-    from app import interview_v2
+    from app.modules.interviews import engine as interview_v2
     def prepare(job, resume, minutes, config):
         first = adaptive_interview.question(job, resume, [], minutes * 60, config)
         return {'scoring_version': adaptive_interview.SCORING_VERSION,
@@ -448,7 +451,7 @@ def test_zzu_sync_is_bounded_deduplicated_and_keeps_obfuscated_description(clien
     register(client)
     make_admin(client)
     sample = {'source': '郑州大学就业网', 'source_key': 'zzu:1', 'source_job_id': '1', 'source_url': 'https://job.zzu.edu.cn/job/view/id/1', 'title': '实习生', 'company': '测试公司', 'location': '郑州', 'salary': '', 'category': 'internship', 'published_at': '', 'description': '原始 JD', 'education': '', 'major': '', 'collected_at': None, 'last_checked_at': None, 'active': True, 'status': 'needs_review', 'description_quality': 'obfuscated', 'list_text': ''}
-    monkeypatch.setattr('app.main.zzu.collect', lambda limit_per_category: [sample])
+    monkeypatch.setattr('app.sources.zzu.collect', lambda limit_per_category: [sample])
     response = client.post('/api/v1/admin/zzu/sync?limit_per_category=1')
     assert response.status_code == 202
     run = client.get('/api/v1/admin/sync-runs/' + response.json()['id']).json()
@@ -458,7 +461,7 @@ def test_zzu_sync_is_bounded_deduplicated_and_keeps_obfuscated_description(clien
     assert client.patch('/api/v1/admin/jobs/' + first['id'], json=first).status_code == 200
     assert first['status'] == 'needs_review'
     changed = {**sample, 'description': '不完整的新版文本'}
-    monkeypatch.setattr('app.main.zzu.collect', lambda limit_per_category: [changed])
+    monkeypatch.setattr('app.sources.zzu.collect', lambda limit_per_category: [changed])
     response = client.post('/api/v1/admin/zzu/sync?limit_per_category=1')
     assert response.status_code == 202
     second = client.get('/api/v1/admin/jobs').json()[0]
@@ -489,7 +492,7 @@ def test_ollama_adapter_uses_schema(monkeypatch):
             captured.update(json)
             import httpx
             return httpx.Response(200, json={'message': {'content': '{"questions":["问题1","问题2","问题3"]}'}}, request=httpx.Request('POST', url))
-    monkeypatch.setattr(analysis.httpx, 'Client', FakeClient)
+    monkeypatch.setattr(analysis.llm.httpx, 'Client', FakeClient)
     assert len(analysis.generate(analysis.Questions, '生成问题', {}).questions) == 3
     assert captured['format'] == analysis.Questions.model_json_schema()
     assert captured['stream'] is False
@@ -537,7 +540,7 @@ def test_initial_migration_matches_models_and_supports_app(tmp_path, monkeypatch
 
 def test_s3_adapter_contract_with_isolated_synthetic_storage(monkeypatch):
     from botocore.stub import Stubber
-    from app.storage import S3Store
+    from app.common.storage import S3Store
     monkeypatch.setenv('S3_BUCKET', 'synthetic-test-bucket')
     monkeypatch.setenv('S3_ACCESS_KEY', 'synthetic-test-access')
     monkeypatch.setenv('S3_SECRET_KEY', 'synthetic-test-secret')
@@ -564,7 +567,7 @@ def test_model_service_failure_does_not_save_report(signed, monkeypatch):
         def __enter__(self): return self
         def __exit__(self, *args): pass
         def post(self, *args, **kwargs): raise httpx.ConnectError('test-only disconnected model')
-    monkeypatch.setattr(analysis.httpx, 'Client', UnavailableClient)
+    monkeypatch.setattr(analysis.llm.httpx, 'Client', UnavailableClient)
     response = signed.post('/api/v1/matches', json={'resume_version_id': version['id'], 'job_id': job['id'], 'mode': 'model'})
     assert response.status_code == 502
     assert signed.get('/api/v1/reports').json() == []

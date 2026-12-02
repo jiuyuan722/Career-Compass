@@ -6,7 +6,10 @@ import json
 from test_main import app, client, register
 from websockets.asyncio.server import serve
 
-from app.speech import Recognition, SpeechConfig, public_config, synthesize
+from app.integrations.speech import Recognition
+from app.integrations.speech import SpeechConfig
+from app.integrations.speech import public_config
+from app.integrations.speech import synthesize
 
 
 def test_selected_qwen_models_are_public_without_exposing_the_key(monkeypatch):
@@ -81,8 +84,8 @@ def test_tts_delivers_pcm_chunks_before_task_completion():
 
 
 def test_authenticated_preflight_tests_tts_and_returns_asr_transcript(client, monkeypatch):
-    from app import speech
-    from app.speech import SpeechConfig
+    from app.integrations import speech
+    from app.integrations.speech import SpeechConfig
 
     register(client, 'speech-preflight')
     config = SpeechConfig('synthetic-key')
@@ -127,8 +130,8 @@ def test_authenticated_preflight_tests_tts_and_returns_asr_transcript(client, mo
 
 
 def test_preflight_asr_rejects_missing_or_oversized_audio(client, monkeypatch):
-    from app import speech
-    from app.speech import SpeechConfig
+    from app.integrations import speech
+    from app.integrations.speech import SpeechConfig
 
     register(client, 'speech-invalid-audio')
     monkeypatch.setattr(speech, 'resolve', lambda: SpeechConfig('synthetic-key'))

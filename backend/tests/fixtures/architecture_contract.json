@@ -1,0 +1,6266 @@
+{
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "operationId": "health_api_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/config": {
+      "get": {
+        "operationId": "config_api_v1_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/speech/preflight/tts": {
+      "post": {
+        "operationId": "speech_preflight_tts_api_v1_speech_preflight_tts_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/speech/preflight/asr": {
+      "post": {
+        "operationId": "speech_preflight_asr_api_v1_speech_preflight_asr_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "operationId": "register_api_v1_auth_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Account"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "login_api_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Account"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "operationId": "me_api_v1_auth_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/personal-info": {
+      "patch": {
+        "operationId": "update_personal_info_api_v1_auth_personal_info_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonalInfoChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/profile": {
+      "patch": {
+        "operationId": "update_profile_api_v1_auth_profile_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password": {
+      "post": {
+        "operationId": "change_password_api_v1_auth_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "logout_api_v1_auth_logout_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        }
+      }
+    },
+    "/api/v1/resumes": {
+      "get": {
+        "operationId": "list_resumes_api_v1_resumes_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "upload_resume_api_v1_resumes_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_resume_api_v1_resumes_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resumes/text": {
+      "post": {
+        "operationId": "manual_resume_api_v1_resumes_text_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeText"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resumes/{resume_id}/reparse": {
+      "post": {
+        "operationId": "reparse_api_v1_resumes__resume_id__reparse_post",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Resume Id"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resumes/{resume_id}/versions": {
+      "get": {
+        "operationId": "versions_api_v1_resumes__resume_id__versions_get",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Resume Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resume-versions/{version_id}/autofill": {
+      "post": {
+        "operationId": "autofill_resume_api_v1_resume_versions__version_id__autofill_post",
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Version Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutofillResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resume-versions/{version_id}": {
+      "patch": {
+        "operationId": "confirm_resume_api_v1_resume_versions__version_id__patch",
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Version Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resumes/{resume_id}/file": {
+      "get": {
+        "operationId": "download_api_v1_resumes__resume_id__file_get",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Resume Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resume-versions/{version_id}/complete": {
+      "post": {
+        "operationId": "complete_resume_api_v1_resume_versions__version_id__complete_post",
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Version Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeCompletion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resumes/structured": {
+      "post": {
+        "operationId": "create_structured_resume_api_v1_resumes_structured_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeCompletion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resumes/{resume_id}": {
+      "delete": {
+        "operationId": "delete_resume_api_v1_resumes__resume_id__delete",
+        "parameters": [
+          {
+            "name": "resume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Resume Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resume-versions/{version_id}/career-profile": {
+      "post": {
+        "operationId": "generate_career_profile_api_v1_resume_versions__version_id__career_profile_post",
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Version Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedCareerProfile"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resume-diagnoses": {
+      "get": {
+        "operationId": "list_resume_diagnoses_api_v1_resume_diagnoses_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_resume_diagnosis_api_v1_resume_diagnoses_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeDiagnosisInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/resume-diagnoses/{diagnosis_id}": {
+      "get": {
+        "operationId": "get_resume_diagnosis_api_v1_resume_diagnoses__diagnosis_id__get",
+        "parameters": [
+          {
+            "name": "diagnosis_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Diagnosis Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_resume_diagnosis_api_v1_resume_diagnoses__diagnosis_id__delete",
+        "parameters": [
+          {
+            "name": "diagnosis_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Diagnosis Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/materials": {
+      "get": {
+        "operationId": "list_materials_api_v1_materials_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "upload_material_api_v1_materials_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_material_api_v1_materials_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/materials/{material_id}/resume-comparison": {
+      "post": {
+        "operationId": "compare_material_resume_api_v1_materials__material_id__resume_comparison_post",
+        "parameters": [
+          {
+            "name": "material_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Material Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaterialResumeComparison"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/materials/{material_id}/autofill": {
+      "post": {
+        "operationId": "autofill_material_api_v1_materials__material_id__autofill_post",
+        "parameters": [
+          {
+            "name": "material_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Material Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaterialAutofill"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/materials/{material_id}": {
+      "patch": {
+        "operationId": "confirm_material_api_v1_materials__material_id__patch",
+        "parameters": [
+          {
+            "name": "material_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Material Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaterialText"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_material_api_v1_materials__material_id__delete",
+        "parameters": [
+          {
+            "name": "material_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Material Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/materials/{material_id}/reparse": {
+      "post": {
+        "operationId": "reparse_material_api_v1_materials__material_id__reparse_post",
+        "parameters": [
+          {
+            "name": "material_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Material Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/materials/{material_id}/file": {
+      "get": {
+        "operationId": "material_file_api_v1_materials__material_id__file_get",
+        "parameters": [
+          {
+            "name": "material_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Material Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs": {
+      "get": {
+        "operationId": "list_jobs_api_v1_jobs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "add_job_api_v1_jobs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}": {
+      "patch": {
+        "operationId": "edit_job_api_v1_jobs__job_id__patch",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_job_api_v1_jobs__job_id__delete",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/jobs": {
+      "get": {
+        "operationId": "admin_jobs_api_v1_admin_jobs_get",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "needs_review",
+                    "published",
+                    "inactive"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "default": "",
+              "title": "Keyword"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 25,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "admin_create_job_api_v1_admin_jobs_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminJobInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/jobs/{job_id}": {
+      "patch": {
+        "operationId": "admin_edit_job_api_v1_admin_jobs__job_id__patch",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminJobInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/zzu/sync": {
+      "post": {
+        "operationId": "start_zzu_sync_api_v1_admin_zzu_sync_post",
+        "parameters": [
+          {
+            "name": "limit_per_category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 5,
+              "title": "Limit Per Category"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/sync-runs": {
+      "get": {
+        "operationId": "sync_runs_api_v1_admin_sync_runs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/sync-runs/{run_id}": {
+      "get": {
+        "operationId": "sync_run_api_v1_admin_sync_runs__run_id__get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/job-expectations": {
+      "get": {
+        "operationId": "expectations_api_v1_job_expectations_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "save_expectation_set_api_v1_job_expectations_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpectationSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "add_expectation_api_v1_job_expectations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpectationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/job-expectations/{expectation_id}": {
+      "patch": {
+        "operationId": "edit_expectation_api_v1_job_expectations__expectation_id__patch",
+        "parameters": [
+          {
+            "name": "expectation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Expectation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpectationInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_expectation_api_v1_job_expectations__expectation_id__delete",
+        "parameters": [
+          {
+            "name": "expectation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Expectation Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/jobs": {
+      "get": {
+        "operationId": "public_jobs_api_v1_public_jobs_get",
+        "parameters": [
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Keyword"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shared-jobs": {
+      "get": {
+        "operationId": "shared_jobs_api_v1_shared_jobs_get",
+        "parameters": [
+          {
+            "name": "expectation_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expectation Id"
+            }
+          },
+          {
+            "name": "expectation_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "maxItems": 5,
+              "title": "Expectation Ids"
+            }
+          },
+          {
+            "name": "locations",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Locations"
+            }
+          },
+          {
+            "name": "positions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Positions"
+            }
+          },
+          {
+            "name": "categories",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "full_time",
+                  "internship",
+                  "part_time"
+                ],
+                "type": "string"
+              },
+              "maxItems": 3,
+              "title": "Categories"
+            }
+          },
+          {
+            "name": "industries",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Industries"
+            }
+          },
+          {
+            "name": "job_functions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Job Functions"
+            }
+          },
+          {
+            "name": "majors",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Majors"
+            }
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "default": "",
+              "title": "Location"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "full_time",
+                "internship",
+                "part_time"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Category"
+            }
+          },
+          {
+            "name": "education",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "",
+                "中专",
+                "高中",
+                "大专",
+                "本科",
+                "硕士",
+                "博士"
+              ],
+              "type": "string",
+              "default": "",
+              "title": "Education"
+            }
+          },
+          {
+            "name": "min_salary",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000000,
+              "minimum": 0,
+              "default": 0,
+              "title": "Min Salary"
+            }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "default": "",
+              "title": "Keyword"
+            }
+          },
+          {
+            "name": "industry",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Industry"
+            }
+          },
+          {
+            "name": "job_function",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Job Function"
+            }
+          },
+          {
+            "name": "major",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Major"
+            }
+          },
+          {
+            "name": "published_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                0,
+                3,
+                7,
+                30,
+                90
+              ],
+              "type": "integer",
+              "default": 0,
+              "title": "Published Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shared-jobs/options": {
+      "get": {
+        "operationId": "shared_job_options_api_v1_shared_jobs_options_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shared-jobs/{job_id}": {
+      "get": {
+        "operationId": "shared_job_api_v1_shared_jobs__job_id__get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shared-jobs/{job_id}/target": {
+      "post": {
+        "operationId": "source_target_api_v1_shared_jobs__job_id__target_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/recommendations": {
+      "get": {
+        "operationId": "recommendations_api_v1_recommendations_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "recommend_api_v1_recommendations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecommendationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/job-matching/recommendations": {
+      "post": {
+        "operationId": "matching_recommendations_api_v1_job_matching_recommendations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecommendationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/job-matching/{result_id}/jobs/{job_id}": {
+      "get": {
+        "operationId": "matching_detail_api_v1_job_matching__result_id__jobs__job_id__get",
+        "parameters": [
+          {
+            "name": "result_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Result Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/job-matching/targets": {
+      "post": {
+        "operationId": "matching_target_api_v1_job_matching_targets_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/recommendations/{recommendation_id}": {
+      "get": {
+        "operationId": "recommendation_api_v1_recommendations__recommendation_id__get",
+        "parameters": [
+          {
+            "name": "recommendation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Recommendation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/matches": {
+      "post": {
+        "operationId": "match_api_v1_matches_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reports": {
+      "get": {
+        "operationId": "reports_api_v1_reports_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/matches/{report_id}": {
+      "get": {
+        "operationId": "report_api_v1_matches__report_id__get",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Report Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/diagnoses": {
+      "post": {
+        "operationId": "diagnose_api_v1_diagnoses_post",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Report Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reports/{report_id}/export": {
+      "get": {
+        "operationId": "export_report_api_v1_reports__report_id__export_get",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Report Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interviews": {
+      "get": {
+        "operationId": "list_interviews_api_v1_interviews_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "start_interview_api_v1_interviews_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterviewStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interviews/{interview_id}": {
+      "get": {
+        "operationId": "interview_api_v1_interviews__interview_id__get",
+        "parameters": [
+          {
+            "name": "interview_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Interview Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_interview_api_v1_interviews__interview_id__delete",
+        "parameters": [
+          {
+            "name": "interview_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Interview Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interviews/{interview_id}/review": {
+      "get": {
+        "operationId": "review_interview_api_v1_interviews__interview_id__review_get",
+        "parameters": [
+          {
+            "name": "interview_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Interview Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interviews/{interview_id}/answers": {
+      "post": {
+        "operationId": "submit_api_v1_interviews__interview_id__answers_post",
+        "parameters": [
+          {
+            "name": "interview_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Interview Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Answer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interviews/{interview_id}/finish": {
+      "post": {
+        "operationId": "finish_interview_api_v1_interviews__interview_id__finish_post",
+        "parameters": [
+          {
+            "name": "interview_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Interview Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterviewFinish"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interviews/{interview_id}/extend": {
+      "post": {
+        "operationId": "extend_interview_api_v1_interviews__interview_id__extend_post",
+        "parameters": [
+          {
+            "name": "interview_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Interview Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterviewExtend"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interviews/{interview_id}/export": {
+      "get": {
+        "operationId": "export_interview_api_v1_interviews__interview_id__export_get",
+        "parameters": [
+          {
+            "name": "interview_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Interview Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/account": {
+      "delete": {
+        "operationId": "delete_account_api_v1_auth_account_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        }
+      }
+    },
+    "/api/v1/interviews/{interview_id}/retry": {
+      "post": {
+        "operationId": "retry_interview_api_v1_interviews__interview_id__retry_post",
+        "parameters": [
+          {
+            "name": "interview_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Interview Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/interview-questions": {
+      "get": {
+        "operationId": "listing_api_v1_admin_interview_questions_get",
+        "parameters": [
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "default": "",
+              "title": "Keyword"
+            }
+          },
+          {
+            "name": "module",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Module"
+            }
+          },
+          {
+            "name": "enabled",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enabled"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 25,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_api_v1_admin_interview_questions_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/interview-questions/{rid}": {
+      "put": {
+        "operationId": "update_api_v1_admin_interview_questions__rid__put",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "remove_api_v1_admin_interview_questions__rid__delete",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "operationId": "users_api_v1_admin_users_get",
+        "parameters": [
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "default": "",
+              "title": "Keyword"
+            }
+          },
+          {
+            "name": "enabled",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enabled"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 25,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{rid}/status": {
+      "patch": {
+        "operationId": "status_api_v1_admin_users__rid__status_patch",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountStatus"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{rid}/reset-password": {
+      "post": {
+        "operationId": "reset_api_v1_admin_users__rid__reset_password_post",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/audits": {
+      "get": {
+        "operationId": "audits_api_v1_admin_audits_get",
+        "parameters": [
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "default": "",
+              "title": "Keyword"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80,
+              "default": "",
+              "title": "Action"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 25,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/job-batches": {
+      "post": {
+        "operationId": "batch_api_v1_admin_job_batches_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/question-imports": {
+      "post": {
+        "operationId": "upload_api_v1_admin_question_imports_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_api_v1_admin_question_imports_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listing_api_v1_admin_question_imports_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/question-imports/{rid}": {
+      "get": {
+        "operationId": "detail_api_v1_admin_question_imports__rid__get",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/question-imports/{rid}/issues": {
+      "get": {
+        "operationId": "issues_api_v1_admin_question_imports__rid__issues_get",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/question-imports/{rid}/retry": {
+      "post": {
+        "operationId": "retry_file_api_v1_admin_question_imports__rid__retry_post",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/question-imports/{rid}/items/{iid}/retry": {
+      "post": {
+        "operationId": "retry_api_v1_admin_question_imports__rid__items__iid__retry_post",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          },
+          {
+            "name": "iid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Iid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Retry"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/question-imports/{rid}/items/{iid}/resolve": {
+      "post": {
+        "operationId": "resolve_api_v1_admin_question_imports__rid__items__iid__resolve_post",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          },
+          {
+            "name": "iid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Iid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Resolution"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interviews/{rid}/voice-session": {
+      "post": {
+        "operationId": "ticket_api_v1_interviews__rid__voice_session_post",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Consent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interviews/{rid}/voice-state": {
+      "get": {
+        "operationId": "checkpoint_api_v1_interviews__rid__voice_state_get",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interviews/{rid}/exit": {
+      "post": {
+        "operationId": "exit_interview_api_v1_interviews__rid__exit_post",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExitChoice"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interviews/{rid}/turns/{turn_id}/transcript": {
+      "patch": {
+        "operationId": "revise_api_v1_interviews__rid__turns__turn_id__transcript_patch",
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          },
+          {
+            "name": "turn_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Turn Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "Account": {
+      "properties": {
+        "username": {
+          "type": "string",
+          "maxLength": 254,
+          "minLength": 3,
+          "title": "Username"
+        },
+        "password": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 10,
+          "title": "Password"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "default": "同学"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "student",
+                "admin"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Role"
+        }
+      },
+      "type": "object",
+      "required": [
+        "username",
+        "password"
+      ],
+      "title": "Account"
+    },
+    "AccountStatus": {
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Enabled"
+        }
+      },
+      "type": "object",
+      "required": [
+        "enabled"
+      ],
+      "title": "AccountStatus"
+    },
+    "AdminJobInput": {
+      "properties": {
+        "matching_profile": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/Profile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "matching_profile_hash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Matching Profile Hash"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Title"
+        },
+        "company": {
+          "type": "string",
+          "maxLength": 120,
+          "title": "Company",
+          "default": ""
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120,
+          "title": "Location",
+          "default": ""
+        },
+        "salary": {
+          "type": "string",
+          "maxLength": 120,
+          "title": "Salary",
+          "default": ""
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "full_time",
+            "internship",
+            "part_time",
+            "unspecified",
+            "unknown"
+          ],
+          "title": "Category"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 20000,
+          "minLength": 1,
+          "title": "Description"
+        },
+        "education": {
+          "type": "string",
+          "maxLength": 300,
+          "title": "Education",
+          "default": ""
+        },
+        "major": {
+          "type": "string",
+          "maxLength": 500,
+          "title": "Major",
+          "default": ""
+        },
+        "industry": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "Industry",
+          "default": ""
+        },
+        "job_function": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "Job Function",
+          "default": ""
+        },
+        "experience": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "Experience",
+          "default": ""
+        },
+        "source_url": {
+          "type": "string",
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Source Url"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "needs_review",
+            "published",
+            "inactive"
+          ],
+          "title": "Status",
+          "default": "needs_review"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Revision"
+        }
+      },
+      "type": "object",
+      "required": [
+        "title",
+        "category",
+        "description",
+        "source_url"
+      ],
+      "title": "AdminJobInput"
+    },
+    "Answer": {
+      "properties": {
+        "answer": {
+          "type": "string",
+          "maxLength": 10000,
+          "minLength": 1,
+          "title": "Answer"
+        },
+        "question_index": {
+          "type": "integer",
+          "minimum": 0.0,
+          "title": "Question Index"
+        },
+        "active_seconds": {
+          "type": "number",
+          "maximum": 3600.0,
+          "minimum": 0.0,
+          "title": "Active Seconds",
+          "default": 0
+        }
+      },
+      "type": "object",
+      "required": [
+        "answer",
+        "question_index"
+      ],
+      "title": "Answer"
+    },
+    "AutofillResult": {
+      "properties": {
+        "content": {
+          "$ref": "#/components/schemas/ResumeContent"
+        },
+        "content_evidence": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object",
+          "title": "Content Evidence"
+        },
+        "source_spans": {
+          "additionalProperties": {
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "type": "object",
+          "title": "Source Spans"
+        },
+        "source_ignored_spans": {
+          "items": {
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "type": "array",
+          "title": "Source Ignored Spans"
+        },
+        "suggested_expectations": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array",
+          "title": "Suggested Expectations"
+        },
+        "ai_status": {
+          "additionalProperties": true,
+          "type": "object",
+          "title": "Ai Status"
+        }
+      },
+      "type": "object",
+      "required": [
+        "content",
+        "content_evidence",
+        "source_spans",
+        "source_ignored_spans",
+        "suggested_expectations",
+        "ai_status"
+      ],
+      "title": "AutofillResult"
+    },
+    "Body_upload_api_v1_admin_question_imports_post": {
+      "properties": {
+        "file": {
+          "type": "string",
+          "contentMediaType": "application/octet-stream",
+          "title": "File"
+        }
+      },
+      "type": "object",
+      "required": [
+        "file"
+      ],
+      "title": "Body_upload_api_v1_admin_question_imports_post"
+    },
+    "Body_upload_material_api_v1_materials_post": {
+      "properties": {
+        "file": {
+          "type": "string",
+          "contentMediaType": "application/octet-stream",
+          "title": "File"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "education",
+            "certificate",
+            "internship",
+            "agreement",
+            "other"
+          ],
+          "title": "Category",
+          "default": "other"
+        }
+      },
+      "type": "object",
+      "required": [
+        "file"
+      ],
+      "title": "Body_upload_material_api_v1_materials_post"
+    },
+    "Body_upload_resume_api_v1_resumes_post": {
+      "properties": {
+        "file": {
+          "type": "string",
+          "contentMediaType": "application/octet-stream",
+          "title": "File"
+        },
+        "name": {
+          "type": "string",
+          "title": "Name",
+          "default": "新简历"
+        }
+      },
+      "type": "object",
+      "required": [
+        "file"
+      ],
+      "title": "Body_upload_resume_api_v1_resumes_post"
+    },
+    "Consent": {
+      "properties": {
+        "consent": {
+          "type": "boolean",
+          "title": "Consent",
+          "default": false
+        }
+      },
+      "type": "object",
+      "title": "Consent"
+    },
+    "Entry": {
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 100,
+          "title": "Id"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 4000,
+          "title": "Title",
+          "default": ""
+        },
+        "organization": {
+          "type": "string",
+          "maxLength": 4000,
+          "title": "Organization",
+          "default": ""
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 4000,
+          "title": "Role",
+          "default": ""
+        },
+        "start": {
+          "type": "string",
+          "maxLength": 4000,
+          "title": "Start",
+          "default": ""
+        },
+        "end": {
+          "type": "string",
+          "maxLength": 4000,
+          "title": "End",
+          "default": ""
+        },
+        "degree": {
+          "type": "string",
+          "maxLength": 4000,
+          "title": "Degree",
+          "default": ""
+        },
+        "major": {
+          "type": "string",
+          "maxLength": 4000,
+          "title": "Major",
+          "default": ""
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4000,
+          "title": "Description",
+          "default": ""
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "title": "Entry"
+    },
+    "ExitChoice": {
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "save",
+            "discard"
+          ],
+          "title": "Action"
+        }
+      },
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "title": "ExitChoice"
+    },
+    "ExpectationInput": {
+      "properties": {
+        "filters": {
+          "$ref": "#/components/schemas/JobFilters"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Revision"
+        }
+      },
+      "type": "object",
+      "title": "ExpectationInput"
+    },
+    "ExpectationItem": {
+      "properties": {
+        "filters": {
+          "$ref": "#/components/schemas/JobFilters"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Revision"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Id"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "title": "ExpectationItem"
+    },
+    "ExpectationRevision": {
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1.0,
+          "title": "Revision"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id",
+        "revision"
+      ],
+      "title": "ExpectationRevision"
+    },
+    "ExpectationSet": {
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Request Id"
+        },
+        "base": {
+          "items": {
+            "$ref": "#/components/schemas/ExpectationRevision"
+          },
+          "type": "array",
+          "maxItems": 5,
+          "title": "Base"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/ExpectationItem"
+          },
+          "type": "array",
+          "maxItems": 5,
+          "title": "Items"
+        }
+      },
+      "type": "object",
+      "required": [
+        "request_id",
+        "base",
+        "items"
+      ],
+      "title": "ExpectationSet"
+    },
+    "GroundedFinding": {
+      "properties": {
+        "title": {
+          "type": "string",
+          "title": "Title"
+        },
+        "reason": {
+          "type": "string",
+          "title": "Reason"
+        },
+        "source": {
+          "type": "string",
+          "title": "Source"
+        },
+        "quote": {
+          "type": "string",
+          "title": "Quote"
+        }
+      },
+      "type": "object",
+      "required": [
+        "title",
+        "reason",
+        "source",
+        "quote"
+      ],
+      "title": "GroundedFinding"
+    },
+    "HTTPValidationError": {
+      "properties": {
+        "detail": {
+          "items": {
+            "$ref": "#/components/schemas/ValidationError"
+          },
+          "type": "array",
+          "title": "Detail"
+        }
+      },
+      "type": "object",
+      "title": "HTTPValidationError"
+    },
+    "InterviewExtend": {
+      "properties": {
+        "question_index": {
+          "type": "integer",
+          "minimum": 0.0,
+          "title": "Question Index"
+        },
+        "active_seconds": {
+          "type": "number",
+          "maximum": 3600.0,
+          "minimum": 0.0,
+          "title": "Active Seconds",
+          "default": 0
+        },
+        "minutes": {
+          "type": "integer",
+          "maximum": 30.0,
+          "minimum": 5.0,
+          "title": "Minutes",
+          "default": 10
+        }
+      },
+      "type": "object",
+      "required": [
+        "question_index"
+      ],
+      "title": "InterviewExtend"
+    },
+    "InterviewFinish": {
+      "properties": {
+        "question_index": {
+          "type": "integer",
+          "minimum": 0.0,
+          "title": "Question Index"
+        },
+        "active_seconds": {
+          "type": "number",
+          "maximum": 3600.0,
+          "minimum": 0.0,
+          "title": "Active Seconds",
+          "default": 0
+        }
+      },
+      "type": "object",
+      "required": [
+        "question_index"
+      ],
+      "title": "InterviewFinish"
+    },
+    "InterviewStart": {
+      "properties": {
+        "resume_version_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Resume Version Id"
+        },
+        "job_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Job Id"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "rules",
+            "model"
+          ],
+          "title": "Mode",
+          "default": "rules"
+        },
+        "target_minutes": {
+          "type": "integer",
+          "maximum": 90.0,
+          "minimum": 5.0,
+          "title": "Target Minutes",
+          "default": 40
+        },
+        "interaction": {
+          "type": "string",
+          "enum": [
+            "text",
+            "voice"
+          ],
+          "title": "Interaction",
+          "default": "text"
+        },
+        "voice_consent": {
+          "type": "boolean",
+          "title": "Voice Consent",
+          "default": false
+        }
+      },
+      "type": "object",
+      "required": [
+        "resume_version_id",
+        "job_id"
+      ],
+      "title": "InterviewStart"
+    },
+    "JobBatch": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/components/schemas/JobSelection"
+          },
+          "type": "array",
+          "maxItems": 100,
+          "minItems": 1,
+          "title": "Items"
+        },
+        "status": {
+          "type": "string",
+          "title": "Status"
+        }
+      },
+      "type": "object",
+      "required": [
+        "items",
+        "status"
+      ],
+      "title": "JobBatch"
+    },
+    "JobFilters": {
+      "properties": {
+        "expectation_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Expectation Id"
+        },
+        "expectation_ids": {
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": "array",
+          "maxItems": 5,
+          "title": "Expectation Ids"
+        },
+        "locations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Locations"
+        },
+        "positions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Positions"
+        },
+        "categories": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "full_time",
+              "internship",
+              "part_time"
+            ]
+          },
+          "type": "array",
+          "maxItems": 3,
+          "title": "Categories"
+        },
+        "industries": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Industries"
+        },
+        "job_functions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Job Functions"
+        },
+        "majors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Majors"
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120,
+          "title": "Location",
+          "default": ""
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "all",
+            "full_time",
+            "internship",
+            "part_time"
+          ],
+          "title": "Category",
+          "default": "all"
+        },
+        "education": {
+          "type": "string",
+          "enum": [
+            "",
+            "中专",
+            "高中",
+            "大专",
+            "本科",
+            "硕士",
+            "博士"
+          ],
+          "title": "Education",
+          "default": ""
+        },
+        "min_salary": {
+          "type": "integer",
+          "maximum": 1000000.0,
+          "minimum": 0.0,
+          "title": "Min Salary",
+          "default": 0
+        },
+        "keyword": {
+          "type": "string",
+          "maxLength": 120,
+          "title": "Keyword",
+          "default": ""
+        },
+        "industry": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "Industry",
+          "default": ""
+        },
+        "job_function": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "Job Function",
+          "default": ""
+        },
+        "major": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "Major",
+          "default": ""
+        },
+        "published_days": {
+          "type": "integer",
+          "enum": [
+            0,
+            3,
+            7,
+            30,
+            90
+          ],
+          "title": "Published Days",
+          "default": 0
+        }
+      },
+      "type": "object",
+      "title": "JobFilters"
+    },
+    "JobInput": {
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Title"
+        },
+        "company": {
+          "type": "string",
+          "maxLength": 120,
+          "title": "Company",
+          "default": ""
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120,
+          "title": "Location",
+          "default": ""
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 20000,
+          "minLength": 1,
+          "title": "Description"
+        },
+        "requirements": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/components/schemas/app__main__Requirement"
+              },
+              "type": "array",
+              "maxItems": 30
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Requirements"
+        },
+        "confirmed": {
+          "type": "boolean",
+          "title": "Confirmed",
+          "default": false
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Revision"
+        }
+      },
+      "type": "object",
+      "required": [
+        "title",
+        "description"
+      ],
+      "title": "JobInput"
+    },
+    "JobSelection": {
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1.0,
+          "title": "Revision"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id",
+        "revision"
+      ],
+      "title": "JobSelection"
+    },
+    "MatchInput": {
+      "properties": {
+        "resume_version_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Resume Version Id"
+        },
+        "job_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Job Id"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "rules",
+            "model"
+          ],
+          "title": "Mode",
+          "default": "rules"
+        }
+      },
+      "type": "object",
+      "required": [
+        "resume_version_id",
+        "job_id"
+      ],
+      "title": "MatchInput"
+    },
+    "MaterialAutofill": {
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 1.0,
+          "title": "Revision"
+        }
+      },
+      "type": "object",
+      "required": [
+        "revision"
+      ],
+      "title": "MaterialAutofill"
+    },
+    "MaterialResumeComparison": {
+      "properties": {
+        "resume_version_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Resume Version Id"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 40000
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Text"
+        },
+        "category": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "education",
+                "certificate",
+                "internship",
+                "agreement",
+                "other"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Category"
+        }
+      },
+      "type": "object",
+      "required": [
+        "resume_version_id"
+      ],
+      "title": "MaterialResumeComparison"
+    },
+    "MaterialText": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Name"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 40000,
+          "minLength": 1,
+          "title": "Text"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "education",
+            "certificate",
+            "internship",
+            "agreement",
+            "other"
+          ],
+          "title": "Category",
+          "default": "other"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1.0,
+          "title": "Revision"
+        },
+        "resume_version_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Resume Version Id"
+        }
+      },
+      "type": "object",
+      "required": [
+        "name",
+        "text",
+        "revision"
+      ],
+      "title": "MaterialText"
+    },
+    "PasswordChange": {
+      "properties": {
+        "password": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 10,
+          "title": "Password"
+        },
+        "current_password": {
+          "type": "string",
+          "maxLength": 128,
+          "title": "Current Password",
+          "default": ""
+        }
+      },
+      "type": "object",
+      "required": [
+        "password"
+      ],
+      "title": "PasswordChange"
+    },
+    "Personal": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 500,
+          "title": "Name",
+          "default": ""
+        },
+        "gender": {
+          "type": "string",
+          "maxLength": 500,
+          "title": "Gender",
+          "default": ""
+        },
+        "birth_date": {
+          "type": "string",
+          "maxLength": 500,
+          "title": "Birth Date",
+          "default": ""
+        },
+        "identity": {
+          "type": "string",
+          "maxLength": 500,
+          "title": "Identity",
+          "default": ""
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 500,
+          "title": "Phone",
+          "default": ""
+        },
+        "wechat": {
+          "type": "string",
+          "maxLength": 500,
+          "title": "Wechat",
+          "default": ""
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 500,
+          "title": "Email",
+          "default": ""
+        },
+        "birthplace": {
+          "type": "string",
+          "maxLength": 500,
+          "title": "Birthplace",
+          "default": ""
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "title": "Personal"
+    },
+    "PersonalInfoChange": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name"
+        },
+        "age": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "maximum": 120.0,
+              "minimum": 1.0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Age"
+        },
+        "gender": {
+          "type": "string",
+          "enum": [
+            "",
+            "男",
+            "女",
+            "不愿透露"
+          ],
+          "title": "Gender",
+          "default": ""
+        },
+        "university": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "University",
+          "default": ""
+        },
+        "education": {
+          "type": "string",
+          "enum": [
+            "",
+            "高中及以下",
+            "中专/中职",
+            "大专",
+            "本科",
+            "硕士",
+            "博士",
+            "其他"
+          ],
+          "title": "Education",
+          "default": ""
+        }
+      },
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "title": "PersonalInfoChange"
+    },
+    "Profile": {
+      "properties": {
+        "job_type": {
+          "type": "string",
+          "enum": [
+            "graduate",
+            "experienced"
+          ],
+          "title": "Job Type"
+        },
+        "type_evidence": {
+          "type": "string",
+          "title": "Type Evidence",
+          "default": ""
+        },
+        "requirements": {
+          "items": {
+            "$ref": "#/components/schemas/app__job_matching__Requirement"
+          },
+          "type": "array",
+          "maxItems": 60,
+          "title": "Requirements"
+        }
+      },
+      "type": "object",
+      "required": [
+        "job_type",
+        "requirements"
+      ],
+      "title": "Profile"
+    },
+    "ProfileChange": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name"
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 254,
+          "minLength": 3,
+          "title": "Username"
+        },
+        "current_password": {
+          "type": "string",
+          "maxLength": 128,
+          "title": "Current Password",
+          "default": ""
+        },
+        "avatar": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 200000
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Avatar"
+        }
+      },
+      "type": "object",
+      "required": [
+        "name",
+        "username"
+      ],
+      "title": "ProfileChange"
+    },
+    "QuestionInput": {
+      "properties": {
+        "question": {
+          "type": "string",
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Question"
+        },
+        "module": {
+          "type": "string",
+          "enum": [
+            "岗位专业能力",
+            "行为与通用能力"
+          ],
+          "title": "Module"
+        },
+        "indicator_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 5,
+          "minItems": 1,
+          "title": "Indicator Ids"
+        },
+        "job_keywords": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 30,
+          "title": "Job Keywords"
+        },
+        "reference_answer": {
+          "type": "string",
+          "maxLength": 3000,
+          "minLength": 1,
+          "title": "Reference Answer"
+        },
+        "reference_points": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 10,
+          "minItems": 1,
+          "title": "Reference Points"
+        },
+        "anchors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 5,
+          "minItems": 5,
+          "title": "Anchors"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1.0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Version"
+        },
+        "enabled": {
+          "type": "boolean",
+          "title": "Enabled",
+          "default": true
+        },
+        "knowledge_points": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 30,
+          "title": "Knowledge Points"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "question",
+        "module",
+        "indicator_ids",
+        "reference_answer",
+        "reference_points",
+        "anchors"
+      ],
+      "title": "QuestionInput"
+    },
+    "RecommendationInput": {
+      "properties": {
+        "expectation_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Expectation Id"
+        },
+        "expectation_ids": {
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": "array",
+          "maxItems": 5,
+          "title": "Expectation Ids"
+        },
+        "locations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Locations"
+        },
+        "positions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Positions"
+        },
+        "categories": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "full_time",
+              "internship",
+              "part_time"
+            ]
+          },
+          "type": "array",
+          "maxItems": 3,
+          "title": "Categories"
+        },
+        "industries": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Industries"
+        },
+        "job_functions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Job Functions"
+        },
+        "majors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Majors"
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120,
+          "title": "Location",
+          "default": ""
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "all",
+            "full_time",
+            "internship",
+            "part_time"
+          ],
+          "title": "Category",
+          "default": "all"
+        },
+        "education": {
+          "type": "string",
+          "enum": [
+            "",
+            "中专",
+            "高中",
+            "大专",
+            "本科",
+            "硕士",
+            "博士"
+          ],
+          "title": "Education",
+          "default": ""
+        },
+        "min_salary": {
+          "type": "integer",
+          "maximum": 1000000.0,
+          "minimum": 0.0,
+          "title": "Min Salary",
+          "default": 0
+        },
+        "keyword": {
+          "type": "string",
+          "maxLength": 120,
+          "title": "Keyword",
+          "default": ""
+        },
+        "industry": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "Industry",
+          "default": ""
+        },
+        "job_function": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "Job Function",
+          "default": ""
+        },
+        "major": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "Major",
+          "default": ""
+        },
+        "published_days": {
+          "type": "integer",
+          "enum": [
+            0,
+            3,
+            7,
+            30,
+            90
+          ],
+          "title": "Published Days",
+          "default": 0
+        },
+        "resume_version_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Resume Version Id"
+        }
+      },
+      "type": "object",
+      "required": [
+        "resume_version_id"
+      ],
+      "title": "RecommendationInput"
+    },
+    "Resolution": {
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 1.0,
+          "title": "Revision"
+        },
+        "action": {
+          "type": "string",
+          "title": "Action"
+        },
+        "target_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Target Id"
+        },
+        "target_version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Target Version"
+        },
+        "candidate": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/QuestionInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "required": [
+        "revision",
+        "action"
+      ],
+      "title": "Resolution"
+    },
+    "ResumeCompletion": {
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Request Id"
+        },
+        "resume": {
+          "$ref": "#/components/schemas/ResumeConfirmation"
+        },
+        "expectations": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/ExpectationSet"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object",
+      "required": [
+        "request_id",
+        "resume"
+      ],
+      "title": "ResumeCompletion"
+    },
+    "ResumeConfirmation": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Name"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 40000,
+          "title": "Text",
+          "default": ""
+        },
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/ResumeContent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_spans": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Source Spans"
+        },
+        "content_evidence": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Content Evidence"
+        },
+        "protected_paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 1000,
+          "title": "Protected Paths"
+        }
+      },
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "title": "ResumeConfirmation"
+    },
+    "ResumeContent": {
+      "properties": {
+        "version": {
+          "type": "integer",
+          "title": "Version",
+          "default": 1
+        },
+        "personal": {
+          "$ref": "#/components/schemas/Personal"
+        },
+        "advantages": {
+          "type": "string",
+          "maxLength": 10000,
+          "title": "Advantages",
+          "default": ""
+        },
+        "education": {
+          "items": {
+            "$ref": "#/components/schemas/Entry"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Education"
+        },
+        "work": {
+          "items": {
+            "$ref": "#/components/schemas/Entry"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Work"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/components/schemas/Entry"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Projects"
+        },
+        "certificates": {
+          "items": {
+            "$ref": "#/components/schemas/Entry"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Certificates"
+        },
+        "organizations": {
+          "items": {
+            "$ref": "#/components/schemas/Entry"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Organizations"
+        },
+        "volunteering": {
+          "items": {
+            "$ref": "#/components/schemas/Entry"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Volunteering"
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/components/schemas/Entry"
+          },
+          "type": "array",
+          "maxItems": 50,
+          "title": "Skills"
+        },
+        "other": {
+          "type": "string",
+          "maxLength": 40000,
+          "title": "Other",
+          "default": ""
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "title": "ResumeContent"
+    },
+    "ResumeDiagnosisInput": {
+      "properties": {
+        "resume_version_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Resume Version Id"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "rules",
+            "model"
+          ],
+          "title": "Mode",
+          "default": "model"
+        }
+      },
+      "type": "object",
+      "required": [
+        "resume_version_id"
+      ],
+      "title": "ResumeDiagnosisInput"
+    },
+    "ResumeText": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Name"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 40000,
+          "minLength": 1,
+          "title": "Text"
+        }
+      },
+      "type": "object",
+      "required": [
+        "name",
+        "text"
+      ],
+      "title": "ResumeText"
+    },
+    "Retry": {
+      "properties": {
+        "question": {
+          "type": "string",
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Question"
+        },
+        "answer": {
+          "type": "string",
+          "maxLength": 3000,
+          "minLength": 1,
+          "title": "Answer"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1.0,
+          "title": "Revision"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "question",
+        "answer",
+        "revision"
+      ],
+      "title": "Retry"
+    },
+    "SavedCareerProfile": {
+      "properties": {
+        "strengths": {
+          "items": {
+            "$ref": "#/components/schemas/GroundedFinding"
+          },
+          "type": "array",
+          "title": "Strengths"
+        },
+        "directions": {
+          "items": {
+            "$ref": "#/components/schemas/GroundedFinding"
+          },
+          "type": "array",
+          "title": "Directions"
+        }
+      },
+      "type": "object",
+      "required": [
+        "strengths",
+        "directions"
+      ],
+      "title": "SavedCareerProfile"
+    },
+    "ValidationError": {
+      "properties": {
+        "loc": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ]
+          },
+          "type": "array",
+          "title": "Location"
+        },
+        "msg": {
+          "type": "string",
+          "title": "Message"
+        },
+        "type": {
+          "type": "string",
+          "title": "Error Type"
+        },
+        "input": {
+          "title": "Input"
+        },
+        "ctx": {
+          "type": "object",
+          "title": "Context"
+        }
+      },
+      "type": "object",
+      "required": [
+        "loc",
+        "msg",
+        "type"
+      ],
+      "title": "ValidationError"
+    },
+    "app__job_matching__Requirement": {
+      "properties": {
+        "label": {
+          "type": "string",
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Label"
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 1500,
+          "title": "Source",
+          "default": ""
+        },
+        "dimension": {
+          "type": "string",
+          "enum": [
+            "skill",
+            "project",
+            "experience",
+            "education",
+            "other"
+          ],
+          "title": "Dimension"
+        },
+        "importance": {
+          "type": "string",
+          "enum": [
+            "core",
+            "normal",
+            "preferred"
+          ],
+          "title": "Importance"
+        },
+        "objective": {
+          "type": "boolean",
+          "title": "Objective",
+          "default": false
+        },
+        "hard": {
+          "type": "boolean",
+          "title": "Hard",
+          "default": false
+        },
+        "source_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Source Index"
+        }
+      },
+      "type": "object",
+      "required": [
+        "label",
+        "dimension",
+        "importance"
+      ],
+      "title": "Requirement"
+    },
+    "app__main__Requirement": {
+      "properties": {
+        "label": {
+          "type": "string",
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Label"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "skill",
+            "experience",
+            "education",
+            "other"
+          ],
+          "title": "Category",
+          "default": "skill"
+        },
+        "required": {
+          "type": "boolean",
+          "title": "Required",
+          "default": true
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Source"
+        }
+      },
+      "type": "object",
+      "required": [
+        "label",
+        "source"
+      ],
+      "title": "Requirement"
+    }
+  },
+  "tables": {
+    "admin_audits": {
+      "id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": true,
+        "foreign_keys": []
+      },
+      "actor_id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "actor_name": {
+        "type": "VARCHAR(254)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "created_at": {
+        "type": "VARCHAR(40)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "action": {
+        "type": "VARCHAR(80)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "target_id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "payload": {
+        "type": "JSON",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      }
+    },
+    "interview_questions": {
+      "id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": true,
+        "foreign_keys": []
+      },
+      "created_at": {
+        "type": "VARCHAR(40)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "updated_at": {
+        "type": "VARCHAR(40)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "payload": {
+        "type": "JSON",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "revision": {
+        "type": "INTEGER",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      }
+    },
+    "matching_artifacts": {
+      "key": {
+        "type": "VARCHAR(64)",
+        "nullable": false,
+        "primary_key": true,
+        "foreign_keys": []
+      },
+      "owner_id": {
+        "type": "VARCHAR(36)",
+        "nullable": true,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "kind": {
+        "type": "VARCHAR(30)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "created_at": {
+        "type": "VARCHAR(40)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "payload": {
+        "type": "JSON",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      }
+    },
+    "question_catalogue_lock": {
+      "id": {
+        "type": "INTEGER",
+        "nullable": false,
+        "primary_key": true,
+        "foreign_keys": []
+      },
+      "value": {
+        "type": "INTEGER",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      }
+    },
+    "question_imports": {
+      "id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": true,
+        "foreign_keys": []
+      },
+      "actor_id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "filename": {
+        "type": "VARCHAR(255)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "status": {
+        "type": "VARCHAR(30)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "created_at": {
+        "type": "VARCHAR(40)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "updated_at": {
+        "type": "VARCHAR(40)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "payload": {
+        "type": "JSON",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "revision": {
+        "type": "INTEGER",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      }
+    },
+    "shared_jobs": {
+      "id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": true,
+        "foreign_keys": []
+      },
+      "source_key": {
+        "type": "VARCHAR(200)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "created_at": {
+        "type": "VARCHAR(40)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "updated_at": {
+        "type": "VARCHAR(40)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "payload": {
+        "type": "JSON",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      }
+    },
+    "users": {
+      "id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": true,
+        "foreign_keys": []
+      },
+      "email": {
+        "type": "VARCHAR(254)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "name": {
+        "type": "VARCHAR(80)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "password_hash": {
+        "type": "VARCHAR(256)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "is_admin": {
+        "type": "BOOLEAN",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "enabled": {
+        "type": "BOOLEAN",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "must_change_password": {
+        "type": "BOOLEAN",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "created_at": {
+        "type": "VARCHAR(40)",
+        "nullable": true,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "last_login_at": {
+        "type": "VARCHAR(40)",
+        "nullable": true,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "personal_info": {
+        "type": "JSON",
+        "nullable": true,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "avatar": {
+        "type": "VARCHAR(200000)",
+        "nullable": true,
+        "primary_key": false,
+        "foreign_keys": []
+      }
+    },
+    "job_expectations": {
+      "id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": true,
+        "foreign_keys": []
+      },
+      "owner_id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": [
+          "users.id"
+        ]
+      },
+      "slot": {
+        "type": "INTEGER",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "filters": {
+        "type": "JSON",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "created_at": {
+        "type": "VARCHAR(40)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "updated_at": {
+        "type": "VARCHAR(40)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "revision": {
+        "type": "INTEGER",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      }
+    },
+    "job_sync_runs": {
+      "id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": true,
+        "foreign_keys": []
+      },
+      "initiated_by": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": [
+          "users.id"
+        ]
+      },
+      "status": {
+        "type": "VARCHAR(30)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "started_at": {
+        "type": "VARCHAR(40)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "completed_at": {
+        "type": "VARCHAR(40)",
+        "nullable": true,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "result": {
+        "type": "JSON",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      }
+    },
+    "login_sessions": {
+      "token_hash": {
+        "type": "VARCHAR(64)",
+        "nullable": false,
+        "primary_key": true,
+        "foreign_keys": []
+      },
+      "owner_id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": [
+          "users.id"
+        ]
+      },
+      "expires_at": {
+        "type": "VARCHAR(40)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      }
+    },
+    "resources": {
+      "id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": true,
+        "foreign_keys": []
+      },
+      "owner_id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": [
+          "users.id"
+        ]
+      },
+      "kind": {
+        "type": "VARCHAR(30)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "source_key": {
+        "type": "VARCHAR(200)",
+        "nullable": true,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "parent_id": {
+        "type": "VARCHAR(36)",
+        "nullable": true,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "created_at": {
+        "type": "VARCHAR(40)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "payload": {
+        "type": "JSON",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "revision": {
+        "type": "INTEGER",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      }
+    },
+    "voice_sessions": {
+      "interview_id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": true,
+        "foreign_keys": [
+          "resources.id"
+        ]
+      },
+      "owner_id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": [
+          "users.id"
+        ]
+      },
+      "ticket_hash": {
+        "type": "VARCHAR(64)",
+        "nullable": true,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "ticket_expires": {
+        "type": "DOUBLE",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "payload": {
+        "type": "JSON",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "revision": {
+        "type": "INTEGER",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      }
+    },
+    "voice_submissions": {
+      "interview_id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": true,
+        "foreign_keys": [
+          "resources.id"
+        ]
+      },
+      "submission_id": {
+        "type": "VARCHAR(80)",
+        "nullable": false,
+        "primary_key": true,
+        "foreign_keys": []
+      },
+      "question_index": {
+        "type": "INTEGER",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      },
+      "turn_id": {
+        "type": "VARCHAR(36)",
+        "nullable": false,
+        "primary_key": false,
+        "foreign_keys": []
+      }
+    }
+  }
+}

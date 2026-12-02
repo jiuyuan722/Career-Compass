@@ -1,6 +1,6 @@
 import asyncio
 import pytest
-from app import job_summaries as summaries
+from app.modules.jobs import summaries
 from app.database import Base, SharedJob, database
 
 
@@ -58,7 +58,7 @@ def test_concurrent_jd_change_does_not_save_old_result(store, monkeypatch):
 
 
 def test_quota_stops_additional_batches(store, monkeypatch):
-    from app import llm
+    from app.integrations import llm
     with store.begin() as session:
         for i in range(20):
             session.add(SharedJob(id=f'job-{i}', source_key=f'test-{i}', payload={'description': f'开发系统{i}'}))

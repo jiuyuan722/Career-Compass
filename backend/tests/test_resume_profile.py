@@ -3,7 +3,7 @@ import io
 import pymupdf
 from docx import Document
 from fastapi.testclient import TestClient
-from app.resume_profile import parse_profile
+from app.modules.resumes.profile import parse_profile
 from app.main import create_app
 
 

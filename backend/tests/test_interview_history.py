@@ -49,7 +49,7 @@ def test_empty_review_does_not_invent_a_score(client):
 def test_delete_history_cleans_voice_data_and_preserves_other_records(client, status, monkeypatch):
     # This fixture contains synthetic pending turns, not a running interview.
     # Keep background assessment from racing the history deletion under test.
-    monkeypatch.setattr('app.voice_interview.Coordinator.candidates', lambda self: [])
+    monkeypatch.setattr('app.modules.interviews.voice.Coordinator.candidates', lambda self: [])
     saved = saved_interview(client, status)
     root = f"/api/v1/interviews/{saved['id']}"
     assert client.get(root + '/review').json()['status'] == status
@@ -89,7 +89,7 @@ def test_deleting_resume_or_job_cleans_linked_voice_rows(client, monkeypatch, ta
     @event.listens_for(client.app.state.engine, 'checkout')
     def enforce_foreign_keys(connection, *_):
         connection.execute('PRAGMA foreign_keys=ON')
-    monkeypatch.setattr('app.voice_interview.Coordinator.candidates', lambda self: [])
+    monkeypatch.setattr('app.modules.interviews.voice.Coordinator.candidates', lambda self: [])
     saved = saved_interview(client)
     with client.app.state.sessions() as session:
         row = session.get(Resource, saved['id'])

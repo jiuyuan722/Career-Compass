@@ -1,7 +1,7 @@
 """Precompute catalogue vectors without collecting or updating source jobs."""
-from .local_env import load_project_env
+from app.core.config import load_project_env
 from .database import database, SharedJob
-from .job_matching import index_jobs
+from app.modules.matching.engine import index_jobs
 from sqlalchemy import select
 
 

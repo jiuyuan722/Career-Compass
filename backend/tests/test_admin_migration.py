@@ -5,7 +5,8 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
 from fastapi.testclient import TestClient
-from app.main import create_app, password_hash
+from app.main import create_app
+from app.modules.auth.security import password_hash
 
 
 def test_admin_migration_preserves_old_accounts_and_catalogue(tmp_path, monkeypatch):

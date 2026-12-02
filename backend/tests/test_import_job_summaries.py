@@ -27,7 +27,7 @@ def file(tmp_path, records):
 
 
 def test_import_backups_idempotent_and_never_calls_api(store, tmp_path, monkeypatch):
-    from app import llm
+    from app.integrations import llm
     monkeypatch.setattr(llm, 'generate', lambda *_: pytest.fail('import must not call model'))
     entries = read_entries(file(tmp_path, [entry()]))
     backup = tmp_path / 'backup.json'

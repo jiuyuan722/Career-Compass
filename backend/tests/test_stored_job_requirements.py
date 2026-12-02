@@ -1,7 +1,8 @@
 import pytest
 from sqlalchemy import select
 
-from app import job_matching as m, llm
+from app.modules.matching import engine as m
+from app.integrations import llm
 from app.backfill_job_requirements import backfill
 from app.database import SharedJob
 from test_main import app, client, catalog_admin

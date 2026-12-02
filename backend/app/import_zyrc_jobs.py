@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from .database import database, SharedJob, DATA_DIR
 from .import_company_jobs import catalogue_database, COMBINED, save_job
-from .local_env import load_project_env
+from app.core.config import load_project_env
 from .sources import zyrc
 
 

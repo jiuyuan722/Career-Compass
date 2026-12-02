@@ -5,9 +5,10 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from app import interview_v2 as v2, llm
+from app.modules.interviews import engine as v2
+from app.integrations import llm
 from app.database import Resource
-from app.voice_interview import Coordinator
+from app.modules.interviews.voice import Coordinator
 from test_voice_interview import voice
 from test_main import app, client, signed, inputs, catalog_admin, register
 
@@ -81,7 +82,7 @@ def model(monkeypatch):
             return schema(action='finish')
         if schema is v2.ReverseResponse:
             return schema(answer='岗位未提供此信息。')
-        from app.adaptive_interview import CoachReview
+        from app.modules.interviews.adaptive import CoachReview
         if schema is CoachReview:
             return schema(suggestions=['补充真实验证过程'])
         raise AssertionError(schema)
@@ -250,7 +251,7 @@ def test_v2_submitted_transcript_cannot_be_rewritten(signed, app, model):
 @pytest.fixture()
 def voice_v2(client, voice, model):
     from app.database import Resource
-    from app import interview_v2 as v2
+    from app.modules.interviews import engine as v2
     with client.app.state.sessions() as session:
         row = session.get(Resource, voice['id'])
         data = deepcopy(row.payload)
@@ -414,7 +415,7 @@ def test_preparation_does_not_send_time_budget_to_model(monkeypatch):
     ('如何解释复杂度O(log n)与事务隔离（PostgreSQL 16）？', '如何解释复杂度O(log n)与事务隔离（PostgreSQL 16）？'),
 ])
 def test_interview_question_removes_parenthetical_hints_only(text, expected):
-    from app.adaptive_interview import question_text
+    from app.modules.interviews.adaptive import question_text
     assert question_text(text) == expected
 
 

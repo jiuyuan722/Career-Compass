@@ -3,8 +3,8 @@ import argparse
 import json
 from sqlalchemy import func, select
 from .database import SharedJob, database
-from .job_summaries import process
-from .local_env import load_project_env
+from app.modules.jobs.summaries import process
+from app.core.config import load_project_env
 
 
 def main():

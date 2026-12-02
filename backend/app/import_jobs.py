@@ -13,7 +13,7 @@ import httpx
 from sqlalchemy import select
 
 from .database import DATA_DIR, SharedJob, database, now
-from .job_matching import prepare_job
+from app.modules.matching.engine import prepare_job
 from .sources import zzu
 from .sources.font_text import map_from_index, reference_index
 

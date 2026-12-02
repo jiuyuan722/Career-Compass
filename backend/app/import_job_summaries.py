@@ -7,8 +7,10 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from .database import DATA_DIR, SharedJob, database, now
-from .job_summaries import Summary, fingerprint, prepare
-from .local_env import load_project_env
+from app.modules.jobs.summaries import Summary
+from app.modules.jobs.summaries import fingerprint
+from app.modules.jobs.summaries import prepare
+from app.core.config import load_project_env
 
 
 class Entry(BaseModel):

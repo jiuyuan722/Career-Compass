@@ -7,8 +7,8 @@ import json
 from sqlalchemy import select
 
 from .database import Resource, SharedJob, database
-from .job_matching import prepare_job
-from .local_env import load_project_env
+from app.modules.matching.engine import prepare_job
+from app.core.config import load_project_env
 
 
 def backfill(sessions):

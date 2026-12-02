@@ -11,9 +11,10 @@ from fastapi.testclient import TestClient
 from openpyxl import Workbook
 from sqlalchemy import select
 
-from app import question_imports as imports, llm
+from app.modules.administration import question_imports as imports
+from app.integrations import llm
 from app.database import AdminAudit, InterviewQuestion, QuestionImport, User
-from app.interview_questions import matching
+from app.modules.interviews.question_bank import matching
 from test_main import app, client, catalog_admin, register
 
 

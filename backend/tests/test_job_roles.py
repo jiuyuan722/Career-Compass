@@ -1,5 +1,5 @@
 import pytest
-from app.job_roles import role_ids
+from app.modules.jobs.roles import role_ids
 from test_main import app, client, register, catalog_admin, inputs
 
 

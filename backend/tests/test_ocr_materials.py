@@ -7,7 +7,10 @@ import pymupdf
 from PIL import Image
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from app import documents, llm, materials, ocr
+from app.integrations import documents
+from app.integrations import llm
+from app.modules.materials import engine as materials
+from app.integrations import ocr
 from app.main import create_app
 
 

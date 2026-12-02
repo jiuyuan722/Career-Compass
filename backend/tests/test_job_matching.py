@@ -1,6 +1,7 @@
 from unittest.mock import Mock
 import pytest
-from app import job_matching as m, llm
+from app.modules.matching import engine as m
+from app.integrations import llm
 from test_main import client, app, register, inputs, catalog_admin
 
 

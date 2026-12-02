@@ -21,7 +21,8 @@ def main():
             if args.action == 'create':
                 if user is not None:
                     parser.error('account already exists; existing passwords are never overwritten')
-                from .main import Account, password_hash
+                from .modules.auth.schemas import Account
+                from .modules.auth.security import password_hash
                 password = os.getenv('CAREER_ADMIN_PASSWORD') or getpass.getpass('Administrator password (10+ characters): ')
                 account = Account(username=args.username, password=password, name='内部管理员')
                 session.add(User(id=str(uuid4()), email=account.username, name=account.name,

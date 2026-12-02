@@ -2,9 +2,11 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app import llm
+from app.integrations import llm
 from app.main import create_app
-from app.resume_diagnosis import Issue, Output, diagnose
+from app.modules.diagnosis.engine import Issue
+from app.modules.diagnosis.engine import Output
+from app.modules.diagnosis.engine import diagnose
 
 
 def test_model_explanatory_notes_do_not_reject_valid_diagnosis():
@@ -122,7 +124,7 @@ def test_diagnosis_reuses_unchanged_content_and_recomputes_after_edit(client, mo
     def diagnose_saved(saved, mode, config):
         calls.append(saved['text'])
         return {'mode': mode, 'issues': [], 'note': ''}
-    monkeypatch.setattr('app.main.resume_diagnosis.diagnose', diagnose_saved)
+    monkeypatch.setattr('app.modules.diagnosis.engine.diagnose', diagnose_saved)
     body = {'resume_version_id': version['id'], 'mode': 'rules'}
     first = client.post('/api/v1/resume-diagnoses', json=body).json()
     assert client.post('/api/v1/resume-diagnoses', json=body).json()['id'] == first['id']
