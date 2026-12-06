@@ -28,6 +28,7 @@
 | `question_catalogue_lock` | 题库并发控制记录 | 协调题库修改与去重操作 |
 | `admin_audits` | 管理员、操作、目标与变更内容 | 管理操作追溯 |
 | `matching_artifacts` | 向量、逐岗评分和推荐快照缓存 | 避免重复计算，保持结果一致 |
+| `interview_memories` | 候选人跨场次薄弱指标、高频问题与场次计数 | 多智能体模拟面试跨场次记忆与针对性加权追问 |
 | `job_vectors` | 共享岗位的 1024 维向量 | 语义召回与余弦距离排序 |
 | `alembic_version` | 当前数据库迁移版本 | 数据库升级管理 |
 

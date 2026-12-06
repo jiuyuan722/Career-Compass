@@ -20,7 +20,7 @@
 
 [![职途领航功能演示](docs/assets/demo-cover.png)](https://github.com/jiuyuan722/Career-Compass/blob/main/docs/assets/demo.mp4)
 
-🎬 **[观看完整功能演示视频（docs/assets/demo.mp4）](docs/assets/demo.mp4)**
+🎬 **[观看完整功能演示视频](docs/assets/demo.mp4)**
 
 **演示核心流程：**
 1. **简历工作台**：上传 PDF / DOCX / DOC / 图片简历 → 本地 OCR + AI 结构化解析 → 原位编辑与能力画像 / 简历诊断。
@@ -187,11 +187,8 @@ npm run test:e2e
 
 - [模拟面试智能体（LangGraph + MCP）升级技术报告](docs/interview-agent-architecture-report.md)
 - [后端业务模块架构](docs/backend-module-architecture.md)
-- [当前技术栈与系统架构](docs/current-technology-stack.md)
 - [数据库结构与用途说明](docs/database-structure-and-purpose.md)
-- [简历与岗位匹配设计](docs/resume-job-matching-design.md)
-- [实时语音面试接入说明](docs/realtime-voice-interview.md)
-- [核心功能实现规则](docs/core-features-implementation-rules.md)
+- [核心功能实现、业务规则与边界](docs/core-features-implementation-rules.md)
 
 ---
 
