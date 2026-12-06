@@ -18,7 +18,9 @@
 
 ## 项目演示
 
-🎬 **[观看完整功能演示视频](https://github.com/jiuyuan722/Career-Compass/releases)**
+[![职途领航功能演示](docs/assets/demo-cover.png)](https://github.com/jiuyuan722/Career-Compass/blob/main/docs/assets/demo.mp4)
+
+🎬 **[观看完整功能演示视频（docs/assets/demo.mp4）](docs/assets/demo.mp4)**
 
 **演示核心流程：**
 1. **简历工作台**：上传 PDF / DOCX / DOC / 图片简历 → 本地 OCR + AI 结构化解析 → 原位编辑与能力画像 / 简历诊断。
