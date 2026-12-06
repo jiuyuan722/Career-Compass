@@ -18,13 +18,9 @@
 
 ## 项目演示
 
-> **演示视频文件**：本地原视频 `职途领航演示视频.zip`（内含 `2026-11-20 19-38-56.mp4`，大小约 **332.8 MB**）超出 GitHub 单文件 100 MB 推送限制，未直接提交至 Git 仓库。  
-> 在 GitHub 仓库页面编辑本 `README.md` 时，直接将压缩后的 MP4 拖入下方区块，或上传至 **GitHub Releases** 后替换下方链接，即可在仓库首页直接播放。
+🎬 **[观看完整功能演示视频](https://github.com/jiuyuan722/Career-Compass/releases)**
 
-<!-- 将视频拖入 GitHub 编辑器生成的 https://github.com/user-attachments/assets/... 链接粘贴到此处即可原生播放 -->
-> 🎬 **[点击查看完整功能演示视频（请替换为 GitHub Release / Attachment 视频链接）](https://github.com/jiuyuan722/Career-Compass/releases)**
-
-**演示核心流程一览：**
+**演示核心流程：**
 1. **简历工作台**：上传 PDF / DOCX / DOC / 图片简历 → 本地 OCR + AI 结构化解析 → 原位编辑与能力画像 / 简历诊断。
 2. **岗位探索与证据匹配**：配置多组求职期望并集筛选 → `pgvector` + BM25 混合召回与重排 → 流式呈现逐项原文证据评分与千岗千面简历改写建议。
 3. **多智能体模拟面试**：设备检测 → 实时流式语音（ASR/TTS）互动问答 → 三层递进追问 → 5 模块 18 项指标证据复盘与跨场弱项记忆。
