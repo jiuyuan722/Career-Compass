@@ -12,11 +12,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
 from app.integrations import llm
+from app.modules.jobs.filters import BEIJING_TZ
 from app.modules.jobs.models import SharedJob
 
 from .repository import cached, store
+from .skills import bm25_scores, hard_conflict_result, resume_embedding_text
 
-VERSION = 'resume-job-rag-v1.3'
+VERSION = 'resume-job-rag-v1.4'
 PROFILE_VERSION = 'stored-requirements-v1'
 DIMENSIONS = ['skill', 'project', 'experience', 'education', 'other']
 # 两类岗位按以上五个维度取权重；JD 未涉及的维度不参与，剩余权重重新归一化。
@@ -133,19 +135,24 @@ def rerank(jobs, query):
 
 
 def candidates(session, jobs, resume, owner):
-    """融合简历语义距离与关键词排名，使用 RRF 产生候选顺序；简历向量按内容复用。"""
+    """融合去噪简历语义距离与 BM25(IDF+技能同义词) 排名，使用 RRF 产生候选顺序。"""
     index_jobs(session, jobs)
-    key = digest(['resume-vector', owner, resume['text'], embedding_model()])
+    embed_text = resume_embedding_text(resume)
+    key = digest(['resume-vector-v2', owner, embed_text, embedding_model()])
     vector = cached(session, key)
     if not vector:
-        vector = {'embedding': embeddings([resume['text'][:6000]])[0]}
+        vector = {'embedding': embeddings([embed_text[:6000]])[0]}
         store(session, key, 'resume_vector', vector, owner)
-    ids = {j['id'] for j in jobs}
-    # Exact distance over this small filtered catalogue avoids approximate-index
-    # filtering dropping eligible rows. The vector index is available for growth.
-    semantic = [row.job_id for row in session.execute(text('SELECT job_id FROM job_vectors WHERE model=:model ORDER BY embedding <=> CAST(:vector AS vector), job_id'), {'model': embedding_model(), 'vector': json.dumps(vector['embedding'])}) if row.job_id in ids]
-    query = tokens(resume['text'])
-    lexical = sorted(jobs, key=lambda j: (-sum(1 for t in tokens(job_text(j)) if t in query), j['id']))
+    id_list = [j['id'] for j in jobs]
+    semantic = [
+        row.job_id
+        for row in session.execute(
+            text('SELECT job_id FROM job_vectors WHERE model=:model AND job_id = ANY(:ids) ORDER BY embedding <=> CAST(:vector AS vector), job_id'),
+            {'model': embedding_model(), 'ids': id_list, 'vector': json.dumps(vector['embedding'])},
+        )
+    ]
+    lexical_scores = bm25_scores(embed_text, [(j['id'], job_text(j)) for j in jobs])
+    lexical = sorted(jobs, key=lambda j: (-lexical_scores.get(j['id'], 0.0), j['id']))
     fusion = {}
     for ranking in (semantic, [j['id'] for j in lexical]):
         for rank, job_id in enumerate(ranking):
@@ -180,9 +187,9 @@ def snapshot_key(session, resume, owner, criteria):
         markers = list(session.execute(select(SharedJob.id, SharedJob.updated_at,
             *(SharedJob.payload[field].as_string() for field in fields)).order_by(SharedJob.id)))
     config = llm.resolve()
-    from datetime import datetime, timezone
+    from datetime import datetime
     dated = any(group.get('published_days') for group in criteria.get('resolved_groups', []))
-    return digest(['snapshot-v1', owner, resume, criteria, datetime.now(timezone.utc).date().isoformat() if dated else '', VERSION, config.metadata(), config.base_url,
+    return digest(['snapshot-v1', owner, resume, criteria, datetime.now(BEIJING_TZ).date().isoformat() if dated else '', VERSION, config.metadata(), config.base_url,
                    embedding_model(), os.getenv('MATCH_RERANK_MODEL', 'gte-rerank-v2'),
                    os.getenv('MATCH_RERANK_URL', ''),
                    os.getenv('MATCH_CANDIDATE_COUNT', '80'), os.getenv('JOB_CATALOGUE_NAME', ''),
@@ -442,6 +449,10 @@ def match_many(session, jobs, resume, owner, *, single=False, progress=None):
             scheduled.add(key)
     def work(data):
         job, key, profile = data
+        if not single:
+            prefiltered = hard_conflict_result(resume, job, profile)
+            if prefiltered is not None:
+                return job['id'], key, prefiltered
         if any(ability_requirement(r) and r.importance != 'preferred' for r in profile.requirements):
             try:
                 result = score(resume, profile, assess(resume, profile, config))
@@ -473,3 +484,62 @@ def match_many(session, jobs, resume, owner, *, single=False, progress=None):
     by_key = {shared[job_id]: result for job_id, result in ready.items()}
     ready = {job['id']: by_key[shared[job['id']]] for job in jobs}
     return [{'job': job, **ready[job['id']], 'priority': '匹配度', 'reason': next((i['explanation'] for i in ready[job['id']]['items'] if i['score'] >= 60), '简历与岗位的逐项核验结果')} for job in jobs if single or (ready[job['id']]['scorable'] and not ready[job['id']]['conflict'])]
+
+
+class TailorRewrite(BaseModel):
+    requirement: str = Field(min_length=1, max_length=300)
+    original_quote: str = Field(default='', max_length=1200)
+    suggested_rewrite: str = Field(min_length=1, max_length=1200)
+    reason: str = Field(min_length=1, max_length=400)
+
+
+class TailorOutput(BaseModel):
+    rewrites: list[TailorRewrite] = Field(default_factory=list, max_length=5)
+    gap_tips: list[str] = Field(default_factory=list, max_length=4)
+
+
+def tailor_resume(resume: dict, job: dict, items: list[dict], config=None) -> dict:
+    """千岗千面简历定向改写建议：基于匹配差距与简历原文给出不编造经历的表达优化。"""
+    config = config or llm.resolve()
+    focus_items = [
+        {
+            'requirement': item.get('requirement', ''),
+            'status': item.get('status', ''),
+            'importance': item.get('importance', 'normal'),
+            'resume_evidence': item.get('resume_evidence', ''),
+            'explanation': item.get('explanation', ''),
+        }
+        for item in (items or [])
+        if item.get('status') in {'partial', 'missing_evidence'}
+        and item.get('category') in {'skill', 'project', 'experience'}
+    ][:8]
+
+    output = retry(
+        lambda: llm.generate(
+            TailorOutput,
+            '你是资深求职简历优化顾问。根据目标岗位与已核验的简历匹配差距，给出最多 5 条“千岗千面”定向表达改写建议（rewrites）和最多 4 条真实经历补充提示（gap_tips）。'
+            '严格要求：1) 绝不编造简历中没有的项目、数据、学历或公司；2) original_quote 若填写，必须是简历正文中的连续原文片段；3) suggested_rewrite 用 STAR 法则（动作+方法+可核验结果占位）优化已有经历表达，使其更精准对齐岗位关键词；4) 若某要求简历完全缺失，放入 gap_tips 提示学生补充真实实践，不要强行改写。',
+            {
+                'job': {'title': job.get('title', ''), 'company': job.get('company', ''), 'description': str(job.get('description', ''))[:4000]},
+                'resume_text': str(resume.get('text', ''))[:10000],
+                'focus_gaps': focus_items,
+            },
+            config,
+        )
+    )
+    resume_text = str(resume.get('text', ''))
+    verified = []
+    for item in output.rewrites:
+        quote = item.original_quote.strip()
+        if quote and quote not in resume_text:
+            quote = ''
+        verified.append({
+            'requirement': item.requirement.strip(),
+            'original_quote': quote,
+            'suggested_rewrite': item.suggested_rewrite.strip(),
+            'reason': item.reason.strip(),
+        })
+    return {
+        'rewrites': verified,
+        'gap_tips': [tip.strip() for tip in output.gap_tips if tip.strip()],
+    }

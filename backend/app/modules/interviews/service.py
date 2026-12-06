@@ -20,6 +20,8 @@ from app.modules.interviews import adaptive as adaptive_interview
 from app.modules.interviews import engine as interview_v2
 from app.modules.interviews import question_bank as interview_questions
 from app.modules.interviews import voice as voice_interview
+from app.modules.interviews.agent import graph as interview_agent_graph
+from app.modules.interviews.agent import is_agent_enabled
 from app.modules.interviews.models import VoiceSession, VoiceSubmission
 from app.modules.interviews.schemas import (
     Answer,
@@ -79,9 +81,14 @@ class Service:
         version, job = self.interview_inputs(session, user, payload)
         model_config = llm.resolve() if payload.mode == 'model' else None
         if payload.mode == 'model':
-            policy = interview_v2.prepare(job, version, payload.target_minutes, model_config)
+            interview_id = str(uuid4())
+            if is_agent_enabled():
+                policy = interview_agent_graph.prepare(self.context.sessions, user.id, interview_id, job, version, model_config)
+            else:
+                policy = interview_v2.prepare(job, version, payload.target_minutes, model_config)
             first = policy['question_snapshots'][0]
             record = self.context.resources.put(session, user, 'interview', {
+                'id': interview_id,
                 'resume_version_id': version['id'], 'job_id': job['id'], 'resume_snapshot': version, 'job_snapshot': job,
                 'interview_version': adaptive_interview.INTERVIEW_VERSION, 'status': 'active', 'question_index': 0,
                 'questions': [first['question']], 'topics': [first['topic']], 'modules': [first['module']],

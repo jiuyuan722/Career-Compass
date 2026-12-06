@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 
-from app.modules.matching.schemas import MatchInput, RecommendationInput
+from app.modules.matching.schemas import MatchInput, RecommendationInput, TailorInput
 
 
 def install(app, context):
@@ -27,6 +27,10 @@ def install(app, context):
     @router.post('/api/v1/job-matching/targets', status_code=201)
     def matching_target(payload: MatchInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
         return service.matching_target(payload=payload, user=user, session=session)
+
+    @router.post('/api/v1/job-matching/tailor')
+    def tailor_resume(payload: TailorInput, user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):
+        return service.tailor_resume(payload=payload, user=user, session=session)
 
     @router.get('/api/v1/recommendations')
     def recommendations(user=Depends(current_user, scope='function'), session=Depends(db, scope='function')):

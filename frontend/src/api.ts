@@ -135,6 +135,10 @@ export async function uploadResume(form: FormData, onParsingStart: () => void): 
   }
 }
 export const json = (method: string, body?: unknown): RequestInit => ({ method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+export type TailorResult = {
+  rewrites: { requirement: string; original_quote: string; suggested_rewrite: string; reason: string }[]
+  gap_tips: string[]
+}
 export type JobMatchDetail = {
   job: SharedJob; priority_score: number; base_score: number; coverage: number | null;
   dimensions: Record<string, number>; resume_name: string; resume_version_id: string;

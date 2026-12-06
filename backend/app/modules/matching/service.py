@@ -22,7 +22,7 @@ from app.modules.jobs import filters as job_filters
 from app.modules.jobs.models import SharedJob
 from app.modules.matching import engine as job_matching
 from app.modules.matching import legacy as analysis
-from app.modules.matching.schemas import MatchInput, RecommendationInput
+from app.modules.matching.schemas import MatchInput, RecommendationInput, TailorInput
 from app.modules.users.models import User
 
 
@@ -192,6 +192,23 @@ class Service:
         item = job_matching.match_many(session, [job], version, user.id, single=True)[0]
         result = self.context.resources.put(session, user, 'job_matching', {'resume_version_id': version['id'], 'resume_name': version.get('name', ''), 'jobs': [item], 'engine': job_matching.VERSION})
         return {**item, 'resume_name': version.get('name', ''), 'resume_version_id': version['id'], 'engine': job_matching.VERSION, 'result_id': result.id}
+
+    def tailor_resume(self, payload: TailorInput, user, session):
+        """基于已核验的匹配差距生成千岗千面简历改写建议，相同输入复用缓存。"""
+        version = self.matching_resume(session, user, payload.resume_version_id)
+        shared = session.get(SharedJob, str(payload.job_id))
+        if shared is not None and self.context.services.jobs.catalogue_visible(shared.payload):
+            job = {**shared.payload, 'id': shared.id}
+        else:
+            target = self.context.resources.resource(session, user, payload.job_id, 'job').payload
+            job = {**target.get('source_snapshot', {}), **target, 'id': str(payload.job_id)}
+        cache_key = job_matching.digest(['tailor-v1', user.id, version['id'], version['text'], job['id'], job.get('description', ''), payload.items])
+        previous = job_matching.cached(session, cache_key)
+        if previous is not None:
+            return previous
+        result = job_matching.tailor_resume(version, job, payload.items)
+        job_matching.store(session, cache_key, 'tailor', result, user.id)
+        return result
 
     def recommendations(self, user, session):
         return [row.payload for row in self.context.resources.collection(session, user, 'recommendation')]

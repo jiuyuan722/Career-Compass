@@ -3,7 +3,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.modules.jobs.schemas import JobFilters
 
@@ -15,3 +15,8 @@ class MatchInput(BaseModel):
 
 class RecommendationInput(JobFilters):
     resume_version_id: UUID
+
+class TailorInput(BaseModel):
+    resume_version_id: UUID
+    job_id: UUID
+    items: list[dict] = Field(default_factory=list, max_length=60)

@@ -22,6 +22,8 @@ from app.integrations import llm, speech
 from app.modules.auth.models import LoginSession
 from app.modules.interviews import adaptive as adaptive_interview
 from app.modules.interviews import engine as interview_v2
+from app.modules.interviews.agent import AGENT_VERSION, is_agent_record
+from app.modules.interviews.agent import graph as interview_agent_graph
 from app.modules.interviews.models import VoiceSession, VoiceSubmission
 from app.modules.users.models import User
 
@@ -91,7 +93,7 @@ class Coordinator:
                 Resource.payload['status'].as_string() != 'completed',
                 Resource.payload['voice_error'].as_string().is_(None),
                 (Resource.id.in_(select(VoiceSession.interview_id))) |
-                (Resource.payload['scoring_version'].as_string() == interview_v2.VERSION))))
+                (Resource.payload['scoring_version'].as_string().in_([interview_v2.VERSION, AGENT_VERSION])))))
 
     async def run(self):
         """周期调度逐题评估、下一题和总结角色，每场次同一角色只保留一个活动任务。"""
@@ -110,8 +112,8 @@ class Coordinator:
             self.stopping = True
             await asyncio.gather(*self.jobs.values(), return_exceptions=True)
 
-    def work_v2(self, rid, role, current):
-        """执行一个可恢复的 V2 阶段；等待回答评分完成后再出题或总结。
+    def work_v2(self, rid, role, current, owner_id=''):
+        """执行一个可恢复的 V2 / agent-v3 阶段；等待回答评分完成后再出题或总结。
         模型调用在事务外执行，写回时核对回答、状态及乐观锁，已完成阶段不重复丢失。"""
         turns = current['turns']
         if current.get('voice_error') or current['status'] == 'completed':
@@ -126,14 +128,27 @@ class Coordinator:
             return
         try:
             config = llm.resolve({'provider': current['provider'], 'model': current['model']})
-            if role == 'assess':
-                result = interview_v2.assess(current, index, config)
-            elif role == 'question':
-                result = interview_v2.ask(current, current['target_minutes'] * 60 - current['elapsed_seconds'], config)
-            elif 'final_assessment' not in current:
-                result = interview_v2.final_assessment(current, config)
+            agent_mode = is_agent_record(current)
+            agent_meta = {}
+            if agent_mode:
+                if role == 'assess':
+                    agent_meta = interview_agent_graph.evaluate_turn(self.sessions, owner_id, current, index, config)
+                    result = agent_meta['feedback']
+                elif role == 'question':
+                    agent_meta = interview_agent_graph.ask(self.sessions, owner_id, current, config)
+                    result = agent_meta['question']
+                else:
+                    agent_meta = interview_agent_graph.summarize_and_remember(self.sessions, owner_id, current, config)
+                    result = agent_meta['summary']
             else:
-                result = interview_v2.summary(current, config)
+                if role == 'assess':
+                    result = interview_v2.assess(current, index, config)
+                elif role == 'question':
+                    result = interview_v2.ask(current, current['target_minutes'] * 60 - current['elapsed_seconds'], config)
+                elif 'final_assessment' not in current:
+                    result = interview_v2.final_assessment(current, config)
+                else:
+                    result = interview_v2.summary(current, config)
             if self.stopping:
                 return
             for _ in range(4):
@@ -146,12 +161,21 @@ class Coordinator:
                         # Never let an old provider response revive or replace newer work.
                         if latest['turns'] != turns or latest['status'] != current['status']:
                             return
+                        if agent_mode and agent_meta.get('agent_trace') is not None:
+                            latest['agent_trace'] = agent_meta['agent_trace']
                         if role == 'assess':
                             latest['turns'][index].update(feedback=result, assessment_status='done', weight=1)
+                            if agent_mode:
+                                latest['next_probe_hint'] = agent_meta.get('next_probe_hint', '')
+                                latest['fact_check_notes'] = agent_meta.get('fact_check_notes', latest.get('fact_check_notes', []))
                         elif role == 'question':
                             if not latest.get('pending_question') or latest.get('pending_finish'):
                                 return
                             latest['pending_question'] = False
+                            if agent_mode:
+                                latest['probe_depth'] = agent_meta.get('probe_depth', latest.get('probe_depth', 1))
+                                latest['current_project_id'] = agent_meta.get('current_project_id')
+                                latest['next_probe_hint'] = agent_meta.get('next_probe_hint', '')
                             if result['action'] == 'finish':
                                 if latest.get('interaction') == 'voice':
                                     latest.update(pending_closing=True, completion_reason='natural', early_end=False,
@@ -166,7 +190,14 @@ class Coordinator:
                         else:
                             if not latest.get('pending_finish'):
                                 return
-                            if 'final_assessment' not in current:
+                            if agent_mode:
+                                latest.update(
+                                    final_assessment=agent_meta.get('final_assessment'),
+                                    summary=result,
+                                    status='completed',
+                                    pending_finish=False,
+                                )
+                            elif 'final_assessment' not in current:
                                 latest['final_assessment'] = result
                             else:
                                 latest.update(summary=result, status='completed', pending_finish=False)
@@ -200,10 +231,11 @@ class Coordinator:
                 if not record:
                     return
                 current = deepcopy(record.payload)
+                owner_id = record.owner_id
                 voice = session.get(VoiceSession, rid)
                 elapsed = voice.payload['elapsed_seconds'] if voice else current.get('elapsed_seconds', 0)
             if interview_v2.enabled(current):
-                return self.work_v2(rid, role, current)
+                return self.work_v2(rid, role, current, owner_id)
             turns = current['turns']
             if current.get('voice_error'):
                 return

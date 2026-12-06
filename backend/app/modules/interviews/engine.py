@@ -23,7 +23,7 @@ ANCHORS = ['有效作答后仍存在关键错误', '部分理解但明显需要�
 
 
 def enabled(record):
-    return record.get('scoring_version') == VERSION
+    return record.get('scoring_version') in {VERSION, 'agent-v3'}
 
 
 def rubric():
@@ -347,7 +347,8 @@ def public(record, review=False):
         if 'question' in turn:
             turn['question'] = legacy.question_text(turn['question'])
     # Reference answers, anchors and source are internal, including while an interview is active.
-    for key in ('plan', 'bank_snapshots', 'question_snapshots', 'final_assessment'):
+    for key in ('plan', 'bank_snapshots', 'question_snapshots', 'final_assessment',
+                'project_cards', 'next_probe_hint', 'focus_indicators', 'company_brief'):
         result.pop(key, None)
     for item in result.get('rubric', []):
         item.pop('anchors', None)

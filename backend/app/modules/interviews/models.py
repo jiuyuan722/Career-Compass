@@ -37,3 +37,15 @@ class QuestionCatalogueLock(Base):
     __tablename__ = 'question_catalogue_lock'
     id: Mapped[int] = mapped_column(primary_key=True)
     value: Mapped[int] = mapped_column(default=0)
+
+
+class InterviewMemory(Base):
+    __tablename__ = 'interview_memories'
+    __table_args__ = (UniqueConstraint('owner_id', 'job_family', name='uq_interview_memory_owner_family'),)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    job_family: Mapped[str] = mapped_column(String(120), index=True)
+    weak_indicators: Mapped[dict] = mapped_column(JSON, default=dict)
+    recurring_issues: Mapped[list] = mapped_column(JSON, default=list)
+    session_count: Mapped[int] = mapped_column(default=0)
+    updated_at: Mapped[str] = mapped_column(String(40), default=now)

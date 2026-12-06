@@ -3,6 +3,7 @@ from app.common.models import Resource
 from app.modules.administration.models import AdminAudit, QuestionImport
 from app.modules.auth.models import LoginSession
 from app.modules.interviews.models import (
+    InterviewMemory,
     InterviewQuestion,
     QuestionCatalogueLock,
     VoiceSession,
@@ -14,6 +15,6 @@ from app.modules.users.models import User
 
 __all__ = [
     'Resource', 'User', 'LoginSession', 'SharedJob', 'JobSyncRun', 'JobExpectation',
-    'VoiceSession', 'VoiceSubmission', 'InterviewQuestion', 'QuestionCatalogueLock',
+    'VoiceSession', 'VoiceSubmission', 'InterviewQuestion', 'QuestionCatalogueLock', 'InterviewMemory',
     'AdminAudit', 'QuestionImport', 'MatchingArtifact',
 ]

@@ -16,6 +16,7 @@ from app.common.storage import file_store
 from app.core import config as local_env
 from app.core import routes as system_router
 from app.core.database import DATA_DIR, Base, database
+from app.mcp.server import mount_internal_mcp
 from app.modules.administration import question_imports
 from app.modules.administration import router as administration_router
 from app.modules.administration import service as administration_service
@@ -106,6 +107,7 @@ def create_app(database_url=None, storage_path=None):
     interviews_router.install(app, context)
     administration_router.install(app, context)
     system_router.install(app, context)
+    mount_internal_mcp(app, sessions)
     return app
 
 app = create_app()

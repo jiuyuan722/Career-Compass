@@ -21,7 +21,7 @@ from app.core.database import now
 from app.modules.auth.models import LoginSession
 from app.modules.auth.schemas import Account
 from app.modules.auth.security import password_hash
-from app.modules.interviews.models import VoiceSession, VoiceSubmission
+from app.modules.interviews.models import InterviewMemory, VoiceSession, VoiceSubmission
 from app.modules.jobs.models import JobExpectation
 from app.modules.matching.models import MatchingArtifact
 from app.modules.users.models import User
@@ -87,6 +87,7 @@ class Service:
         ]
         session.execute(delete(VoiceSubmission).where(VoiceSubmission.interview_id.in_(select(VoiceSession.interview_id).where(VoiceSession.owner_id == user.id))))
         session.execute(delete(VoiceSession).where(VoiceSession.owner_id == user.id))
+        session.execute(delete(InterviewMemory).where(InterviewMemory.owner_id == user.id))
         session.execute(delete(JobExpectation).where(JobExpectation.owner_id == user.id))
         session.execute(delete(Resource).where(Resource.owner_id == user.id))
         session.execute(delete(LoginSession).where(LoginSession.owner_id == user.id))
