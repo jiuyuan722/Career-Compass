@@ -38,6 +38,8 @@ class Service:
 
     def catalogue_visible(self, job):
         """同时检查发布、有效状态、当前岗位库及来源开关，确定岗位是否可参与浏览和推荐。"""
+        if job.get('database_name') == '综合就业数据库':
+            return False
         return (job.get('status') == 'published' and job.get('active') and
                 (not os.getenv('JOB_CATALOGUE_NAME') or job.get('database_name') == os.getenv('JOB_CATALOGUE_NAME')) and
                 (urlsplit(job.get('source_url', '')).hostname != 'job.zzu.edu.cn' or

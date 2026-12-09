@@ -18,6 +18,8 @@ from app.common.models import Resource
 from app.core.database import now
 from app.integrations import documents as documents
 from app.modules.jobs.models import JobExpectation
+from app.modules.matching import engine as job_matching
+from app.modules.matching.skills import extract_resume_hard_profile
 from app.modules.resumes import structuring as smart_resume
 from app.modules.resumes.schemas import ResumeCompletion, ResumeConfirmation, ResumeText
 from app.modules.users.models import User
@@ -137,7 +139,10 @@ class Service:
             same_protection = payload.content is None or (previous.payload.get('protected_paths', []) == current.get('protected_paths', []) and previous.payload.get('source_spans', {}) == current.get('source_spans', {}))
             if previous.payload.get('based_on') == old.id and previous.payload.get('name') == payload.name and previous.payload.get('text') == payload.text and previous.payload.get('content') == current['content'] and previous.payload.get('expectation_snapshot') == current['expectation_snapshot'] and same_protection:
                 return previous.payload
-        result = self.context.resources.put(session, user, 'version', {'resume_id': old.parent_id, 'name': payload.name, 'number': len(all_versions) + 1, 'based_on': old.id, 'status': 'confirmed', 'parse_error': None, 'extraction_pages': old.payload.get('extraction_pages', []), 'ai_status': old.payload.get('ai_status'), **current}, old.parent_id)
+        version_payload = {'resume_id': old.parent_id, 'name': payload.name, 'number': len(all_versions) + 1, 'based_on': old.id, 'status': 'confirmed', 'parse_error': None, 'extraction_pages': old.payload.get('extraction_pages', []), 'ai_status': old.payload.get('ai_status'), **current}
+        version_payload['hard_profile'] = extract_resume_hard_profile(version_payload)
+        result = self.context.resources.put(session, user, 'version', version_payload, old.parent_id)
+        job_matching.prewarm_resume_vector_async(self.context.sessions, user.id, result.payload)
         return result.payload
 
     def download(self, resume_id: UUID, user, session):
@@ -175,10 +180,13 @@ class Service:
             current = documents.structure(resume.text)
             current.update(content=resume.content.model_dump(), source_spans={}, content_evidence={},
                            protected_paths=resume.protected_paths, expectation_snapshot=saved)
-            confirmed = self.context.resources.put(session, user, 'version', {
+            version_payload = {
                 'resume_id': record.id, 'name': resume.name, 'number': 1,
                 'status': 'confirmed', 'parse_error': None, **current,
-            }, record.id).payload
+            }
+            version_payload['hard_profile'] = extract_resume_hard_profile(version_payload)
+            confirmed = self.context.resources.put(session, user, 'version', version_payload, record.id).payload
+            job_matching.prewarm_resume_vector_async(self.context.sessions, user.id, confirmed)
         result = {'version': confirmed, 'expectations': saved}
         receipt = self.context.resources.put(session, user, 'resume_completion', {'request': request, 'result': result}, confirmed['resume_id'])
         receipt.source_key = str(payload.request_id)

@@ -70,7 +70,12 @@ class Service:
                     session.commit()
 
     def admin_jobs(self, status: Literal['needs_review', 'published', 'inactive'] | None, keyword: str, page: int | None, page_size: int, user, session):
-        query = select(SharedJob)
+        query = select(SharedJob).where(
+            or_(
+                SharedJob.payload['database_name'].as_string().is_(None),
+                SharedJob.payload['database_name'].as_string() != '综合就业数据库',
+            )
+        )
         if status:
             query = query.where(SharedJob.payload['status'].as_string() == status)
         if keyword.strip():
@@ -93,8 +98,7 @@ class Service:
         stamp = now()
         description = payload.description.strip()
         data = payload.model_dump(exclude={'revision'})
-        if os.getenv('JOB_CATALOGUE_NAME'):
-            data['database_name'] = os.getenv('JOB_CATALOGUE_NAME')
+        data['database_name'] = os.getenv('JOB_CATALOGUE_NAME') or '郑州大学就业数据库'
         data.update({'id': job_id, 'source': 'admin', 'source_key': f'admin:{job_id}', 'source_job_id': '', 'published_at': '', 'collected_at': stamp, 'last_checked_at': stamp, 'active': payload.status != 'inactive', 'requirements': documents.requirements(description), 'description_quality': 'plain', 'admin_edited': True, 'revision': 1})
         try:
             data = job_matching.prepare_job(data, supplied=payload.matching_profile)

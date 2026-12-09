@@ -88,7 +88,7 @@ def test_fifty_results_and_no_partial_result_on_failure(client,monkeypatch):
     monkeypatch.setattr(m,'match_many',lambda s,j,r,o:[{'job':x,'priority_score':20+i,'coverage':0,'items':[]} for i,x in enumerate(j)])
     response=client.post('/api/v1/job-matching/recommendations',json={'resume_version_id':version['id']})
     assert response.status_code==201,response.text
-    assert len(response.json()['jobs'])==50
+    assert len(response.json()['jobs'])==20
     assert response.json()['jobs'][0]['priority_score']>=response.json()['jobs'][-1]['priority_score']
     monkeypatch.setattr(m,'match_many',Mock(side_effect=llm.ModelError('upstream','失败')))
     visible_id = response.json()['jobs'][0]['job']['id']

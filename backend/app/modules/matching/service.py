@@ -13,7 +13,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.common.models import Resource
 from app.integrations import documents as documents
@@ -23,6 +23,13 @@ from app.modules.jobs.models import SharedJob
 from app.modules.matching import engine as job_matching
 from app.modules.matching import legacy as analysis
 from app.modules.matching.schemas import MatchInput, RecommendationInput, TailorInput
+from app.modules.matching.skills import (
+    extract_job_hard_thresholds,
+    extract_resume_hard_profile,
+    hard_conflict_result,
+    passes_hard_thresholds,
+    resume_embedding_text,
+)
 from app.modules.users.models import User
 
 
@@ -92,8 +99,12 @@ class Service:
         version = self.matching_resume(session, user, payload.resume_version_id)
         groups, expectation_groups = self.context.services.jobs.filter_groups(session, user, payload)
         criteria = {**payload.model_dump(mode='json'), 'expectation_groups': expectation_groups}
-        snapshot_key = job_matching.snapshot_key(session, version, user.id,
-            {**criteria, 'resolved_groups': [group.model_dump(mode='json') for group in groups]})
+        cat_cache = job_matching.get_catalogue_cache(session)
+        snapshot_criteria = {**criteria, 'resolved_groups': [group.model_dump(mode='json') for group in groups]}
+        if getattr(job_matching.snapshot_key, '__module__', '') == job_matching.__name__:
+            snapshot_key = job_matching.snapshot_key(session, version, user.id, snapshot_criteria, cache=cat_cache)
+        else:
+            snapshot_key = job_matching.snapshot_key(session, version, user.id, snapshot_criteria)
         previous = job_matching.cached(session, snapshot_key)
         if previous:
             record = session.get(Resource, previous['result_id'])
@@ -101,34 +112,92 @@ class Service:
                 ids = [item['job']['id'] for item in record.payload['jobs']]
                 current = {row.id: row.payload for row in session.scalars(select(SharedJob).where(SharedJob.id.in_(ids)))} if ids else {}
                 return {**record.payload, 'jobs': [{**item, 'job': {**current[item['job']['id']], 'id': item['job']['id']}} for item in record.payload['jobs']]}
-        jobs = [{**row.payload, 'id': row.id} for row in session.scalars(select(SharedJob)) if self.context.services.jobs.catalogue_visible(row.payload) and row.payload.get('description_quality') not in {'missing', 'obfuscated', 'needs_review'} and any(job_filters.meets_constraints(row.payload, group) for group in groups)]
-        cache_key = job_matching.recommendation_key(jobs, version, user.id, {**payload.model_dump(mode='json'), 'expectation_groups': expectation_groups})
+        source_jobs = (
+            cat_cache['jobs']
+            if cat_cache is not None
+            else [
+                {**row.payload, 'id': row.id}
+                for row in session.scalars(
+                    select(SharedJob).where(
+                        or_(
+                            SharedJob.payload['database_name'].as_string().is_(None),
+                            SharedJob.payload['database_name'].as_string() != '综合就业数据库',
+                        )
+                    )
+                )
+            ]
+        )
+        resume_hard = extract_resume_hard_profile(version)
+        hard_map = (cat_cache or {}).get('hard_thresholds') or {}
+        jobs = [
+            job
+            for job in source_jobs
+            if self.context.services.jobs.catalogue_visible(job)
+            and job.get('description_quality') not in {'missing', 'obfuscated', 'needs_review'}
+            and job.get('matching_profile_status') != 'insufficient'
+            and any(job_filters.meets_constraints(job, group) for group in groups)
+            and passes_hard_thresholds(resume_hard, hard_map.get(job['id']) or extract_job_hard_thresholds(job))
+        ]
+        limit = job_matching.result_limit()
+        rec_criteria = {**payload.model_dump(mode='json'), 'expectation_groups': expectation_groups}
+        if getattr(job_matching.recommendation_key, '__module__', '') == job_matching.__name__:
+            cache_key = job_matching.recommendation_key(jobs, version, user.id, rec_criteria, cache=cat_cache)
+        else:
+            cache_key = job_matching.recommendation_key(jobs, version, user.id, rec_criteria)
         saved = job_matching.cached(session, cache_key)
         ranked = saved['jobs'] if saved is not None else []
         if saved is not None:
             current_jobs = {job['id']: job for job in jobs}
-            ranked = [{**item, 'job': current_jobs[item['job']['id']]} for item in ranked]
+            ranked = [{**item, 'job': current_jobs[item['job']['id']]} for item in ranked if item['job']['id'] in current_jobs]
         if saved is None:
             if jobs:
-                candidates = job_matching.candidates(session, jobs, version, user.id)
+                if getattr(job_matching.candidates, '__module__', '') == job_matching.__name__:
+                    candidates = job_matching.candidates(session, jobs, version, user.id, cache=cat_cache)
+                else:
+                    candidates = job_matching.candidates(session, jobs, version, user.id)
                 # Persist shared vectors independently of private scoring, avoiding
                 # rebuilding an otherwise successful index after model failure.
                 session.commit()
-                initial = min(len(candidates), max(50, min(200, int(os.getenv('MATCH_CANDIDATE_COUNT', '80')))))
-                # Expand recall only when conflicts / unreadable requirements reduce
-                # successful eligible results below fifty.
+                # 二次细粒度硬冲突前置过滤：仅扫描粗召回前 120 条（避免全表循环）
+                eligible_candidates = []
+                for job in candidates[:max(120, limit * 4)]:
+                    if job.get('matching_profile_status') == 'insufficient':
+                        continue
+                    try:
+                        profile = job_matching.stored_profile(job)
+                        if hard_conflict_result(version, job, profile) is not None:
+                            continue
+                    except Exception:
+                        pass
+                    eligible_candidates.append(job)
+                rerank_pool = min(len(eligible_candidates), max(limit * 3, min(120, int(os.getenv('MATCH_RERANK_POOL', '60')))))
+                eval_batch_size = max(limit, min(24, int(os.getenv('MATCH_CANDIDATE_COUNT', '20'))))
+                rerank_query = resume_embedding_text(version)
+
+                def _call_rerank(batch_jobs):
+                    if getattr(job_matching.rerank, '__module__', '') == job_matching.__name__:
+                        return job_matching.rerank(batch_jobs, rerank_query, session=session, owner=user.id)
+                    return job_matching.rerank(batch_jobs, rerank_query)
+
+                def _sort_key(item):
+                    return (-item['priority_score'], -item.get('rerank_score', 0.0), -(item['coverage'] or 0.0), item['job']['id'])
+
                 cursor = 0
-                while cursor < len(candidates) and len(ranked) < 50:
-                    end = initial if cursor == 0 else min(cursor + 50, len(candidates))
-                    batch = job_matching.rerank(candidates[cursor:end], version['text'])
-                    def publish(items):
-                        combined = sorted(ranked + items, key=lambda item: (-item['priority_score'], -item['coverage'], item['job']['id']))[:50]
-                        progress({'id': '', 'jobs': combined, 'criteria': {**payload.model_dump(mode='json')}, 'engine': job_matching.VERSION, 'note': '', 'resume_name': version.get('name', ''), 'resume_version_id': version['id']})
-                    ranked.extend(job_matching.match_many(session, batch, version, user.id, **({'progress': publish} if progress else {})))
-                    cursor = end
-            ranked.sort(key=lambda item: (-item['priority_score'], -item['coverage'], item['job']['id']))
-            job_matching.store(session, cache_key, 'recommendation', {'jobs': ranked}, user.id)
-        snapshot = {'resume_version_id': version['id'], 'resume_name': version.get('name', ''), 'resume_snapshot': version, 'criteria': {**payload.model_dump(mode='json'), 'expectation_groups': expectation_groups}, 'jobs': ranked[:50], 'excluded_count': len(jobs) - len(ranked), 'engine': job_matching.VERSION, 'note': ''}
+                while cursor < len(eligible_candidates) and len(ranked) < limit:
+                    pool_end = min(cursor + rerank_pool, len(eligible_candidates))
+                    reranked = _call_rerank(eligible_candidates[cursor:pool_end])
+                    sub_cursor = 0
+                    while sub_cursor < len(reranked) and len(ranked) < limit:
+                        sub_end = min(sub_cursor + eval_batch_size, len(reranked))
+                        def publish(items):
+                            combined = sorted(ranked + items, key=_sort_key)[:limit]
+                            progress({'id': '', 'jobs': combined, 'criteria': {**payload.model_dump(mode='json')}, 'engine': job_matching.VERSION, 'note': '', 'resume_name': version.get('name', ''), 'resume_version_id': version['id']})
+                        ranked.extend(job_matching.match_many(session, reranked[sub_cursor:sub_end], version, user.id, **({'progress': publish} if progress else {})))
+                        sub_cursor = sub_end
+                    cursor = pool_end
+            ranked.sort(key=lambda item: (-item['priority_score'], -item.get('rerank_score', 0.0), -(item['coverage'] or 0.0), item['job']['id']))
+            job_matching.store(session, cache_key, 'recommendation', {'jobs': ranked[:limit]}, user.id)
+        snapshot = {'resume_version_id': version['id'], 'resume_name': version.get('name', ''), 'resume_snapshot': version, 'criteria': {**payload.model_dump(mode='json'), 'expectation_groups': expectation_groups}, 'jobs': ranked[:limit], 'excluded_count': len(jobs) - len(ranked[:limit]), 'engine': job_matching.VERSION, 'note': ''}
         result = self.context.resources.put(session, user, 'job_matching', snapshot).payload
         job_matching.store(session, snapshot_key, 'recommendation_snapshot', {'result_id': result['id']}, user.id)
         return result

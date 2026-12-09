@@ -128,3 +128,167 @@ def test_tailor_resume_verifies_original_quotes_and_prevents_fabrication(monkeyp
     assert result['rewrites'][0]['original_quote'] == '使用 FastAPI 编写商品查询接口'
     assert result['rewrites'][1]['original_quote'] == ''
     assert len(result['gap_tips']) == 1
+
+
+def test_job_cleaning_strips_html_placeholders_boilerplate_and_builds_denoised_embedding():
+    dirty_job = {
+        'id': 'job-dirty',
+        'title': '数据采集工程师',
+        'company': '某大型科技集团简介一万字',
+        'education': '本科',
+        'major': '不限',
+        'experience': '其他',
+        'description': (
+            '<p><span style="text-align: justify; line-height:150%">'
+            '1. 负责公司大数据平台采集与清洗工具开发；'
+            '2. 熟悉 MySQL 或 PostgreSQL 数据库；'
+            '3. 具备良好的沟通能力与抗压能力；'
+            '工资待遇：18K-30K，五险一金，周末双休。'
+            '</span></p>'
+        ),
+    }
+    prepared = matching_engine.prepare_job(dirty_job)
+    assert '<p>' not in prepared['description']
+    assert 'text-align' not in prepared['description']
+    labels = [r['label'] for r in prepared['matching_profile']['requirements']]
+    assert any('大数据平台' in label for label in labels)
+    assert any('MySQL' in label and 'PostgreSQL' in label for label in labels)
+    assert not any('其他' == label for label in labels)
+    assert not any('工资待遇' in label or '五险一金' in label for label in labels)
+    assert not any('抗压能力' in label for label in labels)
+
+    embed = matching_skills.job_embedding_text(prepared)
+    assert '数据采集工程师' in embed
+    assert '某大型科技集团简介' not in embed
+    assert '五险一金' not in embed
+    assert '其他' not in embed
+
+
+def test_cross_line_evidence_and_deterministic_objective_scoring():
+    resume = {
+        'text': '硕士学历，计算机技术专业。\n使用 FastAPI 与 Redis 重构检索接口。\n平均响应时间从 420ms 降至 90ms。',
+        'content': {
+            'personal': {'identity': '应届毕业生'},
+            'education': [{'degree': '硕士', 'major': '计算机技术'}],
+        },
+    }
+    edu_req = matching_engine.Requirement(
+        label='本科及以上学历',
+        source='本科及以上学历',
+        dimension='education',
+        importance='normal',
+        objective=True,
+        hard=True,
+    )
+    resolved = matching_skills.evaluate_objective_requirement(resume, edu_req)
+    assert resolved is not None and resolved['score'] == 100 and resolved['status'] == 'matched'
+
+    profile = matching_engine.Profile(
+        job_type='graduate',
+        requirements=[
+            matching_engine.Requirement(label='熟悉 FastAPI 性能优化', source='熟悉 FastAPI 性能优化', dimension='skill', importance='core'),
+        ],
+    )
+    scored = matching_engine.score(
+        resume,
+        profile,
+        matching_engine.Assessment(
+            items=[
+                matching_engine.Judgment(
+                    index=0,
+                    score=100,
+                    status='matched',
+                    evidence_indices=[1, 2],
+                    explanation='FastAPI 结合 Redis 将耗时降至 90ms',
+                )
+            ]
+        ),
+    )
+    assert scored['priority_score'] == 100
+    assert 'FastAPI' in scored['items'][0]['resume_evidence']
+    assert '90ms' in scored['items'][0]['resume_evidence']
+
+    # 客观项模型偶发输出 85/25 时应自动对齐到 100/60，避免整批匹配失败
+    obj_profile = matching_engine.Profile(
+        job_type='graduate',
+        requirements=[
+            matching_engine.Requirement(label='计算机相关专业', source='计算机相关专业', dimension='education', importance='normal', objective=True),
+            matching_engine.Requirement(label='熟悉 FastAPI', source='熟悉 FastAPI', dimension='skill', importance='core'),
+        ],
+    )
+    snapped = matching_engine.score(
+        resume,
+        obj_profile,
+        matching_engine.Assessment(
+            items=[
+                matching_engine.Judgment(index=0, score=85, status='matched', evidence_index=0, explanation='专业匹配'),
+                matching_engine.Judgment(index=1, score=85, status='matched', evidence_index=1, explanation='项目匹配'),
+            ]
+        ),
+    )
+    assert snapped['items'][0]['score'] == 100
+
+
+def test_general_job_database_is_always_excluded():
+    from app.modules.jobs.service import Service as JobsService
+
+    svc = JobsService(None)
+    assert svc.catalogue_visible({'status': 'published', 'active': True, 'database_name': '综合就业数据库'}) is False
+    assert svc.catalogue_visible({'status': 'published', 'active': True, 'database_name': '郑州大学就业数据库'}) is True
+
+
+def test_resume_hard_profile_and_hard_threshold_prefiltering():
+    bachelor_resume = {
+        'text': '应届毕业生，本科学历，软件工程专业。',
+        'content': {'personal': {'identity': '应届毕业生'}, 'education': [{'degree': '本科'}], 'work': []},
+    }
+    master_resume = {
+        'text': '应届毕业生，硕士学历，计算机技术专业。',
+        'content': {'personal': {'identity': '应届毕业生'}, 'education': [{'degree': '硕士'}], 'work': []},
+    }
+    bachelor_hard = matching_skills.extract_resume_hard_profile(bachelor_resume)
+    master_hard = matching_skills.extract_resume_hard_profile(master_resume)
+
+    master_job = matching_skills.extract_job_hard_thresholds({'education': '硕士', 'experience': '不限'})
+    prefer_master_job = matching_skills.extract_job_hard_thresholds({'education': '硕士优先', 'experience': '不限'})
+    senior_job = matching_skills.extract_job_hard_thresholds({'education': '本科', 'experience': '3-5年'})
+
+    assert matching_skills.passes_hard_thresholds(bachelor_hard, master_job) is False
+    assert matching_skills.passes_hard_thresholds(master_hard, master_job) is True
+    assert matching_skills.passes_hard_thresholds(bachelor_hard, prefer_master_job) is True
+    assert matching_skills.passes_hard_thresholds(bachelor_hard, senior_job) is False
+
+
+def test_catalogue_cache_reuses_bm25_index_and_invalidates_on_update(tmp_path):
+    from app.modules.jobs.models import SharedJob
+
+    engine, sessions = database(f"sqlite:///{(tmp_path / 'cat_cache.db').as_posix()}")
+    Base.metadata.create_all(engine)
+    matching_engine.invalidate_catalogue_cache()
+    try:
+        with sessions() as session:
+            session.add(SharedJob(
+                id='j-1', source_key='j-1', created_at='2026-01-01T00:00:00Z', updated_at='2026-01-01T00:00:00Z',
+                payload=matching_engine.prepare_job({'id': 'j-1', 'title': 'Python后端', 'database_name': '郑州大学就业数据库', 'education': '本科', 'description': '熟悉 FastAPI 和 PostgreSQL', 'status': 'published', 'active': True}),
+            ))
+            session.add(SharedJob(
+                id='j-gen', source_key='j-gen', created_at='2026-01-01T00:00:00Z', updated_at='2026-01-01T00:00:00Z',
+                payload={'id': 'j-gen', 'title': '综合库岗位', 'database_name': '综合就业数据库', 'status': 'published', 'active': True},
+            ))
+            session.commit()
+
+            first = matching_engine.get_catalogue_cache(session, force_enable=True)
+            second = matching_engine.get_catalogue_cache(session, force_enable=True)
+            assert first is second
+            assert [j['id'] for j in first['jobs']] == ['j-1']
+            scores = matching_skills.bm25_scores_from_index('FastAPI PostgreSQL', first['bm25_index'])
+            assert scores.get('j-1', 0.0) > 0
+
+            row = session.get(SharedJob, 'j-1')
+            row.updated_at = '2026-01-02T00:00:00Z'
+            session.commit()
+            third = matching_engine.get_catalogue_cache(session, force_enable=True)
+            assert third is not first
+    finally:
+        matching_engine.invalidate_catalogue_cache()
+        engine.dispose()

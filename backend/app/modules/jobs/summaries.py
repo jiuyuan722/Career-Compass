@@ -107,6 +107,8 @@ def _process(sessions, limit=100, concurrency=4, retry_failed=False, initialize=
             if model is Resource:
                 query = query.where(Resource.kind == 'job')
             for row in session.scalars(query):
+                if model is SharedJob and row.payload.get('database_name') == '综合就业数据库':
+                    continue
                 data = prepare(row.payload)
                 if initialize and data != row.payload:
                     row.payload = data
