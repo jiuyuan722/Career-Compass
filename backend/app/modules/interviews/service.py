@@ -166,6 +166,9 @@ class Service:
             except StaleDataError:
                 session.rollback()
                 raise HTTPException(409, '当前问题已提交，请刷新会话') from None
+            coordinator = getattr(self.context, 'coordinator', None)
+            if coordinator is not None:
+                coordinator.wake()
             return self.interview_view(record.payload)
         q = current['questions'][current['question_index']]
         model_config = llm.resolve({'provider': current.get('provider', 'ollama'), 'model': current.get('model')}) if current['engine'] == 'model' else None

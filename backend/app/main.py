@@ -56,8 +56,12 @@ def create_app(database_url=None, storage_path=None):
         # Fresh local installs only. Deployed databases are migrated before startup.
         if os.getenv('AUTO_CREATE_SCHEMA', 'true').lower() == 'true':
             Base.metadata.create_all(engine)
+        from app.modules.interviews.agent import graph as interview_agent_graph
+        interview_agent_graph.ensure_checkpoint_setup(sessions)
         interview_questions.initialize_lock(sessions)
         coordinator = voice_interview.Coordinator(sessions)
+        app.state.coordinator = coordinator
+        context.coordinator = coordinator
         worker = asyncio.create_task(coordinator.run())
         importer = question_imports.Worker(sessions)
         import_worker = asyncio.create_task(importer.run())

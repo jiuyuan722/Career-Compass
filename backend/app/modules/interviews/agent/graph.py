@@ -1,9 +1,10 @@
-"""LangGraph StateGraph assembly with PostgresSaver / MemorySaver checkpointing."""
+"""LangGraph Hybrid StateGraph: macro workflow guardrails + inner ReAct ToolNode loops."""
 import os
 from contextlib import nullcontext
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.prebuilt import ToolNode
 
 from app.mcp.client import MCPToolbox
 from app.modules.interviews.agent.nodes import make_nodes
@@ -15,6 +16,8 @@ except Exception:  # pragma: no cover - optional dependency fallback
     PostgresSaver = None
 
 _memory_saver = MemorySaver()
+_pg_setup_urls: set[str] = set()
+_pg_disabled_urls: set[str] = set()
 
 
 def _postgres_url(sessions) -> str | None:
@@ -23,10 +26,14 @@ def _postgres_url(sessions) -> str | None:
         return None
     raw = os.getenv('DATABASE_URL', '').strip()
     if raw.startswith('postgresql+psycopg://'):
-        return 'postgresql://' + raw[len('postgresql+psycopg://'):]
-    if raw.startswith('postgresql://'):
-        return raw
-    return None
+        raw = 'postgresql://' + raw[len('postgresql+psycopg://'):]
+    if not raw.startswith('postgresql://'):
+        return None
+    if 'connect_timeout=' not in raw:
+        raw += ('&' if '?' in raw else '?') + 'connect_timeout=3'
+    if 'options=' not in raw:
+        raw += '&options=-c%20lock_timeout%3D3000'
+    return raw
 
 
 def _route_entry(state: dict) -> str:
@@ -34,67 +41,125 @@ def _route_entry(state: dict) -> str:
     if mode == 'plan':
         return 'planner'
     if mode == 'evaluate':
-        return 'evaluator'
+        return 'evaluator_reason'
     if mode == 'summarize':
         return 'coach_memory'
-    return 'interviewer_decide'
+    return 'interviewer_reason'
 
 
-def _route_after_decide(state: dict) -> str:
-    if state.get('should_finish'):
+def _has_tool_calls(state: dict) -> bool:
+    messages = state.get('messages') or []
+    if not messages:
+        return False
+    return bool(getattr(messages[-1], 'tool_calls', None))
+
+
+def _route_interviewer(state: dict) -> str:
+    if state.get('should_finish') or state.get('next_question'):
         return END
-    if state.get('pending_tool_call'):
-        return 'tool_dispatch'
-    return 'interviewer_ask'
+    if _has_tool_calls(state):
+        return 'interviewer_tools'
+    return 'interviewer_finalize'
 
 
-def build_interview_graph(toolbox: MCPToolbox, config, checkpointer=None):
-    """构建并编译多智能体面试 StateGraph。"""
-    nodes = make_nodes(toolbox, config)
+def _route_evaluator(state: dict) -> str:
+    if _has_tool_calls(state):
+        return 'evaluator_tools'
+    return 'evaluator_finalize'
+
+
+def build_interview_graph(toolbox: MCPToolbox, config, checkpointer=None, chat_model=None):
+    """构建 Hybrid 多智能体面试图：宏观阶段路由 + 内部 Agent ⇄ ToolNode 真 ReAct 闭环。"""
+    nodes = make_nodes(toolbox, config, chat_model=chat_model)
+    interviewer_tool_node = ToolNode(nodes.pop('_interviewer_tools'))
+    evaluator_tool_node = ToolNode(nodes.pop('_evaluator_tools'))
+
     builder = StateGraph(InterviewAgentState)
     for name, fn in nodes.items():
         builder.add_node(name, fn)
+    builder.add_node('interviewer_tools', interviewer_tool_node)
+    builder.add_node('evaluator_tools', evaluator_tool_node)
 
     builder.add_conditional_edges(
         START,
         _route_entry,
         {
             'planner': 'planner',
-            'interviewer_decide': 'interviewer_decide',
-            'evaluator': 'evaluator',
+            'interviewer_reason': 'interviewer_reason',
+            'evaluator_reason': 'evaluator_reason',
             'coach_memory': 'coach_memory',
         },
     )
     builder.add_edge('planner', END)
+
+    # 前台面试官 ReAct 闭环：interviewer_reason ⇄ interviewer_tools -> interviewer_finalize -> END
     builder.add_conditional_edges(
-        'interviewer_decide',
-        _route_after_decide,
+        'interviewer_reason',
+        _route_interviewer,
         {
-            'tool_dispatch': 'tool_dispatch',
-            'interviewer_ask': 'interviewer_ask',
+            'interviewer_tools': 'interviewer_tools',
+            'interviewer_finalize': 'interviewer_finalize',
             END: END,
         },
     )
-    builder.add_edge('tool_dispatch', 'interviewer_ask')
-    builder.add_edge('interviewer_ask', END)
-    builder.add_edge('evaluator', END)
+    builder.add_edge('interviewer_tools', 'interviewer_reason')
+    builder.add_edge('interviewer_finalize', END)
+
+    # 后台评估员 ReAct 闭环：evaluator_reason ⇄ evaluator_tools -> evaluator_finalize -> END
+    builder.add_conditional_edges(
+        'evaluator_reason',
+        _route_evaluator,
+        {
+            'evaluator_tools': 'evaluator_tools',
+            'evaluator_finalize': 'evaluator_finalize',
+        },
+    )
+    builder.add_edge('evaluator_tools', 'evaluator_reason')
+    builder.add_edge('evaluator_finalize', END)
+
     builder.add_edge('coach_memory', END)
     return builder.compile(checkpointer=checkpointer or _memory_saver)
 
 
-def _invoke_with_checkpoint(sessions, interview_id: str, toolbox: MCPToolbox, config, state_input: dict) -> dict:
+def ensure_checkpoint_setup(sessions) -> bool:
+    """在应用启动时（无活跃请求事务）初始化 PostgresSaver 表结构，避免请求内 DDL 自死锁。"""
     pg_url = _postgres_url(sessions)
-    thread_cfg = {'configurable': {'thread_id': str(interview_id)}}
-    if pg_url and PostgresSaver is not None:
+    if not pg_url or PostgresSaver is None or pg_url in _pg_disabled_urls:
+        return False
+    if pg_url in _pg_setup_urls:
+        return True
+    try:
+        with PostgresSaver.from_conn_string(pg_url) as saver:
+            saver.setup()
+        _pg_setup_urls.add(pg_url)
+        return True
+    except Exception:
+        _pg_disabled_urls.add(pg_url)
+        return False
+
+
+def _invoke_with_checkpoint(
+    sessions,
+    thread_id: str,
+    toolbox: MCPToolbox,
+    config,
+    state_input: dict,
+    chat_model=None,
+) -> dict:
+    pg_url = _postgres_url(sessions)
+    thread_cfg = {'configurable': {'thread_id': str(thread_id)}}
+    if pg_url and PostgresSaver is not None and pg_url not in _pg_disabled_urls:
         try:
             with PostgresSaver.from_conn_string(pg_url) as saver:
-                saver.setup()
-                graph = build_interview_graph(toolbox, config, checkpointer=saver)
+                if pg_url not in _pg_setup_urls:
+                    saver.setup()
+                    _pg_setup_urls.add(pg_url)
+                graph = build_interview_graph(toolbox, config, checkpointer=saver, chat_model=chat_model)
                 return graph.invoke(state_input, config=thread_cfg)
         except Exception:
-            pass
+            _pg_disabled_urls.add(pg_url)
     with nullcontext():
-        graph = build_interview_graph(toolbox, config, checkpointer=_memory_saver)
+        graph = build_interview_graph(toolbox, config, checkpointer=_memory_saver, chat_model=chat_model)
         return graph.invoke(state_input, config=thread_cfg)
 
 
@@ -103,7 +168,7 @@ def prepare(sessions, owner_id: str, interview_id: str, job: dict, resume: dict,
     toolbox = MCPToolbox(sessions, owner_id, resume.get('id', ''), job.get('id', ''))
     result = _invoke_with_checkpoint(
         sessions,
-        interview_id,
+        f'{interview_id}:plan',
         toolbox,
         config,
         {
@@ -115,12 +180,14 @@ def prepare(sessions, owner_id: str, interview_id: str, job: dict, resume: dict,
             'job_snapshot': job,
             'resume_snapshot': resume,
             'turns': [],
+            'messages': [],
+            'tool_steps': 0,
             'agent_trace': [],
         },
     )
     return {
         'scoring_version': AGENT_VERSION,
-        'prompt_version': 'interview-agent-v3',
+        'prompt_version': 'interview-agent-v3-react',
         'job_family': result['job_family'],
         'rubric': result['rubric'],
         'plan': result['plan'],
@@ -137,12 +204,13 @@ def prepare(sessions, owner_id: str, interview_id: str, job: dict, resume: dict,
     }
 
 
-def ask(sessions, owner_id: str, record: dict, config) -> dict:
-    """运行 Interviewer Agent（含内部 MCP 工具路由），返回下一题或自然结束指令。"""
+def ask(sessions, owner_id: str, record: dict, config, chat_model=None) -> dict:
+    """运行 Interviewer ReAct 闭环（最多 2 步内部工具调用），返回下一题或自然结束指令。"""
     toolbox = MCPToolbox(sessions, owner_id, record.get('resume_version_id', ''), record.get('job_id', ''))
+    turn_idx = len(record.get('turns', []))
     result = _invoke_with_checkpoint(
         sessions,
-        record['id'],
+        f"{record['id']}:ask:{turn_idx}",
         toolbox,
         config,
         {
@@ -166,8 +234,12 @@ def ask(sessions, owner_id: str, record: dict, config) -> dict:
             'max_probe_depth': record.get('max_probe_depth', 3),
             'max_turns': record.get('max_turns', 16),
             'next_probe_hint': record.get('next_probe_hint', ''),
+            'messages': [],
+            'tool_steps': 0,
+            'max_tool_steps': 2,
             'agent_trace': record.get('agent_trace', []),
         },
+        chat_model=chat_model,
     )
     return {
         'question': result.get('next_question') or {'action': 'finish'},
@@ -178,12 +250,12 @@ def ask(sessions, owner_id: str, record: dict, config) -> dict:
     }
 
 
-def evaluate_turn(sessions, owner_id: str, record: dict, turn_index: int, config) -> dict:
-    """运行 Evaluator Agent（后台异步评分、证据核验与生成追问线索）。"""
+def evaluate_turn(sessions, owner_id: str, record: dict, turn_index: int, config, chat_model=None) -> dict:
+    """运行 Evaluator ReAct 闭环（最多 3 步核验工具调用），返回评分、追问线索与核验笔记。"""
     toolbox = MCPToolbox(sessions, owner_id, record.get('resume_version_id', ''), record.get('job_id', ''))
     result = _invoke_with_checkpoint(
         sessions,
-        record['id'],
+        f"{record['id']}:eval:{turn_index}",
         toolbox,
         config,
         {
@@ -199,8 +271,12 @@ def evaluate_turn(sessions, owner_id: str, record: dict, turn_index: int, config
             'question_snapshots': record.get('question_snapshots', []),
             'target_turn_index': turn_index,
             'fact_check_notes': record.get('fact_check_notes', []),
+            'messages': [],
+            'tool_steps': 0,
+            'max_tool_steps': 3,
             'agent_trace': record.get('agent_trace', []),
         },
+        chat_model=chat_model,
     )
     return {
         'feedback': result.get('turn_assessment') or {'scores': [], 'suggestion': ''},
@@ -215,7 +291,7 @@ def summarize_and_remember(sessions, owner_id: str, record: dict, config) -> dic
     toolbox = MCPToolbox(sessions, owner_id, record.get('resume_version_id', ''), record.get('job_id', ''))
     result = _invoke_with_checkpoint(
         sessions,
-        record['id'],
+        f"{record['id']}:summary",
         toolbox,
         config,
         {
@@ -232,6 +308,8 @@ def summarize_and_remember(sessions, owner_id: str, record: dict, config) -> dic
             'question_snapshots': record.get('question_snapshots', []),
             'final_assessment': record.get('final_assessment'),
             'fact_check_notes': record.get('fact_check_notes', []),
+            'messages': [],
+            'tool_steps': 0,
             'agent_trace': record.get('agent_trace', []),
         },
     )

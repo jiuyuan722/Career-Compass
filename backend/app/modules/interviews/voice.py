@@ -85,6 +85,14 @@ class Coordinator:
         self.sessions = sessions
         self.jobs = {}
         self.stopping = False
+        self._wake = asyncio.Event()
+        self._loop = None
+
+    def wake(self):
+        """提交回答后立即唤醒调度器，消除 0.5 秒轮询空等。"""
+        if self._loop and not self._loop.is_closed():
+            with suppress(RuntimeError):
+                self._loop.call_soon_threadsafe(self._wake.set)
 
     def candidates(self):
         with self.sessions() as session:
@@ -96,9 +104,11 @@ class Coordinator:
                 (Resource.payload['scoring_version'].as_string().in_([interview_v2.VERSION, AGENT_VERSION])))))
 
     async def run(self):
-        """周期调度逐题评估、下一题和总结角色，每场次同一角色只保留一个活动任务。"""
+        """事件驱动 + 兜底周期调度逐题评估、下一题和总结角色，每场次同一角色只保留一个活动任务。"""
+        self._loop = asyncio.get_running_loop()
         try:
             while True:
+                self._wake.clear()
                 active_ids = set(await asyncio.to_thread(self.candidates))
                 for key in [k for k, task in self.jobs.items() if task.done() and k[0] not in active_ids]:
                     self.jobs.pop(key, None)
@@ -107,28 +117,34 @@ class Coordinator:
                         key = (rid, role)
                         if key not in self.jobs or self.jobs[key].done():
                             self.jobs[key] = asyncio.create_task(asyncio.to_thread(self.work, rid, role))
-                await asyncio.sleep(.5)
+                with suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(self._wake.wait(), timeout=.5)
         finally:
             self.stopping = True
             await asyncio.gather(*self.jobs.values(), return_exceptions=True)
 
     def work_v2(self, rid, role, current, owner_id=''):
-        """执行一个可恢复的 V2 / agent-v3 阶段；等待回答评分完成后再出题或总结。
-        模型调用在事务外执行，写回时核对回答、状态及乐观锁，已完成阶段不重复丢失。"""
+        """执行一个可恢复的 V2 / agent-v3 阶段。
+        - agent-v3：快慢双脑真正并行，question 无需等待 assess 完成即可立即出题；仅 summary 等待全部评估完成。
+        - evidence-v2：保持原有串行等待语义。"""
         turns = current['turns']
         if current.get('voice_error') or current['status'] == 'completed':
             return
+        agent_mode = is_agent_record(current)
         index = next((i for i, t in enumerate(turns) if t.get('assessment_status') == 'pending'), None)
         if role == 'assess' and index is None:
             return
-        if role == 'question' and (not current.get('pending_question') or index is not None
-                or current['status'] != 'active' or current.get('pending_finish')):
+        if role == 'question' and (
+            not current.get('pending_question')
+            or (not agent_mode and index is not None)
+            or current['status'] != 'active'
+            or current.get('pending_finish')
+        ):
             return
         if role == 'summary' and (not current.get('pending_finish') or index is not None):
             return
         try:
             config = llm.resolve({'provider': current['provider'], 'model': current['model']})
-            agent_mode = is_agent_record(current)
             agent_meta = {}
             if agent_mode:
                 if role == 'assess':
@@ -158,16 +174,36 @@ class Coordinator:
                         if not record:
                             return
                         latest = deepcopy(record.payload)
-                        # Never let an old provider response revive or replace newer work.
-                        if latest['turns'] != turns or latest['status'] != current['status']:
-                            return
-                        if agent_mode and agent_meta.get('agent_trace') is not None:
-                            latest['agent_trace'] = agent_meta['agent_trace']
+                        if agent_mode:
+                            # 字段级无冲突校验：允许 assess 与 question 并行写回而不互相丢弃
+                            if latest['status'] != current['status']:
+                                return
+                            if role == 'assess':
+                                if len(latest['turns']) <= index or latest['turns'][index].get('id') != turns[index].get('id'):
+                                    return
+                                if latest['turns'][index].get('assessment_status') != 'pending':
+                                    return
+                            elif role == 'question':
+                                if len(latest['turns']) != len(turns) or not latest.get('pending_question') or latest.get('pending_finish'):
+                                    return
+                            else:
+                                if len(latest['turns']) != len(turns) or not latest.get('pending_finish'):
+                                    return
+                        else:
+                            # Never let an old provider response revive or replace newer work.
+                            if latest['turns'] != turns or latest['status'] != current['status']:
+                                return
+                        if agent_mode and agent_meta.get('agent_trace'):
+                            base_len = len(current.get('agent_trace') or [])
+                            new_entries = agent_meta['agent_trace'][base_len:]
+                            latest['agent_trace'] = ((latest.get('agent_trace') or []) + new_entries)[-60:]
                         if role == 'assess':
                             latest['turns'][index].update(feedback=result, assessment_status='done', weight=1)
                             if agent_mode:
-                                latest['next_probe_hint'] = agent_meta.get('next_probe_hint', '')
-                                latest['fact_check_notes'] = agent_meta.get('fact_check_notes', latest.get('fact_check_notes', []))
+                                if agent_meta.get('next_probe_hint'):
+                                    latest['next_probe_hint'] = agent_meta['next_probe_hint']
+                                if agent_meta.get('fact_check_notes'):
+                                    latest['fact_check_notes'] = agent_meta['fact_check_notes']
                         elif role == 'question':
                             if not latest.get('pending_question') or latest.get('pending_finish'):
                                 return
@@ -175,7 +211,8 @@ class Coordinator:
                             if agent_mode:
                                 latest['probe_depth'] = agent_meta.get('probe_depth', latest.get('probe_depth', 1))
                                 latest['current_project_id'] = agent_meta.get('current_project_id')
-                                latest['next_probe_hint'] = agent_meta.get('next_probe_hint', '')
+                                if latest.get('next_probe_hint') == current.get('next_probe_hint'):
+                                    latest['next_probe_hint'] = agent_meta.get('next_probe_hint', '')
                             if result['action'] == 'finish':
                                 if latest.get('interaction') == 'voice':
                                     latest.update(pending_closing=True, completion_reason='natural', early_end=False,
@@ -750,6 +787,9 @@ def install(app, current_user, db):
                     d.update(state='generating', transcript='', audio_bytes=0, receipts=(d['receipts'] + [submission])[-200:])
                 _, current = access(save, submission_id=submission)
                 draft_transcript = ''
+                coordinator = getattr(ws.app.state, 'coordinator', None)
+                if coordinator is not None:
+                    coordinator.wake()
                 await emit('answer_saved', interview=view(current))
             elif kind == 'finish':
                 if current.get('pending_question'):

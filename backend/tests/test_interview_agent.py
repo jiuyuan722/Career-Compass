@@ -1,5 +1,7 @@
-"""Comprehensive tests for LangGraph + MCP multi-agent interview engine (agent-v3)."""
+"""Comprehensive tests for LangGraph + MCP multi-agent interview engine (agent-v3 ReAct)."""
 from types import SimpleNamespace
+
+from langchain_core.messages import AIMessage, ToolMessage
 
 from app.common.models import Resource
 from app.core.database import Base, database, now
@@ -7,6 +9,7 @@ from app.mcp import client as mcp_client
 from app.mcp import server as mcp_server
 from app.mcp import tools as mcp_tools
 from app.modules.interviews import engine as v2
+from app.modules.interviews import voice as voice_interview
 from app.modules.interviews.agent import AGENT_VERSION
 from app.modules.interviews.agent import graph as agent_graph
 from app.modules.interviews.agent import nodes as agent_nodes
@@ -185,7 +188,26 @@ def test_fastmcp_server_builds_with_five_standard_tools(tmp_path):
         engine.dispose()
 
 
-def test_langgraph_agent_full_lifecycle_with_tool_routing_and_memory(tmp_path, monkeypatch):
+class _FakeToolModel:
+    """支持 bind_tools 的确定性测试模型，按剧本依次返回 AIMessage（含或不含 tool_calls）。"""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.calls = []
+        self.bound_tools = []
+
+    def bind_tools(self, tools):
+        self.bound_tools = [t.name for t in tools]
+        return self
+
+    def invoke(self, messages):
+        self.calls.append(list(messages))
+        if self.script:
+            return self.script.pop(0)
+        return AIMessage(content='信息充足，直接收口。')
+
+
+def test_langgraph_agent_full_lifecycle_with_multistep_react_loop_and_memory(tmp_path, monkeypatch):
     engine, sessions = _setup_db(tmp_path)
     try:
         _seed_user_resume_job(sessions)
@@ -202,6 +224,26 @@ def test_langgraph_agent_full_lifecycle_with_tool_routing_and_memory(tmp_path, m
             recurring_issues=['未说明故障降级方案'],
         )
 
+        # 剧本：第 1 步查题库 -> 观察 ToolMessage -> 第 2 步反思改查简历项目 -> 第 3 步收口
+        interviewer_model = _FakeToolModel([
+            AIMessage(
+                content='',
+                tool_calls=[{'name': 'search_question_bank', 'args': {'query_text': 'Redis 缓存雪崩', 'module': '岗位专业能力'}, 'id': 'call-1'}],
+            ),
+            AIMessage(
+                content='',
+                tool_calls=[{'name': 'get_resume_section', 'args': {'section': 'projects'}, 'id': 'call-2'}],
+            ),
+            AIMessage(content='已查到 Redis 题库和订单中心项目，结合两者提出 L2 追问。'),
+        ])
+        evaluator_model = _FakeToolModel([
+            AIMessage(
+                content='',
+                tool_calls=[{'name': 'search_tech_docs', 'args': {'query': 'FastAPI async dependency'}, 'id': 'eval-call-1'}],
+            ),
+            AIMessage(content='已完成简历与技术文档核验，建议深挖 Redis 失效防护。'),
+        ])
+
         def fake_generate(schema, task, context, config=None):
             if schema is v2.InterviewPlan:
                 assert context['candidate_memory']['session_count'] == 1
@@ -211,6 +253,7 @@ def test_langgraph_agent_full_lifecycle_with_tool_routing_and_memory(tmp_path, m
                 )
             if schema is agent_nodes.AgentEvaluation:
                 turn = context['turn']
+                assert any(obs['tool'] == 'search_tech_docs' for obs in context['fact_check_observations'])
                 return agent_nodes.AgentEvaluation(
                     scores=[
                         v2.IndicatorScore(
@@ -222,20 +265,10 @@ def test_langgraph_agent_full_lifecycle_with_tool_routing_and_memory(tmp_path, m
                     ],
                     suggestion='可以补充性能提升的具体指标',
                     next_probe_hint='深挖订单中心重构中 Redis 缓存失效的防护设计',
-                    fact_check_query='',
-                )
-            if schema is agent_nodes.RouteDecision:
-                return agent_nodes.RouteDecision(
-                    action='ask',
-                    tool='search_question_bank',
-                    tool_query='Redis 缓存雪崩',
-                    target_module='岗位专业能力',
-                    target_project_id='project-1',
-                    next_probe_depth=2,
-                    rationale='结合历史弱项与上一轮线索检索 Redis 专业题',
                 )
             if schema is v2.Question:
-                assert isinstance(context['tool_result'], list) and context['tool_result'][0]['id'] == 'q-redis'
+                obs_tools = [obs['tool'] for obs in context['tool_observations']]
+                assert obs_tools == ['search_question_bank', 'get_resume_section']
                 return v2.Question(
                     action='ask',
                     question='你在订单中心用了 Redis 缓存，如果出现缓存雪崩你会怎么防护？',
@@ -283,7 +316,7 @@ def test_langgraph_agent_full_lifecycle_with_tool_routing_and_memory(tmp_path, m
         assert len(planned['project_cards']) == 2
         assert planned['agent_trace'][-1]['agent'] == 'planner'
 
-        # 2. Evaluator 节点（后台评分 + 生成追问线索）
+        # 2. Evaluator ReAct 闭环（自主调用 search_tech_docs -> ToolNode 回环 -> 评分）
         record = {
             'id': 'iv-1',
             'resume_version_id': 'ver-1',
@@ -306,20 +339,24 @@ def test_langgraph_agent_full_lifecycle_with_tool_routing_and_memory(tmp_path, m
             ],
             **planned,
         }
-        eval_res = agent_graph.evaluate_turn(sessions, 'user-a', record, 0, SimpleNamespace())
+        eval_res = agent_graph.evaluate_turn(sessions, 'user-a', record, 0, SimpleNamespace(), chat_model=evaluator_model)
         assert eval_res['feedback']['scores'][0]['indicator_id'] == 'introduction'
         assert 'Redis' in eval_res['next_probe_hint']
+        assert len(eval_res['fact_check_notes']) == 1
+        assert len(evaluator_model.calls) == 2
 
         record['turns'][0]['feedback'] = eval_res['feedback']
         record['turns'][0]['assessment_status'] = 'done'
         record['next_probe_hint'] = eval_res['next_probe_hint']
 
-        # 3. Interviewer 节点（条件边触发内部 MCP 题库检索 + L2 追问）
-        ask_res = agent_graph.ask(sessions, 'user-a', record, SimpleNamespace())
+        # 3. Interviewer 多步 ReAct 闭环（查题库 -> 回环 -> 改查简历项目 -> 回环 -> 出题）
+        ask_res = agent_graph.ask(sessions, 'user-a', record, SimpleNamespace(), chat_model=interviewer_model)
         assert ask_res['question']['action'] == 'ask'
         assert ask_res['question']['source'] == 'bank'
         assert ask_res['probe_depth'] == 2
-        assert any(t.get('agent') == 'interviewer_decide' and t.get('tool') == 'search_question_bank' for t in ask_res['agent_trace'])
+        assert len(interviewer_model.calls) == 3
+        assert any(isinstance(m, ToolMessage) for m in interviewer_model.calls[1])
+        assert sum(isinstance(m, ToolMessage) for m in interviewer_model.calls[2]) == 2
 
         # 4. Coach & Memory 节点（汇总 + 更新跨场记忆）
         sum_res = agent_graph.summarize_and_remember(sessions, 'user-a', record, SimpleNamespace())
@@ -335,3 +372,245 @@ def test_langgraph_agent_full_lifecycle_with_tool_routing_and_memory(tmp_path, m
             assert internal_key not in public_view
     finally:
         engine.dispose()
+
+
+def test_react_loop_enforces_max_tool_steps_guardrail(tmp_path, monkeypatch):
+    engine, sessions = _setup_db(tmp_path)
+    try:
+        _seed_user_resume_job(sessions)
+        # 模拟模型无限发起 tool_calls，验证达到 max_tool_steps=2 后强制跳出循环收口
+        infinite_model = _FakeToolModel([
+            AIMessage(content='', tool_calls=[{'name': 'search_question_bank', 'args': {'query_text': 'Python'}, 'id': f'loop-{i}'}])
+            for i in range(10)
+        ])
+
+        def fake_generate(schema, task, context, config=None):
+            assert schema is v2.Question
+            return v2.Question(
+                action='ask',
+                question='请介绍一下你在项目中最有挑战性的性能优化。',
+                module='简历经历深挖',
+                topic='性能优化',
+                indicator_ids=['action'],
+                reference_answer='定位瓶颈、压测验证、量化收益。',
+                reference_points=['瓶颈定位', '量化结果'],
+                anchors=list(v2.ANCHORS),
+                followup=False,
+            )
+
+        monkeypatch.setattr(agent_nodes.llm, 'generate', fake_generate)
+
+        with sessions() as session:
+            ver = session.get(Resource, 'ver-1').payload
+            job = session.get(Resource, 'job-1').payload
+
+        record = {
+            'id': 'iv-guard',
+            'resume_version_id': 'ver-1',
+            'job_id': 'job-1',
+            'job_snapshot': job,
+            'resume_snapshot': ver,
+            'rubric': v2.rubric(),
+            'status': 'active',
+            'questions': ['请做一个简短的自我介绍。'],
+            'topics': ['自我介绍'],
+            'modules': ['自我介绍与求职动机'],
+            'turns': [{'id': 't1', 'question': '自我介绍', 'answer': '我做过后端开发', 'assessment_status': 'done', 'feedback': {'scores': []}}],
+            'question_snapshots': [{'indicator_ids': ['introduction']}],
+            'agent_trace': [],
+        }
+        res = agent_graph.ask(sessions, 'user-a', record, SimpleNamespace(), chat_model=infinite_model)
+        assert res['question']['action'] == 'ask'
+        # 第 1、2 次允许调工具，第 3 次命中 max_tool_steps=2 护栏强制收口，共 3 次 invoke
+        assert len(infinite_model.calls) == 3
+        assert any(t.get('reached_budget') is True for t in res['agent_trace'])
+    finally:
+        engine.dispose()
+
+
+def test_fast_emit_question_skips_second_llm_roundtrip_and_fills_default_anchors(tmp_path, monkeypatch):
+    engine, sessions = _setup_db(tmp_path)
+    try:
+        _seed_user_resume_job(sessions)
+        fast_model = _FakeToolModel([
+            AIMessage(
+                content='',
+                tool_calls=[{
+                    'name': 'emit_question',
+                    'args': {
+                        'action': 'ask',
+                        'question': '你在订单中心重构时是如何验证缓存优化前后性能提升的？',
+                        'module': '简历经历深挖',
+                        'topic': '缓存优化验证',
+                        'indicator_ids': ['result'],
+                        'followup': True,
+                    },
+                    'id': 'fast-1',
+                }],
+            )
+        ])
+
+        def fail_if_second_llm_called(*args, **kwargs):
+            raise AssertionError('interviewer_finalize should not call llm.generate when emit_question succeeds')
+
+        monkeypatch.setattr(agent_nodes.llm, 'generate', fail_if_second_llm_called)
+
+        with sessions() as session:
+            ver = session.get(Resource, 'ver-1').payload
+            job = session.get(Resource, 'job-1').payload
+
+        record = {
+            'id': 'iv-fast',
+            'resume_version_id': 'ver-1',
+            'job_id': 'job-1',
+            'job_snapshot': job,
+            'resume_snapshot': ver,
+            'rubric': v2.rubric(),
+            'status': 'active',
+            'questions': ['请做一个简短的自我介绍。'],
+            'topics': ['自我介绍'],
+            'modules': ['自我介绍与求职动机'],
+            'turns': [{'id': 't1', 'question': '自我介绍', 'answer': '我做过订单中心重构', 'assessment_status': 'pending'}],
+            'question_snapshots': [{'indicator_ids': ['introduction']}],
+            'agent_trace': [],
+        }
+        res = agent_graph.ask(sessions, 'user-a', record, SimpleNamespace(), chat_model=fast_model)
+        assert len(fast_model.calls) == 1
+        assert res['question']['action'] == 'ask'
+        assert res['question']['topic'] == '缓存优化验证'
+        assert len(res['question']['anchors']) == 5
+        assert res['probe_depth'] == 2
+        assert any(t.get('fast_emit') is True for t in res['agent_trace'])
+    finally:
+        engine.dispose()
+
+
+def test_coordinator_runs_question_in_parallel_without_waiting_for_pending_assess(tmp_path, monkeypatch):
+    engine, sessions = _setup_db(tmp_path)
+    try:
+        _seed_user_resume_job(sessions)
+        with sessions() as session:
+            ver = session.get(Resource, 'ver-1').payload
+            job = session.get(Resource, 'job-1').payload
+            payload = {
+                'id': 'iv-parallel',
+                'scoring_version': AGENT_VERSION,
+                'provider': 'deepseek',
+                'model': 'deepseek-flash',
+                'resume_version_id': 'ver-1',
+                'job_id': 'job-1',
+                'resume_snapshot': ver,
+                'job_snapshot': job,
+                'rubric': v2.rubric(),
+                'status': 'active',
+                'question_index': 1,
+                'pending_question': True,
+                'questions': ['请做一个简短的自我介绍。'],
+                'topics': ['自我介绍'],
+                'modules': ['自我介绍与求职动机'],
+                'question_snapshots': [{'indicator_ids': ['introduction']}],
+                'turns': [
+                    {
+                        'id': 'turn-1',
+                        'question': '请做一个简短的自我介绍。',
+                        'module': '自我介绍与求职动机',
+                        'topic': '自我介绍',
+                        'answer': '我做过订单中心重构。',
+                        'assessment_status': 'pending',
+                    }
+                ],
+                'agent_trace': [],
+            }
+            session.add(Resource(id='iv-parallel', owner_id='user-a', kind='interview', payload=payload))
+            session.commit()
+
+        monkeypatch.setattr(voice_interview.llm, 'resolve', lambda *a, **kw: SimpleNamespace())
+        monkeypatch.setattr(
+            voice_interview.interview_agent_graph,
+            'ask',
+            lambda *a, **kw: {
+                'question': {
+                    'action': 'ask',
+                    'question': '你在订单中心中遇到的最大瓶颈是什么？',
+                    'module': '简历经历深挖',
+                    'topic': '系统瓶颈',
+                    'indicator_ids': ['action'],
+                    'anchors': list(v2.ANCHORS),
+                },
+                'probe_depth': 2,
+                'current_project_id': 'project-1',
+                'next_probe_hint': '',
+                'agent_trace': [{'agent': 'interviewer_reason', 'fast_emit': True}],
+            },
+        )
+        monkeypatch.setattr(
+            voice_interview.interview_agent_graph,
+            'evaluate_turn',
+            lambda *a, **kw: {
+                'feedback': {'scores': [{'indicator_id': 'introduction', 'raw_score': 4, 'evidence': [{'turn_id': 'turn-1', 'quote': '我做过订单中心重构'}], 'reason': '清晰'}], 'suggestion': ''},
+                'next_probe_hint': '追问缓存一致性',
+                'fact_check_notes': [],
+                'agent_trace': [{'agent': 'evaluator_finalize'}],
+            },
+        )
+
+        coordinator = voice_interview.Coordinator(sessions)
+        # 1. 在 turns[0] 仍为 pending 时，先执行 question 必须立即成功出题
+        coordinator.work('iv-parallel', 'question')
+        # 2. 随后 assess 完成写回，两者必须字段级合并互不覆盖
+        coordinator.work('iv-parallel', 'assess')
+
+        with sessions() as session:
+            saved = session.get(Resource, 'iv-parallel').payload
+            assert saved['pending_question'] is False
+            assert len(saved['questions']) == 2
+            assert saved['turns'][0]['assessment_status'] == 'done'
+            assert saved['next_probe_hint'] == '追问缓存一致性'
+    finally:
+        engine.dispose()
+
+
+def test_build_chat_model_reads_model_config_key():
+    from app.integrations import llm
+    from app.modules.interviews.agent.model import build_chat_model
+
+    cfg = llm.ModelConfig(
+        provider='deepseek',
+        model='deepseek-flash',
+        base_url='https://api.deepseek.com',
+        key='sk-test-key',
+        timeout=30,
+    )
+    chat = build_chat_model(cfg)
+    assert chat.model_name == 'deepseek-flash'
+    assert hasattr(chat, 'bind_tools')
+
+
+def test_postgres_checkpoint_url_adds_timeouts_and_startup_setup_caches(monkeypatch):
+    fake_sessions = SimpleNamespace(kw={'bind': SimpleNamespace(dialect=SimpleNamespace(name='postgresql'))})
+    monkeypatch.setenv('DATABASE_URL', 'postgresql+psycopg://u:p@127.0.0.1:5432/career')
+    url = agent_graph._postgres_url(fake_sessions)
+    assert url is not None
+    assert url.startswith('postgresql://u:p@127.0.0.1:5432/career')
+    assert 'connect_timeout=3' in url
+    assert 'lock_timeout%3D3000' in url
+
+    setup_calls = []
+
+    class _FakeSaverCtx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def setup(self):
+            setup_calls.append(1)
+
+    monkeypatch.setattr(agent_graph, '_pg_setup_urls', set())
+    monkeypatch.setattr(agent_graph, '_pg_disabled_urls', set())
+    monkeypatch.setattr(agent_graph, 'PostgresSaver', SimpleNamespace(from_conn_string=lambda _: _FakeSaverCtx()))
+
+    assert agent_graph.ensure_checkpoint_setup(fake_sessions) is True
+    assert agent_graph.ensure_checkpoint_setup(fake_sessions) is True
+    assert len(setup_calls) == 1

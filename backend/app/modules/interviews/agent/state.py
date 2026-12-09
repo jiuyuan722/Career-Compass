@@ -1,6 +1,9 @@
 """Shared LangGraph state schema, project card builder, and probe level definitions."""
 import os
-from typing import Any, TypedDict
+from typing import Annotated, Any, TypedDict
+
+from langchain_core.messages import BaseMessage
+from langgraph.graph.message import add_messages
 
 AGENT_VERSION = 'agent-v3'
 
@@ -77,12 +80,13 @@ class InterviewAgentState(TypedDict, total=False):
     max_probe_depth: int
     max_turns: int
 
-    # 对话与工具中间态
+    # 对话与 ReAct 工具循环态
+    messages: Annotated[list[BaseMessage], add_messages]
+    tool_steps: int
+    max_tool_steps: int
     turns: list[dict[str, Any]]
     question_snapshots: list[dict[str, Any]]
     target_turn_index: int
-    pending_tool_call: dict[str, Any] | None
-    tool_result: Any
 
     # 输出结果
     next_question: dict[str, Any] | None
