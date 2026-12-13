@@ -7,8 +7,11 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
 from app.mcp.client import MCPToolbox
+from app.mcp.tools import infer_job_family
+from app.modules.interviews import engine as v2
 from app.modules.interviews.agent.nodes import make_nodes
-from app.modules.interviews.agent.state import AGENT_VERSION, InterviewAgentState
+from app.modules.interviews.agent.skills_loader import get_skill_meta, resolve_skill_id
+from app.modules.interviews.agent.state import AGENT_VERSION, InterviewAgentState, build_project_cards
 
 try:
     from langgraph.checkpoint.postgres import PostgresSaver
@@ -163,8 +166,49 @@ def _invoke_with_checkpoint(
         return graph.invoke(state_input, config=thread_cfg)
 
 
+def prepare_fast(job: dict, resume: dict) -> dict:
+    """毫秒级开局初始化：零模型调用立即返回固定首题与岗位 Skill 绑定，Planner 交由后台在自我介绍期间异步预热。"""
+    family = infer_job_family(job)
+    skill_id = resolve_skill_id(job, family)
+    skill_meta = get_skill_meta(skill_id)
+    first = {
+        'action': 'ask',
+        'question': '请做一个简短的自我介绍。',
+        'module': v2.MODULES[0],
+        'topic': '自我介绍',
+        'indicator_ids': ['introduction'],
+        'reference_answer': '',
+        'reference_points': ['内容清晰度', '个人经历', '岗位相关性'],
+        'anchors': list(v2.ANCHORS),
+        'source': 'generated',
+        'followup': False,
+        'followup_count': 0,
+        'probe_depth': 1,
+    }
+    return {
+        'scoring_version': AGENT_VERSION,
+        'prompt_version': 'interview-agent-v3-react',
+        'job_family': family,
+        'skill_id': skill_id,
+        'skill_name': skill_meta['name'],
+        'rubric': v2.rubric(),
+        'plan': {'adaptations': [], 'focus': []},
+        'focus_indicators': [],
+        'company_brief': '',
+        'project_cards': build_project_cards(resume),
+        'question_snapshots': [first],
+        'probe_depth': 1,
+        'max_probe_depth': 3,
+        'max_turns': 16,
+        'next_probe_hint': '',
+        'fact_check_notes': [],
+        'agent_trace': [{'agent': 'prepare_fast', 'job_family': family, 'skill_id': skill_id, 'skill_name': skill_meta['name']}],
+        'pending_plan': True,
+    }
+
+
 def prepare(sessions, owner_id: str, interview_id: str, job: dict, resume: dict, config) -> dict:
-    """运行 Planner Agent，生成冻结量表、项目卡、历史弱项策略与首题。"""
+    """运行 Planner Agent，生成冻结量表、项目卡、历史弱项策略、岗位 Skill 与首题。"""
     toolbox = MCPToolbox(sessions, owner_id, resume.get('id', ''), job.get('id', ''))
     result = _invoke_with_checkpoint(
         sessions,
@@ -189,6 +233,8 @@ def prepare(sessions, owner_id: str, interview_id: str, job: dict, resume: dict,
         'scoring_version': AGENT_VERSION,
         'prompt_version': 'interview-agent-v3-react',
         'job_family': result['job_family'],
+        'skill_id': result.get('skill_id') or resolve_skill_id(job, result['job_family']),
+        'skill_name': result.get('skill_name') or get_skill_meta(resolve_skill_id(job, result['job_family']))['name'],
         'rubric': result['rubric'],
         'plan': result['plan'],
         'focus_indicators': result.get('focus_indicators', []),
@@ -201,6 +247,7 @@ def prepare(sessions, owner_id: str, interview_id: str, job: dict, resume: dict,
         'next_probe_hint': '',
         'fact_check_notes': [],
         'agent_trace': result.get('agent_trace', []),
+        'pending_plan': False,
     }
 
 
@@ -220,6 +267,8 @@ def ask(sessions, owner_id: str, record: dict, config, chat_model=None) -> dict:
             'resume_version_id': record.get('resume_version_id', ''),
             'job_id': record.get('job_id', ''),
             'job_family': record.get('job_family', 'general'),
+            'skill_id': record.get('skill_id') or resolve_skill_id(record['job_snapshot'], record.get('job_family')),
+            'skill_name': record.get('skill_name', ''),
             'job_snapshot': record['job_snapshot'],
             'resume_snapshot': record['resume_snapshot'],
             'rubric': record['rubric'],
@@ -264,6 +313,9 @@ def evaluate_turn(sessions, owner_id: str, record: dict, turn_index: int, config
             'owner_id': owner_id,
             'resume_version_id': record.get('resume_version_id', ''),
             'job_id': record.get('job_id', ''),
+            'job_family': record.get('job_family', 'general'),
+            'skill_id': record.get('skill_id') or resolve_skill_id(record['job_snapshot'], record.get('job_family')),
+            'skill_name': record.get('skill_name', ''),
             'job_snapshot': record['job_snapshot'],
             'resume_snapshot': record['resume_snapshot'],
             'rubric': record['rubric'],
@@ -301,6 +353,8 @@ def summarize_and_remember(sessions, owner_id: str, record: dict, config) -> dic
             'resume_version_id': record.get('resume_version_id', ''),
             'job_id': record.get('job_id', ''),
             'job_family': record.get('job_family', 'general'),
+            'skill_id': record.get('skill_id') or resolve_skill_id(record['job_snapshot'], record.get('job_family')),
+            'skill_name': record.get('skill_name', ''),
             'job_snapshot': record['job_snapshot'],
             'resume_snapshot': record['resume_snapshot'],
             'rubric': record['rubric'],

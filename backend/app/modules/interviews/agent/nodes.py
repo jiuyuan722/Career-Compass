@@ -23,6 +23,7 @@ from app.modules.interviews.agent.prompts import (
     INTERVIEWER_DECIDE_PROMPT,
     PLANNER_PROMPT,
 )
+from app.modules.interviews.agent.skills_loader import get_skill_meta, get_skill_section, resolve_skill_id
 from app.modules.interviews.agent.state import AGENT_VERSION, PROBE_LEVELS, build_project_cards
 
 
@@ -164,6 +165,9 @@ def make_nodes(toolbox: MCPToolbox, config, chat_model=None):
         job = state['job_snapshot']
         resume = state['resume_snapshot']
         family = infer_job_family(job)
+        skill_id = state.get('skill_id') or resolve_skill_id(job, family)
+        skill_meta = get_skill_meta(skill_id)
+        skill_name = skill_meta['name']
         memory = toolbox.get_candidate_memory(family)
         gaps_info = toolbox.get_job_matching_gaps()
         project_cards = build_project_cards(resume)
@@ -184,6 +188,7 @@ def make_nodes(toolbox: MCPToolbox, config, chat_model=None):
                 'candidate_memory': memory,
                 'job_gaps': gaps_info.get('gaps', []),
                 'company_brief': company_brief[:1200],
+                'role_skill': {'id': skill_id, 'name': skill_name, 'focus_guide': get_skill_section(skill_id, 'interviewer')},
             },
             config,
         )
@@ -213,6 +218,7 @@ def make_nodes(toolbox: MCPToolbox, config, chat_model=None):
             'agent': 'planner',
             'action': 'plan',
             'job_family': family,
+            'skill_id': skill_id,
             'memory_sessions': memory.get('session_count', 0),
             'gaps_count': len(gaps_info.get('gaps', [])),
             'company_brief_used': bool(company_brief),
@@ -221,6 +227,8 @@ def make_nodes(toolbox: MCPToolbox, config, chat_model=None):
         }
         return {
             'job_family': family,
+            'skill_id': skill_id,
+            'skill_name': skill_name,
             'rubric': items,
             'plan': plan.model_dump(),
             'focus_indicators': list(plan.focus),
@@ -264,8 +272,11 @@ def make_nodes(toolbox: MCPToolbox, config, chat_model=None):
 
         existing = list(state.get('messages') or [])
         if not existing:
+            skill_id = state.get('skill_id') or resolve_skill_id(state.get('job_snapshot'), state.get('job_family'))
+            skill_guide = get_skill_section(skill_id, 'interviewer')
             context_payload = {
                 'job_title': state['job_snapshot'].get('title', ''),
+                'role_skill_guide': skill_guide,
                 'remaining_indicators': [i for i in rubric if i['id'] in remaining_ids][:8],
                 'focus_indicators': state.get('focus_indicators', []),
                 'project_cards': state.get('project_cards', []),
@@ -533,6 +544,10 @@ def make_nodes(toolbox: MCPToolbox, config, chat_model=None):
                         'question_snapshot': snapshot,
                         'turn': {'id': turn['id'], 'question': turn['question'], 'answer': turn['answer']},
                         'allowed_indicators': [i for i in (state.get('rubric') or []) if i['id'] in allowed_ids],
+                        'role_rubric_guide': get_skill_section(
+                            state.get('skill_id') or resolve_skill_id(state.get('job_snapshot'), state.get('job_family')),
+                            'evaluator',
+                        ),
                         'react_thought': thought,
                         'fact_check_observations': observations,
                         'validation_feedback': feedback,
@@ -624,6 +639,10 @@ def make_nodes(toolbox: MCPToolbox, config, chat_model=None):
                 'assessment': final_scores,
                 'fact_check_notes': state.get('fact_check_notes', []),
                 'study_references': study_refs[:1000],
+                'role_coach_guide': get_skill_section(
+                    state.get('skill_id') or resolve_skill_id(state.get('job_snapshot'), state.get('job_family')),
+                    'coach',
+                ),
             },
             config,
         )

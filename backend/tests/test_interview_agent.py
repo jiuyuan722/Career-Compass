@@ -614,3 +614,97 @@ def test_postgres_checkpoint_url_adds_timeouts_and_startup_setup_caches(monkeypa
     assert agent_graph.ensure_checkpoint_setup(fake_sessions) is True
     assert agent_graph.ensure_checkpoint_setup(fake_sessions) is True
     assert len(setup_calls) == 1
+
+
+def test_dynamic_interview_skills_cover_all_zzu_job_families():
+    from app.modules.interviews.agent import skills_loader
+
+    skills = skills_loader.load_all_skills()
+    expected = {'software', 'data_ai', 'engineering', 'medical', 'education', 'business_ops', 'finance_hr', 'general'}
+    assert expected.issubset(skills.keys())
+    for sid in expected:
+        for role in ('interviewer', 'evaluator', 'coach'):
+            assert len(skills_loader.get_skill_section(sid, role)) >= 20
+
+    assert skills_loader.resolve_skill_id({'title': 'Python后端开发工程师'}) == 'software'
+    assert skills_loader.resolve_skill_id({'title': '机器学习算法工程师'}) == 'data_ai'
+    assert skills_loader.resolve_skill_id({'title': '化工研发工程师', 'industry': '制造业'}) == 'engineering'
+    assert skills_loader.resolve_skill_id({'title': '内科医生', 'industry': '卫生和社会工作'}) == 'medical'
+    assert skills_loader.resolve_skill_id({'title': '高中数学教师'}) == 'education'
+    assert skills_loader.resolve_skill_id({'title': '管培生', 'job_function': '销售代表'}) == 'business_ops'
+    assert skills_loader.resolve_skill_id({'title': '会计专员', 'job_function': '人力专员'}) == 'finance_hr'
+    assert skills_loader.resolve_skill_id({'title': '综合事务专员'}) == 'general'
+
+
+def test_prepare_fast_instant_open_and_coordinator_async_plan_merge(tmp_path, monkeypatch):
+    from app.modules.interviews import voice as voice_interview
+
+    engine, sessions = database(f"sqlite:///{(tmp_path / 'async_plan.db').as_posix()}")
+    Base.metadata.create_all(engine)
+    try:
+        job = {'id': 'job-eng', 'title': '机械工程师', 'industry': '制造业', 'description': '负责机械结构设计与工艺改进'}
+        resume = {'id': 'ver-eng', 'text': '机械工程本科，参与减速器课程设计与有限元仿真。'}
+        fast = agent_graph.prepare_fast(job, resume)
+        assert fast['pending_plan'] is True
+        assert fast['skill_id'] == 'engineering'
+        assert fast['question_snapshots'][0]['question'] == '请做一个简短的自我介绍。'
+
+        with sessions() as session:
+            session.add(Resource(
+                id='iv-fast',
+                owner_id='user-a',
+                kind='interview',
+                payload={
+                    'id': 'iv-fast',
+                    'status': 'active',
+                    'provider': 'deepseek',
+                    'model': 'deepseek-flash',
+                    'interaction': 'text',
+                    'target_minutes': 20,
+                    'elapsed_seconds': 0,
+                    'pending_question': True,
+                    'pending_finish': False,
+                    'questions': [fast['question_snapshots'][0]['question']],
+                    'topics': ['自我介绍'],
+                    'modules': ['自我介绍与求职动机'],
+                    'turns': [{'id': 't-1', 'question': '请做一个简短的自我介绍。', 'answer': '你好，我学机械工程。', 'assessment_status': 'pending'}],
+                    'job_snapshot': job,
+                    'resume_snapshot': resume,
+                    **fast,
+                },
+            ))
+            session.commit()
+
+        ask_called = {'n': 0}
+        monkeypatch.setattr(voice_interview.llm, 'resolve', lambda *a, **kw: SimpleNamespace())
+        monkeypatch.setattr(voice_interview.interview_agent_graph, 'ask', lambda *a, **kw: (ask_called.__setitem__('n', ask_called['n'] + 1), {'question': {'action': 'ask', 'question': '追问机械设计', 'topic': '结构设计', 'module': '专业能力', 'indicator_ids': ['knowledge']}, 'probe_depth': 1, 'agent_trace': []})[1])
+        monkeypatch.setattr(
+            voice_interview.interview_agent_graph,
+            'prepare',
+            lambda *a, **kw: {
+                **fast,
+                'focus_indicators': ['knowledge', 'quality'],
+                'company_brief': '装备制造龙头',
+                'pending_plan': False,
+                'agent_trace': [{'agent': 'planner', 'skill_id': 'engineering'}],
+            },
+        )
+
+        coordinator = voice_interview.Coordinator(sessions)
+        # 1. pending_plan=True 时，question 必须等待，不可抢跑
+        coordinator.work('iv-fast', 'question')
+        assert ask_called['n'] == 0
+
+        # 2. 执行 plan 后，pending_plan 变为 False，且 turns 不受影响
+        coordinator.work('iv-fast', 'plan')
+        with sessions() as session:
+            saved = session.get(Resource, 'iv-fast').payload
+            assert saved['pending_plan'] is False
+            assert saved['focus_indicators'] == ['knowledge', 'quality']
+            assert len(saved['turns']) == 1
+
+        # 3. plan 完成后，question 立即可执行
+        coordinator.work('iv-fast', 'question')
+        assert ask_called['n'] == 1
+    finally:
+        engine.dispose()

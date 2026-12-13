@@ -60,6 +60,8 @@ class InterviewAgentState(TypedDict, total=False):
     resume_version_id: str
     job_id: str
     job_family: str
+    skill_id: str
+    skill_name: str
 
     # 规划与实体级防串项档案
     job_snapshot: dict[str, Any]

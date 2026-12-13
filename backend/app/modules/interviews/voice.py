@@ -113,7 +113,7 @@ class Coordinator:
                 for key in [k for k, task in self.jobs.items() if task.done() and k[0] not in active_ids]:
                     self.jobs.pop(key, None)
                 for rid in active_ids:
-                    for role in ('assess', 'question', 'summary'):
+                    for role in ('plan', 'assess', 'question', 'summary'):
                         key = (rid, role)
                         if key not in self.jobs or self.jobs[key].done():
                             self.jobs[key] = asyncio.create_task(asyncio.to_thread(self.work, rid, role))
@@ -131,6 +131,52 @@ class Coordinator:
         if current.get('voice_error') or current['status'] == 'completed':
             return
         agent_mode = is_agent_record(current)
+        if role == 'plan':
+            if not agent_mode or not current.get('pending_plan'):
+                return
+            try:
+                config = llm.resolve({'provider': current['provider'], 'model': current['model']})
+                planned = interview_agent_graph.prepare(
+                    self.sessions, owner_id, rid, current['job_snapshot'], current['resume_snapshot'], config
+                )
+            except Exception:
+                # 后台 Planner 偶发失败时保留 prepare_fast 默认量表与 Skill，不阻断面试进行
+                planned = None
+            if self.stopping:
+                return
+            for _ in range(4):
+                try:
+                    with self.sessions() as session:
+                        record = session.get(Resource, rid)
+                        if not record:
+                            return
+                        latest = deepcopy(record.payload)
+                        if not latest.get('pending_plan'):
+                            return
+                        if planned:
+                            latest.update(
+                                job_family=planned['job_family'],
+                                skill_id=planned['skill_id'],
+                                skill_name=planned['skill_name'],
+                                rubric=planned['rubric'],
+                                plan=planned['plan'],
+                                focus_indicators=planned.get('focus_indicators', []),
+                                company_brief=planned.get('company_brief', ''),
+                                project_cards=planned.get('project_cards', []),
+                            )
+                            if planned.get('agent_trace'):
+                                latest['agent_trace'] = ((latest.get('agent_trace') or []) + planned['agent_trace'])[-60:]
+                        latest['pending_plan'] = False
+                        record.payload = latest
+                        session.commit()
+                    self.wake()
+                    return
+                except StaleDataError:
+                    continue
+            return
+        if agent_mode and current.get('pending_plan'):
+            # 若用户在自我介绍阶段极速提交，等待后台 Planner 落库后再评估/出题，避免竞态
+            return
         index = next((i for i, t in enumerate(turns) if t.get('assessment_status') == 'pending'), None)
         if role == 'assess' and index is None:
             return

@@ -83,7 +83,7 @@ class Service:
         if payload.mode == 'model':
             interview_id = str(uuid4())
             if is_agent_enabled():
-                policy = interview_agent_graph.prepare(self.context.sessions, user.id, interview_id, job, version, model_config)
+                policy = interview_agent_graph.prepare_fast(job, version)
             else:
                 policy = interview_v2.prepare(job, version, payload.target_minutes, model_config)
             first = policy['question_snapshots'][0]
@@ -96,6 +96,10 @@ class Service:
                 'interaction': payload.interaction, **analysis.metadata(payload.mode, model_config), **policy,
                 'bank_snapshots': interview_questions.matching(session, job),
             })
+            if policy.get('pending_plan'):
+                session.commit()
+                if getattr(self.context, 'coordinator', None) is not None:
+                    self.context.coordinator.wake()
             return interview_v2.public(record.payload)
         return self.context.resources.put(session, user, 'interview', {'resume_version_id': version['id'], 'job_id': job['id'], 'resume_snapshot': version, 'job_snapshot': job, 'status': 'active', 'question_index': 0, 'questions': analysis.questions(job, version, payload.mode, model_config), 'turns': [], 'followup_used': False, **analysis.metadata(payload.mode, model_config)}).payload
 
